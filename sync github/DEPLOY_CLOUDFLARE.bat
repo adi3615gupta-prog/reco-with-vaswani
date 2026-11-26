@@ -24,17 +24,29 @@ if "!PROJECT_NAME!"=="" set PROJECT_NAME=finpulse
 echo Cloudflare Pages Target Project: !PROJECT_NAME!
 echo.
 
-:: 2. Always build fresh production bundle before deploying
-echo [1/2] Compiling latest production assets (npm run build)...
-call npm run build
-if errorlevel 1 goto :BUILD_FAIL
+:: 2. Compile Web Production Bundle (VITE_WEB_BUILD=true without serial key)
+echo [1/2] Compiling latest Web production assets (Web Landing + Reco Updates)...
+if exist "finpulse-web\package.json" (
+    cd /d "finpulse-web"
+    set "VITE_WEB_BUILD=true"
+    call npm run build
+    cd /d "%~dp0"
+    if exist "..\.git" cd /d ".."
+    if errorlevel 1 goto :BUILD_FAIL
+    set "DEPLOY_DIR=finpulse-web\dist"
+) else (
+    set "VITE_WEB_BUILD=true"
+    call npm run build
+    if errorlevel 1 goto :BUILD_FAIL
+    set "DEPLOY_DIR=dist"
+)
 
-:: 3. Deploy to Cloudflare Pages
+:: 3. Deploy to Cloudflare Pages (Production branch)
 echo.
-echo [2/2] Deploying fresh 'dist' to Cloudflare Pages: !PROJECT_NAME!...
+echo [2/2] Deploying fresh Web build to Cloudflare Pages: !PROJECT_NAME!...
 echo.
 
-call npx --yes wrangler@3 pages deploy dist --project-name="!PROJECT_NAME!" --branch=production --commit-dirty=true
+call npx --yes wrangler@3 pages deploy !DEPLOY_DIR! --project-name="!PROJECT_NAME!" --branch=production --commit-dirty=true
 if errorlevel 1 goto :DEPLOY_FAIL
 
 echo.
