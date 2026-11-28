@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowRight, Briefcase, Building2, Calculator, CheckCircle2, ChevronDown, Download, FileCheck2, FileText,
   Landmark, Lock, Mail, MapPin, Menu, MessageCircle, MonitorDown, Phone, Plug, Receipt, ScrollText, ShieldCheck,
@@ -76,6 +76,94 @@ const STEPS = [
 /** Add real client quotes here (with the client's consent). The section stays hidden while this list is empty. */
 const TESTIMONIALS: { quote: string; name: string; business: string; city: string }[] = [];
 
+/** Add real client logos here. Until then, the section shows blank frames. */
+const CLIENT_LOGOS: { name: string; src: string }[] = [];
+
+const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+/** Flags true once the element scrolls into view (once only). */
+function useInView(threshold = 0.3) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [inView, setInView] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === 'undefined') return setInView(true);
+    const io = new IntersectionObserver(([e]) => {
+      if (e.isIntersecting) { setInView(true); io.disconnect(); }
+    }, { threshold });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [threshold]);
+  return { ref, inView };
+}
+
+function CountUp({ to, suffix = '' }: { to: number; suffix?: string }) {
+  const { ref, inView } = useInView(0.5);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!inView) return;
+    if (reducedMotion()) return setN(to);
+    let raf = 0;
+    const start = performance.now();
+    const tick = (t: number) => {
+      const p = Math.min(1, (t - start) / 1200);
+      setN(Math.round(to * p));
+      if (p < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [inView, to]);
+  return <span ref={ref}>{n}{suffix}</span>;
+}
+
+function Stat({ to, suffix = '', label, text }: { to?: number; suffix?: string; label?: string; text: string }) {
+  return (
+    <li className="rounded-2xl border border-slate-200 bg-white p-4 text-center dark:border-slate-800 dark:bg-slate-900">
+      <p className="text-lg font-bold text-blue-900 dark:text-blue-300">{to !== undefined ? <CountUp to={to} suffix={suffix} /> : label}</p>
+      <p className={`text-xs ${muted}`}>{text}</p>
+    </li>
+  );
+}
+
+/** Hero headline: each word fades up in turn. Static when reduced motion is on. */
+function RevealWords({ text }: { text: string }) {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setOn(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+  return (
+    <>
+      {text.split(' ').map((w, i) => (
+        <span
+          key={i}
+          className={`inline-block transition-all duration-500 ease-out motion-reduce:transition-none ${on ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0 motion-reduce:translate-y-0 motion-reduce:opacity-100'}`}
+          style={{ transitionDelay: `${i * 60}ms` }}
+        >
+          {w}&nbsp;
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** A "How we work" step that brightens when it scrolls into view. */
+function Step({ i, title, text }: { i: number; title: string; text: string }) {
+  const { ref, inView } = useInView(0.6);
+  return (
+    <li>
+      <div ref={ref} className={`flex gap-4 transition-opacity duration-500 motion-reduce:transition-none ${inView ? 'opacity-100' : 'opacity-40'}`}>
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-900 font-bold text-white dark:bg-blue-300 dark:text-slate-950">{i + 1}</span>
+        <div>
+          <h3 className="font-bold">{title}</h3>
+          <p className={`mt-1 text-sm ${muted}`}>{text}</p>
+        </div>
+      </div>
+    </li>
+  );
+}
+
 const BLOG_POSTS = [
   { href: '/blog/gst-registration-documents.html', title: 'GST registration: documents checklist', text: 'The documents a proprietor, partnership firm or company needs before applying for GST registration.' },
   { href: '/blog/reply-to-gst-notice.html', title: 'How to reply to a GST notice', text: 'Read the notice, check the period and the amount, gather records and reply before the due date.' },
@@ -109,6 +197,28 @@ const muted = 'text-slate-600 dark:text-slate-400';
 const section = 'mx-auto max-w-6xl scroll-mt-20 px-4 py-16 sm:px-6 md:py-20';
 const h2 = 'text-2xl font-bold tracking-tight md:text-3xl';
 const field = 'mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base text-slate-900 focus:border-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-300 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
+
+/** Quick GST estimate: tax and total on a base amount. General arithmetic only (no cess or special rates). */
+function GstCalc() {
+  const [amount, setAmount] = useState('');
+  const [rate, setRate] = useState('18');
+  const base = Number(amount);
+  const tax = base > 0 ? (base * Number(rate)) / 100 : 0;
+  const inr = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  return (
+    <div className={card}>
+      <h3 className="font-bold">GST estimate</h3>
+      <div className="mt-4 grid grid-cols-2 gap-3">
+        <label className="block text-sm font-medium">Amount (₹)<input type="number" min="0" value={amount} onChange={(e) => setAmount(e.target.value)} className={field} /></label>
+        <label className="block text-sm font-medium">GST rate<select value={rate} onChange={(e) => setRate(e.target.value)} className={field}>
+          {['5', '12', '18', '28'].map((r) => <option key={r} value={r}>{r}%</option>)}
+        </select></label>
+      </div>
+      <p className={`mt-4 text-sm ${muted}`}>GST: <strong className="text-slate-900 dark:text-slate-100">₹{inr(tax)}</strong> · Total: <strong className="text-slate-900 dark:text-slate-100">₹{inr(base > 0 ? base + tax : 0)}</strong></p>
+      <p className={`mt-2 text-xs ${muted}`}>General estimate. Does not cover cess or special rates.</p>
+    </div>
+  );
+}
 
 interface WebLandingProps {
   onEnter: () => void;
@@ -212,7 +322,7 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => {
         <section className="mx-auto max-w-6xl px-4 pb-12 pt-14 sm:px-6 md:pt-20">
           <p className="mb-4 text-xs font-bold uppercase tracking-widest text-amber-700 dark:text-amber-400">Serving clients across India, online</p>
           <h1 className="max-w-3xl text-3xl font-extrabold tracking-tight md:text-5xl">
-            Business registration, tax compliance and professional software, in one place.
+            <RevealWords text="Business registration, tax compliance and professional software, in one place." />
           </h1>
           <p className={`mt-5 max-w-2xl text-base md:text-lg ${muted}`}>
             FinPulse Consulting handles registrations, GST, income tax, TDS and ROC compliance for businesses, and offers browser-based
@@ -241,17 +351,10 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => {
         {/* Trust strip */}
         <section aria-label="Highlights" className="mx-auto max-w-6xl px-4 sm:px-6">
           <ul className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            {[
-              { title: '2+ years', text: 'of compliance experience' },
-              { title: `${ALL_SERVICES.length} services`,text: 'registration to notice replies' },
-              { title: 'Pan-India', text: 'online service delivery' },
-              { title: 'Your device', text: 'software data stays with you' },
-            ].map((s) => (
-              <li key={s.title} className="rounded-2xl border border-slate-200 bg-white p-4 text-center dark:border-slate-800 dark:bg-slate-900">
-                <p className="text-lg font-bold text-blue-900 dark:text-blue-300">{s.title}</p>
-                <p className={`text-xs ${muted}`}>{s.text}</p>
-              </li>
-            ))}
+            <Stat to={2} suffix="+" text="years of experience" />
+            <Stat to={ALL_SERVICES.length} text="services offered" />
+            <Stat label="Pan-India" text="online service delivery" />
+            <Stat label="Your device" text="software data stays with you" />
           </ul>
         </section>
 
@@ -281,19 +384,43 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => {
           ))}
         </section>
 
+        {/* Quick teasers: Income Tax, GST and Company Formation */}
+        <section aria-labelledby="quick" className={section}>
+          <h2 id="quick" className={h2}>Quick start</h2>
+          <div className="mt-8 grid gap-4 md:grid-cols-3">
+            <div className={card}>
+              <h3 className="font-bold">Income Tax</h3>
+              <p className={`mt-2 text-sm ${muted}`}>Compare the old and new tax regime and check your deductions in the web calculator.</p>
+              <button onClick={onEnter} className={`${btnOutline} mt-5 w-full`}>Open Income Tax Calculator</button>
+            </div>
+            <GstCalc />
+            <div className={card}>
+              <h3 className="font-bold">Company Formation</h3>
+              <p className={`mt-2 text-sm ${muted}`}>Private limited company or LLP, from name approval to certificate. Share your details and we will confirm the steps and fee.</p>
+              <button onClick={() => enquire('Company Formation')} className={`${btnPrimary} mt-5 w-full`}>Enquire now</button>
+            </div>
+          </div>
+        </section>
+
+        {/* Clients: blank frames until real logos are added */}
+        <section aria-labelledby="clients" className={section}>
+          <h2 id="clients" className={h2}>Our clients</h2>
+          <div className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-6">
+            {(CLIENT_LOGOS.length ? CLIENT_LOGOS : Array.from({ length: 6 }, () => null)).map((c, i) => (
+              <div key={c ? c.name : i} aria-hidden="true" className="flex h-20 items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
+                {c && <img src={c.src} alt="" className="max-h-12 w-auto object-contain" />}
+              </div>
+            ))}
+          </div>
+        </section>
+
         {/* How we work */}
         <section aria-labelledby="how" className="border-y border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
           <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
             <h2 id="how" className={h2}>How we work</h2>
             <ol className="mt-8 grid gap-6 md:grid-cols-3">
               {STEPS.map((s, i) => (
-                <li key={s.title} className="flex gap-4">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-900 font-bold text-white dark:bg-blue-300 dark:text-slate-950">{i + 1}</span>
-                  <div>
-                    <h3 className="font-bold">{s.title}</h3>
-                    <p className={`mt-1 text-sm ${muted}`}>{s.text}</p>
-                  </div>
-                </li>
+                <Step key={s.title} i={i} title={s.title} text={s.text} />
               ))}
             </ol>
           </div>
@@ -421,12 +548,12 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => {
           )}
         </section>
 
-        {/* Testimonials: hidden until real client quotes are added */}
-        {TESTIMONIALS.length > 0 && (
-          <section aria-labelledby="testimonials" className={section}>
-            <h2 id="testimonials" className={h2}>What our clients say</h2>
-            <div className="mt-8 grid gap-4 md:grid-cols-3">
-              {TESTIMONIALS.map((t) => (
+        {/* Testimonials: blank frames until real client quotes are added */}
+        <section aria-labelledby="testimonials" className={section}>
+          <h2 id="testimonials" className={h2}>What our clients say</h2>
+          <div className="mt-8 grid gap-4 md:grid-cols-3">
+            {(TESTIMONIALS.length ? TESTIMONIALS : [null, null, null]).map((t, i) =>
+              t ? (
                 <figure key={t.name} className={card}>
                   <blockquote className="text-sm text-slate-700 dark:text-slate-300">“{t.quote}”</blockquote>
                   <figcaption className="mt-4 text-sm">
@@ -434,10 +561,12 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => {
                     <span className={`block ${muted}`}>{t.business}, {t.city}</span>
                   </figcaption>
                 </figure>
-              ))}
-            </div>
-          </section>
-        )}
+              ) : (
+                <div key={i} aria-hidden="true" className="min-h-40 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700" />
+              ),
+            )}
+          </div>
+        </section>
 
         {/* Blog */}
         <section id="blog" className={section}>

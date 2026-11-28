@@ -37,8 +37,15 @@ describe('WebLanding', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('hides testimonials while there are none', () => {
+  it('GST estimate: 1000 at 18% gives GST 180 and total 1180', () => {
     render(<WebLanding onEnter={() => {}} />);
-    expect(screen.queryByText(/What our clients say/i)).toBeNull();
+    fireEvent.change(screen.getByLabelText(/Amount/), { target: { value: '1000' } });
+    expect(screen.getByText(/GST:/)).toHaveTextContent('GST: ₹180 · Total: ₹1,180');
+  });
+
+  it('shows the clients and testimonials sections with blank frames', () => {
+    render(<WebLanding onEnter={() => {}} />);
+    expect(screen.getByRole('heading', { name: 'Our clients' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /What our clients say/i })).toBeInTheDocument();
   });
 });
