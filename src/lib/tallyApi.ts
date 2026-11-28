@@ -190,7 +190,7 @@ function buildForensicVoucherQueryXml(voucherType: string, fromDate: string, toD
             <FETCH>VoucherNumber, Date, VoucherTypeName, GUID, Narration, PartyLedgerName, Amount, IsCancelled, IsOptional, IsDeemedPositive</FETCH>
           </COLLECTION>
           <SYSTEM TYPE="FORMULAS" NAME="IsMyVoucherTypeForensic">
-            $VoucherTypeName = "${escapeXml(voucherType)}"
+            ($$Is${voucherType.replace(/\s/g, '')}:$VoucherTypeName OR $VoucherTypeName = "${escapeXml(voucherType)}")
           </SYSTEM>
         </TDLMESSAGE>
       </TDL>
@@ -1817,6 +1817,7 @@ export interface TallyVoucherInfo {
 
 export interface ForensicVoucher {
   voucherNumber: string;
+  voucherType?: string;
   date: string;
   narration: string;
   partyName: string;
@@ -1867,40 +1868,37 @@ export async function fetchVouchersForForensics(
   toDate: string,
   config: TallyConnectionConfig = DEFAULT_CONFIG
 ): Promise<ForensicVoucher[]> {
+  // No catch: a Tally failure must show as an error, not as "0 vouchers, analysis complete"
   const xml = buildForensicVoucherQueryXml(voucherType, fromDate, toDate);
-  try {
-    const resp = await sendTallyRequest(xml, config, 60000);
-    const doc = parseXml(resp);
-    const voucherNodes = getAllElements(doc, 'VOUCHER');
-    return voucherNodes.map(node => {
-      const amtStr = getTextContent(node, 'AMOUNT').replace(/[₹,\s]/g, '').trim();
-      let amount = parseFloat(amtStr);
-      if (isNaN(amount)) amount = 0;
+  const resp = await sendTallyRequest(xml, config, 60000);
+  const doc = parseXml(resp);
+  const voucherNodes = getAllElements(doc, 'VOUCHER');
+  return voucherNodes.map(node => {
+    const amtStr = getTextContent(node, 'AMOUNT').replace(/[₹,\s]/g, '').trim();
+    let amount = parseFloat(amtStr);
+    if (isNaN(amount)) amount = 0;
 
-      const isCancelledStr = getTextContent(node, 'ISCANCELLED').toUpperCase();
-      const isCancelled = isCancelledStr === 'YES' || isCancelledStr === 'TRUE';
+    const isCancelledStr = getTextContent(node, 'ISCANCELLED').toUpperCase();
+    const isCancelled = isCancelledStr === 'YES' || isCancelledStr === 'TRUE';
 
-      const isOptionalStr = getTextContent(node, 'ISOPTIONAL').toUpperCase();
-      const isOptional = isOptionalStr === 'YES' || isOptionalStr === 'TRUE';
+    const isOptionalStr = getTextContent(node, 'ISOPTIONAL').toUpperCase();
+    const isOptional = isOptionalStr === 'YES' || isOptionalStr === 'TRUE';
 
-      const isDeemedPositiveStr = getTextContent(node, 'ISDEEMEDPOSITIVE').toUpperCase();
-      const isDebit = isDeemedPositiveStr === 'YES' || isDeemedPositiveStr === 'TRUE' || amount < 0;
+    const isDeemedPositiveStr = getTextContent(node, 'ISDEEMEDPOSITIVE').toUpperCase();
+    const isDebit = isDeemedPositiveStr === 'YES' || isDeemedPositiveStr === 'TRUE' || amount < 0;
 
-      return {
-        voucherNumber: getTextContent(node, 'VOUCHERNUMBER'),
-        date: tallyDateToISO(getTextContent(node, 'DATE')),
-        narration: unescapeXml(getTextContent(node, 'NARRATION')),
-        partyName: unescapeXml(getTextContent(node, 'PARTYLEDGERNAME')),
-        amount: Math.abs(amount),
-        isCancelled,
-        isOptional,
-        isDebit
-      };
-    });
-  } catch (error) {
-    console.error(`Failed to fetch forensic vouchers for period ${fromDate} to ${toDate}:`, error);
-    return [];
-  }
+    return {
+      voucherNumber: getTextContent(node, 'VOUCHERNUMBER'),
+      voucherType: unescapeXml(getTextContent(node, 'VOUCHERTYPENAME')),
+      date: tallyDateToISO(getTextContent(node, 'DATE')),
+      narration: unescapeXml(getTextContent(node, 'NARRATION')),
+      partyName: unescapeXml(getTextContent(node, 'PARTYLEDGERNAME')),
+      amount: Math.abs(amount),
+      isCancelled,
+      isOptional,
+      isDebit
+    };
+  });
 }
 
 
@@ -2090,7 +2088,6 @@ function buildFixedAssetEntriesXml(fromDate: string, toDate: string): string {
           <COLLECTION NAME="FixedAssetEntries">
             <TYPE>Voucher</TYPE>
             <WALK>AllLedgerEntries</WALK>
-            <FILTER>IsFixedAssetLedgerEntry</FILTER>
             <COMPUTE>VchDate : $..Date</COMPUTE>
             <COMPUTE>VchNumber : $..VoucherNumber</COMPUTE>
             <COMPUTE>VchType : $..VoucherTypeName</COMPUTE>
@@ -2099,9 +2096,6 @@ function buildFixedAssetEntriesXml(fromDate: string, toDate: string): string {
             <COMPUTE>IsDeemedPositive : $IsDeemedPositive</COMPUTE>
             <COMPUTE>Narration : $..Narration</COMPUTE>
           </COLLECTION>
-          <SYSTEM TYPE="FORMULAS" NAME="IsFixedAssetLedgerEntry">
-            $$IsGroupOF:$$LedgerParent:$LedgerName:"Fixed Assets"
-          </SYSTEM>
         </TDLMESSAGE>
       </TDL>
     </DESC>
@@ -2163,78 +2157,75 @@ export async function fetchFixedAssetsFromTally(
 
       if (!isFA) return;
 
-      const opStr = getTextContent(node, 'OPENINGBALANCE').replace(/[₹,\s]/g, '').trim();
-      let openingBalance = parseFloat(opStr);
-      if (isNaN(openingBalance)) openingBalance = 0;
-      // In Tally: credit balances end with "Cr" or are negative
-      const isOpCredit = getTextContent(node, 'OPENINGBALANCE').toUpperCase().includes('CR');
-      if (isOpCredit) openingBalance = -Math.abs(openingBalance);
-      else openingBalance = Math.abs(openingBalance);
+      // shortcut: accumulated depreciation kept under Fixed Assets is a provision, not an asset; matched by name
+      if (/accumulated|depreciation/i.test(name)) return;
 
-      const clStr = getTextContent(node, 'CLOSINGBALANCE').replace(/[₹,\s]/g, '').trim();
-      let closingBalance = parseFloat(clStr);
-      if (isNaN(closingBalance)) closingBalance = 0;
-      const isClCredit = getTextContent(node, 'CLOSINGBALANCE').toUpperCase().includes('CR');
-      if (isClCredit) closingBalance = -Math.abs(closingBalance);
-      else closingBalance = Math.abs(closingBalance);
+      // Tally gives today's closing (it ignores the period here); Dr is negative unless the text says Dr/Cr
+      const clText = getTextContent(node, 'CLOSINGBALANCE');
+      const clNum = parseFloat(clText.replace(/[₹,\s]|Dr|Cr/gi, '')) || 0;
+      const closingNow = /cr/i.test(clText) ? -Math.abs(clNum) : /dr/i.test(clText) ? Math.abs(clNum) : -clNum;
 
       assetsMap.set(name.toUpperCase(), {
         name,
         ledgerName: name,
         parentGroup: parent || 'Fixed Assets',
-        openingBalance,
-        closingBalance,
+        openingBalance: closingNow, // moved back to the FY start below
+        closingBalance: closingNow, // moved back to toDate below
         additions: [],
         deletions: []
       });
     });
 
-    // 2. Fetch ledger transaction entries (Additions/Deletions)
-    const entriesXml = buildFixedAssetEntriesXml(fromDate, toDate);
-    const entriesResp = await sendTallyRequest(entriesXml, config, 30000);
+    // 2. Ledger entries from the FY start to the current FY end; filtered to asset ledgers here
+    // (a walked collection returns <LEDGERENTRY> rows, not vouchers)
+    const fyStart = new Date();
+    const currentFyEnd = `${fyStart.getMonth() >= 3 ? fyStart.getFullYear() + 1 : fyStart.getFullYear()}-03-31`;
+    const fetchTo = currentFyEnd > toDate ? currentFyEnd : toDate;
+    const entriesXml = buildFixedAssetEntriesXml(fromDate, fetchTo);
+    const entriesResp = await sendTallyRequest(entriesXml, config, 35000);
     const entriesDoc = parseXml(entriesResp);
-    const voucherNodes = getAllElements(entriesDoc, 'VOUCHER');
+    getAllElements(entriesDoc, 'LEDGERENTRY').forEach(entry => {
+      let assetLedger = getTextContent(entry, 'ASSETLEDGER');
+      assetLedger = unescapeXml(assetLedger).replace(/\s+/g, ' ').trim();
+      if (!assetLedger) return;
 
-    voucherNodes.forEach(node => {
-      // Find all ledger entries inside this voucher node
-      const entries = getAllElements(node, 'LEDGERENTRY');
-      entries.forEach(entry => {
-        let assetLedger = getTextContent(entry, 'ASSETLEDGER');
-        assetLedger = unescapeXml(assetLedger).replace(/\s+/g, ' ').trim();
-        if (!assetLedger) return;
+      const asset = assetsMap.get(assetLedger.toUpperCase());
+      if (!asset) return;
 
-        const asset = assetsMap.get(assetLedger.toUpperCase());
-        if (!asset) return;
+      const date = tallyDateToISO(getTextContent(entry, 'VCHDATE'));
+      const voucherNo = getTextContent(entry, 'VCHNUMBER');
+      const voucherType = getTextContent(entry, 'VCHTYPE');
+      const narration = unescapeXml(getTextContent(entry, 'NARRATION'));
 
-        const date = tallyDateToISO(getTextContent(entry, 'VCHDATE'));
-        const voucherNo = getTextContent(entry, 'VCHNUMBER');
-        const voucherType = getTextContent(entry, 'VCHTYPE');
-        const narration = unescapeXml(getTextContent(entry, 'NARRATION'));
+      const amtStr = getTextContent(entry, 'AMOUNT').replace(/[₹,\s]/g, '').trim();
+      let amount = parseFloat(amtStr);
+      if (isNaN(amount)) amount = 0;
 
-        const amtStr = getTextContent(entry, 'AMOUNT').replace(/[₹,\s]/g, '').trim();
-        let amount = parseFloat(amtStr);
-        if (isNaN(amount)) amount = 0;
+      const isDeemedPositiveStr = getTextContent(entry, 'ISDEEMEDPOSITIVE').toUpperCase();
+      // For Assets, Debit increases balance (Addition), Credit decreases (Deletion)
+      // In Tally: $IsDeemedPositive = Yes means Debit. Credit amounts are negative in xml sometimes.
+      const isDebit = isDeemedPositiveStr === 'YES' || isDeemedPositiveStr === 'TRUE' || amount < 0;
+      const dr = isDebit ? Math.abs(amount) : -Math.abs(amount);
+      asset.openingBalance -= dr;
+      if (date > toDate) {
+        asset.closingBalance! -= dr;
+        return;
+      }
 
-        const isDeemedPositiveStr = getTextContent(entry, 'ISDEEMEDPOSITIVE').toUpperCase();
-        // For Assets, Debit increases balance (Addition), Credit decreases (Deletion)
-        // In Tally: $IsDeemedPositive = Yes means Debit. Credit amounts are negative in xml sometimes.
-        const isDebit = isDeemedPositiveStr === 'YES' || isDeemedPositiveStr === 'TRUE' || amount < 0;
-
-        asset.additions.push({
-          date,
-          voucherNo,
-          voucherType,
-          amount: Math.abs(amount),
-          type: isDebit ? 'Addition' : 'Deletion',
-          narration
-        });
+      asset.additions.push({
+        date,
+        voucherNo,
+        voucherType,
+        amount: Math.abs(amount),
+        type: isDebit ? 'Addition' : 'Deletion',
+        narration
       });
     });
 
     return Array.from(assetsMap.values());
   } catch (err) {
     console.error('[TallyAPI] Error fetching fixed assets:', err);
-    return [];
+    throw err; // the screen shows the error; an empty list would look like "no fixed assets"
   }
 }
 

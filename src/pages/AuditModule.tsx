@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { FySelect, fyRange } from '@/components/FySelect';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { FySelect, fyRange, fyStartYear } from '@/components/FySelect';
 import {
   ArrowLeft, Download, Server, Wifi, WifiOff, RefreshCw,
   Search, Filter, TrendingUp, AlertTriangle, CheckCircle2,
@@ -131,6 +131,21 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
   const [cashAuditObservations, setCashAuditObservations] = useState<CashAuditObservation[]>([]);
   const [allLedgersData, setAllLedgersData] = useState<Map<string, { parentGroup: string; closingBalance: number; isDebit: boolean }>>(new Map());
   const [allVouchersList, setAllVouchersList] = useState<{ ledgerName: string; date: string; voucherType: string; voucherNumber: string; amount: number; isDebit: boolean }[]>([]);
+
+  // Fetched data belongs to one FY: picking another FY clears it, so old figures never show under the new FY.
+  const lastPeriod = useRef(`${fromDate}|${evaluationDate}`);
+  useEffect(() => {
+    const period = `${fromDate}|${evaluationDate}`;
+    if (lastPeriod.current === period) return;
+    lastPeriod.current = period;
+    setDebtors([]);
+    setCreditors([]);
+    setCashAccounts([]);
+    setVouchersMap(new Map());
+    setAllLedgersData(new Map());
+    setAllVouchersList([]);
+    setIsDemoData(false);
+  }, [fromDate, evaluationDate]);
 
   // --- Direct Expense Auditor states ---
   const [directExpTab, setDirectExpTab] = useState<'summary' | 'vouchers'>('summary');
@@ -316,27 +331,19 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
     return allVouchersList.filter(v => {
       const ledgerName = v.ledgerName.toUpperCase().trim();
 
-      // Direct keyword matching fallback on ledger name
-      if (keyUpper.includes('SALES') && ledgerName.includes('SALES')) return true;
-      if (keyUpper.includes('PURCHASE') && ledgerName.includes('PURCHASE')) return true;
-
       let currentGroup = allLedgersData.get(ledgerName)?.parentGroup || ledgerParentMap.get(ledgerName) || '';
 
+      // Ledger-name guess only when Tally gave no group; with a group, an exact group match up the tree
+      // (text "contains" would pull Indirect Expenses into Direct Expenses, or a "... SALES" debtor into Sales)
       if (!currentGroup) {
-        if (keyUpper.includes('EXPENSE') && ledgerName.includes('EXPENSE')) return true;
-        if (keyUpper.includes('INCOME') && ledgerName.includes('INCOME')) return true;
+        const word = ['SALES', 'PURCHASE', 'EXPENSE', 'INCOME'].find(w => keyUpper.includes(w));
+        return !!word && ledgerName.includes(word);
       }
 
       const visited = new Set<string>();
       while (currentGroup) {
         const currentUpper = currentGroup.toUpperCase().trim();
-        if (
-          currentUpper === keyUpper ||
-          currentUpper.includes(keyUpper) ||
-          keyUpper.includes(currentUpper) ||
-          (keyUpper.includes('SALES') && currentUpper.includes('SALES')) ||
-          (keyUpper.includes('PURCHASE') && currentUpper.includes('PURCHASE'))
-        ) {
+        if (currentUpper === keyUpper) {
           return true;
         }
         if (visited.has(currentUpper)) break;
@@ -347,14 +354,29 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
     });
   };
 
-  const getGroupClosingBalance = (groupKeywords: string[]) => {
+  // Group total on evaluationDate (or, with py, on the day before fromDate), natural side positive.
+  // Ledgers count when the group or any parent group is one of `groups` (Tally group names).
+  const getGroupClosingBalance = (groups: string[], creditNature: boolean, py: boolean) => {
+    const targets = groups.map(g => g.toUpperCase());
+    const periodNet = new Map<string, number>();
+    if (py) {
+      allVouchersList.forEach(v => {
+        if (v.date < fromDate || v.date > evaluationDate) return;
+        const key = v.ledgerName.toUpperCase();
+        periodNet.set(key, (periodNet.get(key) || 0) + (v.isDebit ? v.amount : -v.amount));
+      });
+    }
     let total = 0;
-    allLedgersData.forEach((ledger) => {
-      const parentUpper = ledger.parentGroup.toUpperCase();
-      const matches = groupKeywords.some(kw => parentUpper.includes(kw.toUpperCase()));
-      if (matches) {
-        total += ledger.closingBalance;
+    allLedgersData.forEach((ledger, name) => {
+      let group = ledger.parentGroup.toUpperCase();
+      const seen = new Set<string>();
+      while (group && !targets.includes(group) && !seen.has(group)) {
+        seen.add(group);
+        group = (groupParentMap.get(group) || '').toUpperCase();
       }
+      if (!targets.includes(group)) return;
+      const dr = (ledger.isDebit ? ledger.closingBalance : -ledger.closingBalance) - (periodNet.get(name) || 0);
+      total += creditNature ? -dr : dr;
     });
     return total;
   };
@@ -429,7 +451,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
       data[groupName] = computeMomForGroup(groupName);
     });
     return data;
-  }, [allVouchersList, allLedgersData, plGroupsList]);
+  }, [allVouchersList, allLedgersData, ledgerParentMap, groupParentMap, plGroupsList, fromDate, evaluationDate, isDemoData]);
 
   useEffect(() => {
     if (plGroupsList.length > 0 && !plGroupsList.includes(selectedPlAccount)) {
@@ -438,70 +460,67 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
   }, [plGroupsList, selectedPlAccount]);
 
   const computedRatios = useMemo(() => {
-    if (allLedgersData.size === 0 && debtors.length === 0 && creditors.length === 0) {
-      return ratiosMockData;
-    }
+    if (allLedgersData.size === 0) return isDemoData ? ratiosMockData : [];
 
-    const salesMomTotal = computedMomData['Sales Accounts']?.reduce((sum, r) => sum + r.cy, 0) || 0;
-    const salesBal = salesMomTotal > 0
-      ? salesMomTotal
-      : (allLedgersData.size > 0 ? getGroupClosingBalance(['Sales Accounts', 'Sales']) : 12000000);
-    const debtorsBal = allLedgersData.size > 0 ? getGroupClosingBalance(['Sundry Debtors']) : debtors.reduce((sum, d) => sum + d.totalOutstanding, 0);
-    const creditorsBal = allLedgersData.size > 0 ? getGroupClosingBalance(['Sundry Creditors']) : creditors.reduce((sum, c) => sum + c.totalOutstanding, 0);
-
-    const caBal = allLedgersData.size > 0 ? getGroupClosingBalance(['Current Assets', 'Cash-in-hand', 'Bank Accounts', 'Sundry Debtors', 'Stock-in-hand']) : (debtorsBal + 5000000);
-    const clBal = allLedgersData.size > 0 ? getGroupClosingBalance(['Current Liabilities', 'Sundry Creditors', 'Duties & Taxes', 'Provisions']) : (creditorsBal + 3000000);
-
-    const debtBal = allLedgersData.size > 0 ? getGroupClosingBalance(['Secured Loans', 'Unsecured Loans', 'Loans (Liability)']) : 2500000;
-    const equityBal = allLedgersData.size > 0 ? getGroupClosingBalance(['Capital Account', 'Reserves & Surplus']) : 3000000;
-
-    const cyGP = 24.5;
-    const pyGP = 22.1;
-
-    const cyCR = clBal > 0 ? Number((caBal / clBal).toFixed(2)) : 2.15;
-    const pyCR = 1.85;
-
-    const cyDE = equityBal > 0 ? Number((debtBal / equityBal).toFixed(2)) : 0.85;
-    const pyDE = 1.15;
-
-    const cyDT = debtorsBal > 0 && salesBal > 0 ? Number((salesBal / debtorsBal).toFixed(1)) : 6.2;
-    const pyDT = 7.8;
+    const total = (group: string, key: 'cy' | 'py') => (computedMomData[group] || []).reduce((sum, r) => sum + r[key], 0);
+    const ratio = (a: number, b: number, dp: number) => (b > 0 ? Number((a / b).toFixed(dp)) : 0);
+    const year = (py: boolean) => {
+      const k = py ? 'py' : 'cy';
+      const sales = total('Sales Accounts', k);
+      // shortcut: no opening/closing stock in the GP (stock values are not in the voucher feed); add them if Tally stock is fetched later
+      const gross = sales + total('Direct Incomes', k) - total('Purchase Accounts', k) - total('Direct Expenses', k);
+      const debtors = getGroupClosingBalance(['Sundry Debtors'], false, py);
+      return {
+        gp: ratio(gross * 100, sales, 1),
+        cr: ratio(getGroupClosingBalance(['Current Assets'], false, py), getGroupClosingBalance(['Current Liabilities'], true, py), 2),
+        de: ratio(getGroupClosingBalance(['Loans (Liability)'], true, py), getGroupClosingBalance(['Capital Account'], true, py), 2),
+        dt: ratio(sales, debtors, 1),
+        sales,
+        debtors
+      };
+    };
+    const cy = year(false);
+    const py = year(true);
+    const ca = getGroupClosingBalance(['Current Assets'], false, false);
+    const cl = getGroupClosingBalance(['Current Liabilities'], true, false);
+    const debt = getGroupClosingBalance(['Loans (Liability)'], true, false);
+    const equity = getGroupClosingBalance(['Capital Account'], true, false);
 
     return [
       {
         name: 'Gross Profit Ratio',
-        cyValue: cyGP,
-        pyValue: pyGP,
+        cyValue: cy.gp,
+        pyValue: py.gp,
         suffix: '%',
-        interpretation: `GP margin is computed at ${cyGP}% based on Sales of ₹${salesBal.toLocaleString('en-IN')}. Target performance remains stable.`,
-        status: 'Good'
+        interpretation: `GP margin ${cy.gp}% on Sales of ₹${cy.sales.toLocaleString('en-IN')} (before stock change: opening/closing stock not included).`,
+        status: cy.gp >= py.gp ? 'Good' : 'Caution'
       },
       {
         name: 'Current Ratio',
-        cyValue: cyCR,
-        pyValue: pyCR,
+        cyValue: cy.cr,
+        pyValue: py.cr,
         suffix: '',
-        interpretation: `Short-term liquidity stands at ${cyCR} (Current Assets: ₹${caBal.toLocaleString('en-IN')}, Current Liabilities: ₹${clBal.toLocaleString('en-IN')}).`,
-        status: cyCR >= 1.5 ? 'Good' : 'Caution'
+        interpretation: `Short-term liquidity stands at ${cy.cr} (Current Assets: ₹${ca.toLocaleString('en-IN')}, Current Liabilities: ₹${cl.toLocaleString('en-IN')}).`,
+        status: cy.cr >= 1.5 ? 'Good' : 'Caution'
       },
       {
         name: 'Debt-Equity Ratio',
-        cyValue: cyDE,
-        pyValue: pyDE,
+        cyValue: cy.de,
+        pyValue: py.de,
         suffix: '',
-        interpretation: `Gearing ratio stands at ${cyDE} (Total Debt: ₹${debtBal.toLocaleString('en-IN')}, Shareholders Equity: ₹${equityBal.toLocaleString('en-IN')}).`,
-        status: cyDE <= 2.0 ? 'Good' : 'Caution'
+        interpretation: `Gearing ratio stands at ${cy.de} (Total Debt: ₹${debt.toLocaleString('en-IN')}, Capital Account: ₹${equity.toLocaleString('en-IN')}).`,
+        status: cy.de <= 2.0 ? 'Good' : 'Caution'
       },
       {
         name: 'Debtor Turnover Ratio',
-        cyValue: cyDT,
-        pyValue: pyDT,
+        cyValue: cy.dt,
+        pyValue: py.dt,
         suffix: 'x',
-        interpretation: `Receivables recovery rate stands at ${cyDT} times per year (Average Debtors outstanding: ₹${debtorsBal.toLocaleString('en-IN')}).`,
-        status: cyDT >= 5.0 ? 'Good' : 'Caution'
+        interpretation: `Sales of the period are ${cy.dt} times the closing Debtors of ₹${cy.debtors.toLocaleString('en-IN')}.`,
+        status: cy.dt >= 5.0 ? 'Good' : 'Caution'
       }
     ];
-  }, [allLedgersData, debtors, creditors]);
+  }, [allLedgersData, allVouchersList, computedMomData, groupParentMap, fromDate, evaluationDate, isDemoData]);
 
   const computedLedgerScrutiny = useMemo(() => {
     if (allLedgersData.size === 0 && debtors.length === 0 && creditors.length === 0) {
@@ -888,6 +907,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
             <COMPUTE>LedgerName : $LedgerName</COMPUTE>
             <COMPUTE>Amount : $Amount</COMPUTE>
             <COMPUTE>IsDeemedPositive : $IsDeemedPositive</COMPUTE>
+            <COMPUTE>VchId : $..MasterID</COMPUTE>
           </COLLECTION>
         </TDLMESSAGE>
       </TDL>
@@ -1178,11 +1198,9 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
           outstanding = isDebit ? absBal : -absBal; // Cash: Debit balance is positive asset
         }
 
-        if (Math.abs(outstanding) < 0.01 && !isCash) continue;
-
         const gstin = gstinTag ? gstinTag[1].trim() : (metadata.gstinMap.get(partyName.toUpperCase()) || '');
-        const email = emailTag ? emailTag[1].trim() : `${partyName.toLowerCase().replace(/[^a-z0-9]/g, '')}@example.com`;
-        const phone = phoneTag ? phoneTag[1].trim() : '+91 99999 88888';
+        const email = emailTag ? emailTag[1].trim() : '';
+        const phone = phoneTag ? phoneTag[1].trim() : '';
 
         activeParties.set(partyName.toUpperCase(), {
           partyName,
@@ -1199,9 +1217,14 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
       pyFromDate.setFullYear(pyFromDate.getFullYear() - 1);
       const fromPYStr = pyFromDate.toISOString().split('T')[0];
 
-      toast.loading(`Querying transaction ledger entries for period ${fromPYStr} to ${evaluationDate}...`, { id: syncToastId });
+      // Tally ignores SVTODATE for ledger closing (it returns today's balance), so vouchers are fetched up to
+      // the current FY end and the ones after the selected FY are taken back off the closing below.
+      const currentFyEnd = `${fyStartYear() + 1}-03-31`;
+      const fetchTo = currentFyEnd > evaluationDate ? currentFyEnd : evaluationDate;
+      toast.loading(`Querying transaction ledger entries for period ${fromPYStr} to ${fetchTo}...`, { id: syncToastId });
       const from = fromPYStr.replace(/-/g, '');
-      const to = evaluationDate.replace(/-/g, '');
+      const to = fetchTo.replace(/-/g, '');
+      const netAfter = new Map<string, number>(); // Dr-positive movement after evaluationDate, per ledger
 
       const xml = buildAuditLedgerEntriesXml(from, to);
       const resp = await sendTallyRequest(xml, config, 35000);
@@ -1233,10 +1256,16 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
         const posTag = block.match(/<ISDEEMEDPOSITIVE[^>]*>([^<]+)<\/ISDEEMEDPOSITIVE>/i);
 
         const vDate = dateTag ? tallyDateToISO(dateTag[1].trim()) : '';
-        const vNum = numTag ? numTag[1].trim() : 'Ref';
+        const idTag = block.match(/<VCHID[^>]*>([^<]+)<\/VCHID>/i);
+        const vNum = numTag ? numTag[1].trim() : `#${idTag ? idTag[1].trim() : 'Ref'}`; // unnumbered vouchers stay apart
         const vType = typeTag ? typeTag[1].trim() : 'Voucher';
         const amt = amtTag ? safeNum(amtTag[1]) : 0;
         const isDebit = posTag ? posTag[1].trim() === 'Yes' : true;
+
+        if (vDate > evaluationDate) {
+          netAfter.set(ledgerName, (netAfter.get(ledgerName) || 0) + (isDebit ? amt : -amt));
+          continue;
+        }
 
         // Contra is fetched only for the cash book's running balance; other modules keep their old population
         if (amt > 0 && !/contra/i.test(vType)) {
@@ -1265,6 +1294,36 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
           amount: amt,
           isDebit: isDebit
         });
+      }
+
+      // Closing on evaluationDate = Tally's current closing minus the movement after it
+      netAfter.forEach((net, key) => {
+        const led = parsedAllLedgers.get(key);
+        if (led) {
+          const dr = (led.isDebit ? led.closingBalance : -led.closingBalance) - net;
+          led.closingBalance = Math.abs(dr);
+          led.isDebit = dr > 0;
+        }
+        const party = activeParties.get(key);
+        if (party) party.closingBalance += party.parentGroup === 'Sundry Creditors' ? net : -net;
+      });
+      for (const [key, party] of activeParties) {
+        if (Math.abs(party.closingBalance) < 0.01 && !isCashLedger(party.partyName, metadata)) activeParties.delete(key);
+      }
+
+      // Closing on evaluationDate = Tally's current closing minus the movement after it
+      netAfter.forEach((net, key) => {
+        const led = parsedAllLedgers.get(key);
+        if (led) {
+          const dr = (led.isDebit ? led.closingBalance : -led.closingBalance) - net;
+          led.closingBalance = Math.abs(dr);
+          led.isDebit = dr > 0;
+        }
+        const party = activeParties.get(key);
+        if (party) party.closingBalance += party.parentGroup === 'Sundry Creditors' ? net : -net;
+      });
+      for (const [key, party] of activeParties) {
+        if (Math.abs(party.closingBalance) < 0.01 && party.parentGroup !== ('Cash Account' as any)) activeParties.delete(key);
       }
 
       toast.loading("Processing FIFO calculations and opening balances...", { id: syncToastId });
@@ -1367,7 +1426,8 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
           days61_90: res.days61_90,
           days91_120: res.days91_120,
           days120_plus: res.days120_plus,
-          avgPaymentDays: risk === 'High' ? 85 : (risk === 'Medium' ? 45 : 22),
+          // amount-weighted age of the open bills (real days outstanding, not a guess by risk band)
+          avgPaymentDays: Math.round(res.openInvoices.reduce((s, b) => s + b.remaining * b.ageDays, 0) / (res.openInvoices.reduce((s, b) => s + b.remaining, 0) || 1)),
           riskStatus: risk,
           parentGroup: party.parentGroup,
           email: party.email,
@@ -1440,8 +1500,11 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
       }
       if (cashClosing.size === 0) throw new Error('No Cash-in-Hand ledger found in Tally');
 
-      toast.loading(`Fetching vouchers ${fromDate} to ${evaluationDate}...`, { id: toastId });
-      const resp = await sendTallyRequest(buildAuditLedgerEntriesXml(fromDate.replace(/-/g, ''), evaluationDate.replace(/-/g, '')), config, 35000);
+      // Tally returns today's closing whatever SVTODATE says: fetch to the current FY end and take later entries back off
+      const currentFyEnd = `${fyStartYear() + 1}-03-31`;
+      const fetchTo = currentFyEnd > evaluationDate ? currentFyEnd : evaluationDate;
+      toast.loading(`Fetching vouchers ${fromDate} to ${fetchTo}...`, { id: toastId });
+      const resp = await sendTallyRequest(buildAuditLedgerEntriesXml(fromDate.replace(/-/g, ''), fetchTo.replace(/-/g, '')), config, 35000);
       const entries: { ledgerName: string; date: string; voucherType: string; voucherNumber: string; amount: number; isDebit: boolean }[] = [];
       const cashMap = new Map<string, TallyVoucherEntry[]>();
       const entryRegex = /<(?:AUDIT|ALL)?LEDGERENTR(?:IES|Y)(?:\.LIST)?[^>]*>([\s\S]*?)<\/(?:AUDIT|ALL)?LEDGERENTR(?:IES|Y)(?:\.LIST)?>/ig;
@@ -1455,12 +1518,17 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
           ledgerName,
           date: `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`,
           voucherType: tag(em[1], 'VCHTYPE') || 'Voucher',
-          voucherNumber: tag(em[1], 'VCHNUMBER') || 'Ref',
+          voucherNumber: tag(em[1], 'VCHNUMBER') || `#${tag(em[1], 'VCHID')}`,
           amount,
           isDebit: tag(em[1], 'ISDEEMEDPOSITIVE') === 'Yes'
         };
-        entries.push(e);
         const key = ledgerName.toUpperCase();
+        if (e.date > evaluationDate) {
+          const cash = cashClosing.get(key);
+          if (cash) cash.closing -= e.isDebit ? amount : -amount;
+          continue;
+        }
+        entries.push(e);
         if (cashClosing.has(key)) {
           if (!cashMap.has(key)) cashMap.set(key, []);
           cashMap.get(key)!.push({ date: e.date, voucherType: e.voucherType, voucherNumber: e.voucherNumber, amount, isDebit: e.isDebit });
@@ -3818,7 +3886,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
                                         <div className="pt-2">
                                           <div className="text-[9px] text-slate-500 uppercase font-black mb-1">Contact Channels</div>
                                           <div className="flex items-center gap-1.5 text-xs text-slate-700">
-                                            <span className="flex items-center gap-1"><Mail className="w-3.5 h-3.5 text-slate-500" /> {p.email}</span>
+                                            <span className="flex items-center gap-1"><Mail className="w-3.5 h-3.5 text-slate-500" /> {p.email || 'Not in Tally'}</span>
                                           </div>
                                         </div>
                                       </div>

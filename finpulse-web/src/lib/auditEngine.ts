@@ -3250,7 +3250,7 @@ export function runAuditSampling(vouchers: { ledgerName: string; date: string; v
   if (!vouchers || vouchers.length === 0) return [];
 
   // Population = vouchers, not ledger lines: lines of one voucher share date + type + number.
-  // Voucher value = its debit total; the ledger shown is the voucher's biggest line.
+  // Voucher value = its debit total (or its biggest line when only one side is given); ledger shown = biggest line.
   const byVoucher = new Map<string, SampleItem & { top: number }>();
   vouchers.forEach(v => {
     const key = `${v.date}_${v.voucherType}_${v.voucherNumber}`;
@@ -3263,7 +3263,7 @@ export function runAuditSampling(vouchers: { ledgerName: string; date: string; v
     if (v.isDebit) item.amount += amt;
     if (amt > item.top) { item.top = amt; item.ledgerName = v.ledgerName; item.isDebit = v.isDebit; }
   });
-  const pool: SampleItem[] = [...byVoucher.values()].map(({ top, ...item }) => item);
+  const pool: SampleItem[] = [...byVoucher.values()].map(({ top, ...item }) => ({ ...item, amount: Math.max(item.amount, top) }));
 
   switch (config.method) {
     case 'high-value': {
