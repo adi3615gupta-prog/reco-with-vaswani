@@ -283,7 +283,14 @@ class SuiteErrorBoundary extends React.Component<
           <div className="flex items-center gap-3 pt-2">
             <button
               type="button"
-              onClick={() => this.setState({ hasError: false, error: null })}
+              onClick={() => {
+                // A module file from an older deploy cannot load again; reload to get the new version.
+                if (/dynamically imported module|Importing a module script failed/i.test(String(this.state.error?.message || ''))) {
+                  window.location.reload();
+                  return;
+                }
+                this.setState({ hasError: false, error: null });
+              }}
               className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer shadow-xs"
             >
               Retry Module
