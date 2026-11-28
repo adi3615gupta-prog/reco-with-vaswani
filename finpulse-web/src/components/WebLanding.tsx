@@ -1,158 +1,559 @@
-import { ShieldCheck, Download, ArrowRight, Lock, MonitorDown, Plug, FolderOpen } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import {
+  ArrowRight, Briefcase, Building2, Calculator, CheckCircle2, ChevronDown, Download, FileCheck2, FileText,
+  Landmark, Lock, Mail, MapPin, Menu, MessageCircle, MonitorDown, Phone, Plug, Receipt, ScrollText, ShieldCheck,
+  Store, BadgeCheck, Globe2, Clock, X, type LucideIcon,
+} from 'lucide-react';
+import { ThemeToggle } from '@/components/ThemeToggle';
 
-/** What runs on the website today (keep in step with WEB_ALLOWED_ROUTES in src/lib/webBuild.ts). */
-const WEB_MODULES = [
-  { title: 'GST Reconciliation', text: 'Purchase register vs GSTR-2B: mismatch, missed ITC, Section 16(2)(aa) risk, party-wise report, Excel.' },
-  { title: 'TDS Reconciliation', text: 'Tally ledgers vs Form 26Q: section mapping, PAN check, short/excess TDS report.' },
-  { title: 'Income Tax Calculator', text: 'Old vs New regime, deductions, surcharge aur 87A rebate, PDF/Excel report.' },
-  { title: 'Monthly Audit', text: 'Audit checklist, observations, voucher samples, pending points aur Excel working papers.' },
-  { title: 'Statutory & Tax Audit', text: 'Debtors/creditors, cash, SA 520, forensic, SA 530 sampling, Clause 44, depreciation.' },
-  { title: 'Financial Statements & CMA', text: 'Schedule III statements, Bank CMA appraisal aur CMA Excel report.' },
-  { title: 'Tally Tools', text: 'Direct import, ledger import, entries maker (Excel to Tally), daybook converter, voucher reclassifier.' },
-  { title: 'GST Helpers', text: 'GSTR-2B tracker aur GSTIN scan.' },
+const CONTACT = {
+  phone: '+91 89899 98663',
+  tel: 'tel:+918989998663',
+  whatsapp: 'https://wa.me/918989998663',
+  email: 'sourav.vaswani01@gmail.com',
+  address: 'Shiv Colony, Pimple Saudagar, PCMC, Pune 411017, Maharashtra',
+  hours: 'Monday to Saturday, 10:00 AM to 7:00 PM',
+};
+
+const PRICE = 'Contact for price';
+
+const SERVICE_GROUPS: { title: string; items: { name: string; text: string; icon: LucideIcon }[] }[] = [
+  {
+    title: 'Business Registration',
+    items: [
+      { name: 'Company Formation', text: 'Private limited company incorporation, from name approval to certificate.', icon: Building2 },
+      { name: 'LLP Formation', text: 'Limited liability partnership registration with LLP agreement filing.', icon: Briefcase },
+      { name: 'GST Registration', text: 'New GSTIN for proprietors, firms and companies, with document review.', icon: Receipt },
+      { name: 'Shop Act Licence', text: 'Shop and establishment registration under the state Act.', icon: Store },
+      { name: 'Udyam Registration', text: 'MSME (Udyam) certificate for access to government schemes and credit.', icon: BadgeCheck },
+      { name: 'LEI Number', text: 'Legal Entity Identifier for high-value banking and capital market transactions.', icon: Globe2 },
+    ],
+  },
+  {
+    title: 'GST Compliance',
+    items: [
+      { name: 'GST Returns', text: 'Monthly and quarterly GSTR-1 and GSTR-3B filing with GSTR-2B reconciliation.', icon: FileCheck2 },
+      { name: 'GST Amendments', text: 'Changes to address, partners, business activity and other registration details.', icon: FileText },
+      { name: 'GST Notices', text: 'Review and reply to ASMT-10, DRC-01 and other GST notices.', icon: ScrollText },
+    ],
+  },
+  {
+    title: 'Income Tax & TDS',
+    items: [
+      { name: 'Income Tax Returns', text: 'ITR filing for salaried individuals, professionals, businesses and firms.', icon: Calculator },
+      { name: 'TDS Returns', text: 'Quarterly 24Q and 26Q filing, challan matching and Form 16/16A.', icon: Receipt },
+      { name: 'Income Tax Notices', text: 'Response to intimations, defective return and scrutiny notices.', icon: ScrollText },
+    ],
+  },
+  {
+    title: 'Corporate Compliance',
+    items: [
+      { name: 'Company / LLP ROC Filing', text: 'Annual returns and financial statement filing for companies and LLPs.', icon: Landmark },
+      { name: 'MCA Filings', text: 'Event-based MCA forms: director changes, registered office, capital changes.', icon: FileText },
+    ],
+  },
 ];
 
-const DESKTOP_ONLY = 'GST portal autopilot (GSTR-2B, GSTR-1, GSTR-3B download), Returns & 12M filing, GST notices, practice dashboard, consolidation aur multi-PC office (LAN).';
+const ALL_SERVICES = SERVICE_GROUPS.flatMap((g) => g.items.map((i) => i.name));
+const SOFTWARE_PLAN = 'Software plan enquiry';
+
+/** What runs on the website today (keep in step with WEB_ALLOWED_ROUTES in src/lib/webBuild.ts). */
+const TOOL_GROUPS = [
+  { title: 'GST & TDS', items: ['GST Reconciliation (Purchase register vs GSTR-2B)', 'TDS Reconciliation (Tally vs Form 26Q)', 'GSTR-2B Tracker and GSTIN Scan'] },
+  { title: 'Audit', items: ['Monthly Audit working papers', 'Statutory and Tax Audit (SA 530, Clause 44, depreciation)', 'Debtors, creditors and forensic review'] },
+  { title: 'Reporting & CMA', items: ['Financial Statements (Schedule III)', 'Bank CMA appraisal and CMA Excel report', 'Income Tax Calculator (old vs new regime)'] },
+  { title: 'Tally', items: ['Direct import and ledger import', 'Entries maker (Excel to Tally XML)', 'Daybook converter and voucher reclassifier'] },
+];
+
+const DESKTOP_ONLY = 'GST portal autopilot (GSTR-2B, GSTR-1, GSTR-3B download), returns and 12-month filing, GST notice tracking, practice dashboard and multi-PC office use.';
+
+const STEPS = [
+  { title: 'Share your documents', text: 'Send the documents on WhatsApp or email. We confirm the checklist and timeline.' },
+  { title: 'We prepare and file', text: 'We prepare the application or return, share it for your approval and file it.' },
+  { title: 'Acknowledgement and follow-up', text: 'You receive the acknowledgement. We track the status and remind you of due dates.' },
+];
+
+/** Add real client quotes here (with the client's consent). The section stays hidden while this list is empty. */
+const TESTIMONIALS: { quote: string; name: string; business: string; city: string }[] = [];
+
+const BLOG_POSTS = [
+  { href: '/blog/gst-registration-documents.html', title: 'GST registration: documents checklist', text: 'The documents a proprietor, partnership firm or company needs before applying for GST registration.' },
+  { href: '/blog/reply-to-gst-notice.html', title: 'How to reply to a GST notice', text: 'Read the notice, check the period and the amount, gather records and reply before the due date.' },
+  { href: '/blog/udyam-registration.html', title: 'Udyam registration: benefits and steps', text: 'Who should register as an MSME, what it costs and the benefits that come with the certificate.' },
+];
+
+const FAQS = [
+  { q: 'Do I need to visit your office?', a: 'No. All services are delivered online across India. Documents are shared on WhatsApp or email.' },
+  { q: 'How long does a registration take?', a: 'It depends on the department. GST and Udyam registrations usually complete within a few working days of filing; company formation takes longer. We share the expected timeline before starting.' },
+  { q: 'How is the fee decided?', a: 'Fees depend on the type of entity and the volume of work. Contact us with your requirement and we will share a quote. Government fees, where applicable, are charged at actuals.' },
+  { q: 'Are the software tools free?', a: 'Yes. The web tools are free during early access and need no login. Paid plans with additional features will be announced later.' },
+  { q: 'Is my data safe with the software tools?', a: 'Files you upload to the web tools are processed inside your browser and are not sent to our servers.' },
+  { q: 'Can I cancel a service?', a: 'Yes. See the cancellation and refund policy in our Terms of Service.' },
+];
+
+const goTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+const NAV = [
+  { id: 'services', label: 'Services' },
+  { id: 'software', label: 'Software' },
+  { id: 'pricing', label: 'Pricing' },
+  { id: 'blog', label: 'Blog' },
+  { id: 'contact', label: 'Contact' },
+];
+
+const btnPrimary = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-300 dark:bg-blue-300 dark:text-slate-950 dark:hover:bg-blue-200';
+const btnAccent = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-amber-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-amber-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400';
+const btnOutline = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-800 transition-colors duration-150 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-300 dark:border-slate-700 dark:text-slate-100 dark:hover:bg-slate-800';
+const card = 'rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900';
+const muted = 'text-slate-600 dark:text-slate-400';
+const section = 'mx-auto max-w-6xl scroll-mt-20 px-4 py-16 sm:px-6 md:py-20';
+const h2 = 'text-2xl font-bold tracking-tight md:text-3xl';
+const field = 'mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base text-slate-900 focus:border-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-300 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
 interface WebLandingProps {
   onEnter: () => void;
 }
 
 /**
- * Public landing page for the web build (finpulse.co.in): FinPulse is the company,
- * Audit with Vaswani is the software.
- * Lists what runs in the browser, the Tally Bridge extension and what stays desktop-only.
+ * Public landing page for the web build (finpulse.co.in).
+ * FinPulse Consulting offers registration and compliance services; Audit with Vaswani is the software.
  */
-export const WebLanding = ({ onEnter }: WebLandingProps) => (
-  <div className="min-h-screen bg-slate-50 text-slate-900">
-    {/* Header */}
-    <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-        <div className="flex items-center gap-2">
-          <img src="/logo.png" alt="FinPulse logo" className="h-8 w-auto" />
-          <div className="leading-tight">
-            <span className="block text-lg font-extrabold tracking-tight">FinPulse</span>
-            <span className="block text-[11px] font-semibold text-slate-500">Audit with Vaswani</span>
+export const WebLanding = ({ onEnter }: WebLandingProps) => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [pricingTab, setPricingTab] = useState<'services' | 'software'>('services');
+  const [service, setService] = useState('');
+  const [status, setStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const [error, setError] = useState('');
+
+  const enquire = (name: string) => {
+    setService(name);
+    goTo('contact');
+  };
+
+  const navClick = (id: string) => {
+    setMenuOpen(false);
+    goTo(id);
+  };
+
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const data = Object.fromEntries(new FormData(form)) as Record<string, string>;
+    if (!data.name?.trim()) return setError('Please enter your name.');
+    if (!/^[+\d][\d\s-]{9,14}$/.test(data.phone?.trim() ?? '')) return setError('Please enter a valid phone number.');
+    if (data.email && !/^\S+@\S+\.\S+$/.test(data.email)) return setError('Please enter a valid email address.');
+    setError('');
+    setStatus('sending');
+    try {
+      const res = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      setStatus('sent');
+      form.reset();
+      setService('');
+    } catch {
+      setStatus('error');
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 pb-16 text-slate-900 dark:bg-slate-950 dark:text-slate-100 md:pb-0">
+      <a href="#main" onClick={(e) => { e.preventDefault(); goTo('main'); }} className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-white focus:px-4 focus:py-2">
+        Skip to content
+      </a>
+
+      {/* Header */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-950/90">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex items-center gap-2">
+            <img src="/logo.png" alt="FinPulse logo" className="h-8 w-auto" />
+            <div className="leading-tight">
+              <span className="block text-lg font-extrabold tracking-tight">FinPulse</span>
+              <span className={`block text-[11px] font-semibold ${muted}`}>Consulting · Audit with Vaswani</span>
+            </div>
+          </div>
+          <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
+            {NAV.map((n) => (
+              <button key={n.id} onClick={() => navClick(n.id)} className="cursor-pointer rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">
+                {n.label}
+              </button>
+            ))}
+          </nav>
+          <div className="flex items-center gap-2">
+            <ThemeToggle />
+            <button onClick={onEnter} className={`${btnPrimary} hidden sm:inline-flex`}>Open Web Tools</button>
+            <button
+              onClick={() => setMenuOpen((o) => !o)}
+              aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+              aria-expanded={menuOpen}
+              className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-slate-300 lg:hidden dark:border-slate-700"
+            >
+              {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
           </div>
         </div>
-        <button
-          onClick={onEnter}
-          className="min-h-11 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-500"
-        >
-          Web tools kholo
-        </button>
-      </div>
-    </header>
+        {menuOpen && (
+          <nav aria-label="Mobile" className="border-t border-slate-200 bg-white px-4 py-3 lg:hidden dark:border-slate-800 dark:bg-slate-950">
+            {NAV.map((n) => (
+              <button key={n.id} onClick={() => navClick(n.id)} className="block min-h-11 w-full cursor-pointer rounded-lg px-3 text-left text-base font-medium hover:bg-slate-100 dark:hover:bg-slate-800">
+                {n.label}
+              </button>
+            ))}
+            <button onClick={onEnter} className={`${btnPrimary} mt-2 w-full`}>Open Web Tools</button>
+          </nav>
+        )}
+      </header>
 
-    {/* Hero */}
-    <section className="mx-auto max-w-4xl px-6 pb-12 pt-20 text-center">
-      <p className="mb-4 text-xs font-bold uppercase tracking-widest text-indigo-600">
-        Chartered Accountants aur tax professionals ke liye
-      </p>
-      <h1 className="text-4xl font-extrabold tracking-tight md:text-5xl">
-        GST aur Income Tax ka kaam, seedha browser mein.
-      </h1>
-      <p className="mx-auto mt-5 max-w-2xl text-base text-slate-600">
-        Apni files upload karo, result aur Excel report turant paao. Koi installation nahi chahiye.
-        <strong>Audit with Vaswani</strong> software ke zyada-tar modules ab browser mein chalte hain.
-      </p>
-      <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-        <button
-          onClick={onEnter}
-          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-bold uppercase tracking-wider text-white hover:bg-indigo-500"
-        >
-          Web tools shuru karein <ArrowRight className="h-4 w-4" />
-        </button>
-      </div>
-    </section>
-
-    {/* Web tools */}
-    <section className="mx-auto max-w-6xl px-6 py-12">
-      <h2 className="mb-8 text-center text-2xl font-extrabold">Web par available modules</h2>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {WEB_MODULES.map((m) => (
-          <div key={m.title} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h3 className="font-bold">{m.title}</h3>
-            <p className="mt-2 text-sm text-slate-600">{m.text}</p>
-          </div>
-        ))}
-      </div>
-    </section>
-
-    {/* Tally Bridge extension */}
-    <section className="mx-auto max-w-6xl px-6 py-12">
-      <div className="grid gap-6 rounded-2xl border border-slate-200 bg-white p-8 shadow-sm md:grid-cols-2 md:items-center">
-        <div>
-          <Plug className="mb-4 h-8 w-8 text-indigo-600" />
-          <h2 className="text-2xl font-extrabold">Tally se judna: FinPulse Tally Bridge</h2>
-          <p className="mt-3 text-sm text-slate-600">
-            Browser khud aapke computer ke TallyPrime se baat nahi kar sakta. Yeh chhota Chrome/Edge extension sirf finpulse.co.in aur aapke apne Tally (port 9000) ke beech kaam karta hai. Data kahin aur nahi jaata.
+      <main id="main">
+        {/* Hero */}
+        <section className="mx-auto max-w-6xl px-4 pb-12 pt-14 sm:px-6 md:pt-20">
+          <p className="mb-4 text-xs font-bold uppercase tracking-widest text-amber-700 dark:text-amber-400">Serving clients across India, online</p>
+          <h1 className="max-w-3xl text-3xl font-extrabold tracking-tight md:text-5xl">
+            Business registration, tax compliance and professional software, in one place.
+          </h1>
+          <p className={`mt-5 max-w-2xl text-base md:text-lg ${muted}`}>
+            FinPulse Consulting handles registrations, GST, income tax, TDS and ROC compliance for businesses, and offers browser-based
+            reconciliation and audit tools for CA, CS and CMA professionals.
           </p>
-          <a
-            href="/finpulse-tally-bridge.zip"
-            download
-            className="mt-6 inline-flex min-h-11 items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-bold uppercase tracking-wider text-white hover:bg-indigo-500"
-          >
-            <Download className="h-4 w-4" /> Extension download
-          </a>
-        </div>
-        <ol className="list-decimal space-y-2 pl-5 text-sm text-slate-700">
-          <li>Zip download karke kisi folder mein extract karein.</li>
-          <li>Chrome/Edge mein <code className="rounded bg-slate-100 px-1">chrome://extensions</code> kholein, <strong>Developer mode</strong> on karein.</li>
-          <li><strong>Load unpacked</strong> dabaa kar extract kiya hua folder chunein.</li>
-          <li>TallyPrime kholein (F12 → Advanced → Tally as Server, port 9000) aur page reload karein.</li>
-        </ol>
-      </div>
-    </section>
+          <div className="mt-10 grid gap-4 md:grid-cols-2">
+            <div className={`${card} flex flex-col`}>
+              <p className="text-xs font-bold uppercase tracking-widest text-amber-700 dark:text-amber-400">For Businesses</p>
+              <h2 className="mt-2 text-xl font-bold">Registration and compliance, handled end to end</h2>
+              <p className={`mt-2 flex-1 text-sm ${muted}`}>Company and LLP formation, GST, income tax, TDS, ROC filings and notice replies.</p>
+              <button onClick={() => goTo('services')} className={`${btnAccent} mt-6 w-full sm:w-auto sm:self-start`}>
+                Explore Services <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+            <div className={`${card} flex flex-col`}>
+              <p className="text-xs font-bold uppercase tracking-widest text-blue-900 dark:text-blue-300">For Professionals</p>
+              <h2 className="mt-2 text-xl font-bold">Reconciliation, audit and Tally tools in your browser</h2>
+              <p className={`mt-2 flex-1 text-sm ${muted}`}>Free during early access. No installation and no login required.</p>
+              <button onClick={onEnter} className={`${btnPrimary} mt-6 w-full sm:w-auto sm:self-start`}>
+                Open Web Tools <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </section>
 
-    {/* Privacy */}
-    <section className="mx-auto max-w-6xl px-6 py-12">
-      <div className="grid gap-6 rounded-2xl bg-white p-8 shadow-sm md:grid-cols-2 md:items-center">
-        <div>
-          <Lock className="mb-4 h-8 w-8 text-emerald-600" />
-          <h2 className="text-2xl font-extrabold">Aapka data aapke browser mein rehta hai</h2>
-          <p className="mt-3 text-sm text-slate-600">
-            Upload ki gayi files server par nahi jaati. Calculation aapke computer mein hoti hai. Save karne par data aapke chune hue folder mein jaata hai (header mein "Data folder" button).
+        {/* Trust strip */}
+        <section aria-label="Highlights" className="mx-auto max-w-6xl px-4 sm:px-6">
+          <ul className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            {[
+              { title: '2+ years', text: 'of compliance experience' },
+              { title: `${ALL_SERVICES.length} services`,text: 'registration to notice replies' },
+              { title: 'Pan-India', text: 'online service delivery' },
+              { title: 'Your device', text: 'software data stays with you' },
+            ].map((s) => (
+              <li key={s.title} className="rounded-2xl border border-slate-200 bg-white p-4 text-center dark:border-slate-800 dark:bg-slate-900">
+                <p className="text-lg font-bold text-blue-900 dark:text-blue-300">{s.title}</p>
+                <p className={`text-xs ${muted}`}>{s.text}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {/* Services */}
+        <section id="services" className={section}>
+          <h2 className={h2}>Our Services</h2>
+          <p className={`mt-2 max-w-2xl ${muted}`}>Registration, return filing and compliance services for proprietors, firms, LLPs and companies.</p>
+          {SERVICE_GROUPS.map((g) => (
+            <div key={g.title} className="mt-10">
+              <h3 className="mb-4 text-sm font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">{g.title}</h3>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {g.items.map((s) => (
+                  <div key={s.name} className={`${card} flex flex-col transition-shadow duration-200 hover:shadow-md`}>
+                    <s.icon className="h-6 w-6 text-blue-900 dark:text-blue-300" aria-hidden="true" />
+                    <h4 className="mt-3 font-bold">{s.name}</h4>
+                    <p className={`mt-1 flex-1 text-sm ${muted}`}>{s.text}</p>
+                    <div className="mt-4 flex items-center justify-between gap-3">
+                      <span className="text-sm font-semibold text-amber-700 dark:text-amber-400">{PRICE}</span>
+                      <button onClick={() => enquire(s.name)} className="min-h-11 cursor-pointer rounded-lg px-3 text-sm font-semibold text-blue-900 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-slate-800" aria-label={`Enquire about ${s.name}`}>
+                        Enquire
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+
+        {/* How we work */}
+        <section aria-labelledby="how" className="border-y border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+            <h2 id="how" className={h2}>How we work</h2>
+            <ol className="mt-8 grid gap-6 md:grid-cols-3">
+              {STEPS.map((s, i) => (
+                <li key={s.title} className="flex gap-4">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-900 font-bold text-white dark:bg-blue-300 dark:text-slate-950">{i + 1}</span>
+                  <div>
+                    <h3 className="font-bold">{s.title}</h3>
+                    <p className={`mt-1 text-sm ${muted}`}>{s.text}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        {/* Software as a Service */}
+        <section id="software" className={section}>
+          <h2 className={h2}>Software as a Service: Audit with Vaswani</h2>
+          <p className={`mt-2 max-w-2xl ${muted}`}>
+            Tools for CA, CS, CMA and finance professionals. Upload your files, review the results and export Excel reports.
+            Free during early access.
           </p>
-        </div>
-        <div className="flex items-start gap-3 rounded-xl bg-emerald-50 p-5 text-sm text-emerald-900">
-          <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" />
-          <div className="space-y-2">
-            <p>Client data kisi cloud server par nahi bheja jaata.</p>
-            <p className="flex items-start gap-2"><FolderOpen className="mt-0.5 h-4 w-4 shrink-0" /> Folder chunna Chrome/Edge mein hota hai. Doosre browsers mein data usi browser mein save hota hai.</p>
+          <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {TOOL_GROUPS.map((g) => (
+              <div key={g.title} className={card}>
+                <h3 className="font-bold">{g.title}</h3>
+                <ul className={`mt-3 space-y-2 text-sm ${muted}`}>
+                  {g.items.map((i) => (
+                    <li key={i} className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />{i}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+          <button onClick={onEnter} className={`${btnPrimary} mt-8 w-full sm:w-auto`}>Open Web Tools <ArrowRight className="h-4 w-4" /></button>
+
+          <div className="mt-12 grid gap-4 lg:grid-cols-2">
+            <div className={card}>
+              <Plug className="h-7 w-7 text-blue-900 dark:text-blue-300" aria-hidden="true" />
+              <h3 className="mt-3 text-lg font-bold">FinPulse Tally Bridge</h3>
+              <p className={`mt-2 text-sm ${muted}`}>
+                A browser cannot reach TallyPrime on your computer by itself. This small Chrome/Edge extension connects finpulse.co.in
+                to your own Tally (port 9000) only. No data goes anywhere else.
+              </p>
+              <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-sm text-slate-700 dark:text-slate-300">
+                <li>Download the zip and extract it to a folder.</li>
+                <li>Open <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">chrome://extensions</code> and turn on <strong>Developer mode</strong>.</li>
+                <li>Click <strong>Load unpacked</strong> and select the extracted folder.</li>
+                <li>Start TallyPrime with Tally as Server on port 9000 (F12 → Advanced) and reload this page.</li>
+              </ol>
+              <a href="/finpulse-tally-bridge.zip" download className={`${btnOutline} mt-5`}>
+                <Download className="h-4 w-4" /> Download extension
+              </a>
+            </div>
+            <div className="grid gap-4">
+              <div className={card}>
+                <Lock className="h-7 w-7 text-emerald-600" aria-hidden="true" />
+                <h3 className="mt-3 text-lg font-bold">Your data stays on your device</h3>
+                <p className={`mt-2 text-sm ${muted}`}>
+                  Uploaded files are processed in your browser and are not sent to our servers. Saved work goes to a folder you choose
+                  (Chrome/Edge) or stays in your browser's storage.
+                </p>
+              </div>
+              <div className={card}>
+                <MonitorDown className="h-7 w-7 text-blue-900 dark:text-blue-300" aria-hidden="true" />
+                <h3 className="mt-3 text-lg font-bold">Desktop application</h3>
+                <p className={`mt-2 text-sm ${muted}`}><strong>Desktop only:</strong> {DESKTOP_ONLY}</p>
+                <button disabled className="mt-4 inline-flex min-h-11 cursor-not-allowed items-center gap-2 rounded-xl bg-slate-200 px-5 text-sm font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                  <Download className="h-4 w-4" /> Download coming soon
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Pricing */}
+        <section id="pricing" className={section}>
+          <h2 className={h2}>Pricing</h2>
+          <div role="tablist" aria-label="Pricing" className="mt-6 inline-flex rounded-xl border border-slate-300 p-1 dark:border-slate-700">
+            {(['services', 'software'] as const).map((t) => (
+              <button
+                key={t}
+                role="tab"
+                aria-selected={pricingTab === t}
+                onClick={() => setPricingTab(t)}
+                className={`min-h-10 cursor-pointer rounded-lg px-5 text-sm font-semibold capitalize transition-colors ${pricingTab === t ? 'bg-blue-900 text-white dark:bg-blue-300 dark:text-slate-950' : 'text-slate-700 dark:text-slate-300'}`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          {pricingTab === 'services' ? (
+            <div role="tabpanel" className="mt-6 overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+              <table className="w-full min-w-[480px] text-left text-sm">
+                <thead className="bg-slate-100 dark:bg-slate-800">
+                  <tr><th className="px-4 py-3 font-semibold">Service</th><th className="px-4 py-3 font-semibold">Category</th><th className="px-4 py-3 font-semibold">Fee</th></tr>
+                </thead>
+                <tbody>
+                  {SERVICE_GROUPS.flatMap((g) => g.items.map((s) => (
+                    <tr key={s.name} className="border-t border-slate-200 dark:border-slate-800">
+                      <td className="px-4 py-3 font-medium">{s.name}</td>
+                      <td className={`px-4 py-3 ${muted}`}>{g.title}</td>
+                      <td className="px-4 py-3 font-semibold text-amber-700 dark:text-amber-400">{PRICE}</td>
+                    </tr>
+                  )))}
+                </tbody>
+              </table>
+              <p className={`border-t border-slate-200 px-4 py-3 text-xs dark:border-slate-800 ${muted}`}>Government fees, where applicable, are charged at actuals.</p>
+            </div>
+          ) : (
+            <div role="tabpanel" className="mt-6 grid gap-4 md:grid-cols-2">
+              <div className={`${card} border-2 border-blue-900 dark:border-blue-300`}>
+                <p className="text-xs font-bold uppercase tracking-widest text-blue-900 dark:text-blue-300">Early access</p>
+                <h3 className="mt-2 text-xl font-bold">Free</h3>
+                <p className={`mt-1 text-3xl font-extrabold`}>₹0</p>
+                <ul className={`mt-4 space-y-2 text-sm ${muted}`}>
+                  {['All web tools', 'No login required', 'Excel and PDF exports', 'Tally Bridge extension'].map((f) => (
+                    <li key={f} className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />{f}</li>
+                  ))}
+                </ul>
+                <button onClick={onEnter} className={`${btnPrimary} mt-6 w-full`}>Open Web Tools</button>
+              </div>
+              <div className={card}>
+                <p className="text-xs font-bold uppercase tracking-widest text-amber-700 dark:text-amber-400">Coming soon</p>
+                <h3 className="mt-2 text-xl font-bold">Professional</h3>
+                <p className="mt-1 text-3xl font-extrabold">{PRICE}</p>
+                <ul className={`mt-4 space-y-2 text-sm ${muted}`}>
+                  {['Everything in Free', 'Desktop application', 'Priority support', 'Multi-user office setup'].map((f) => (
+                    <li key={f} className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />{f}</li>
+                  ))}
+                </ul>
+                <button onClick={() => enquire(SOFTWARE_PLAN)} className={`${btnOutline} mt-6 w-full`}>Notify me</button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Testimonials: hidden until real client quotes are added */}
+        {TESTIMONIALS.length > 0 && (
+          <section aria-labelledby="testimonials" className={section}>
+            <h2 id="testimonials" className={h2}>What our clients say</h2>
+            <div className="mt-8 grid gap-4 md:grid-cols-3">
+              {TESTIMONIALS.map((t) => (
+                <figure key={t.name} className={card}>
+                  <blockquote className="text-sm text-slate-700 dark:text-slate-300">“{t.quote}”</blockquote>
+                  <figcaption className="mt-4 text-sm">
+                    <span className="font-bold">{t.name}</span>
+                    <span className={`block ${muted}`}>{t.business}, {t.city}</span>
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Blog */}
+        <section id="blog" className={section}>
+          <h2 className={h2}>Insights</h2>
+          <p className={`mt-2 ${muted}`}>Short guides on registration and compliance.</p>
+          <div className="mt-8 grid gap-4 md:grid-cols-3">
+            {BLOG_POSTS.map((p) => (
+              <a key={p.href} href={p.href} className={`${card} group flex flex-col transition-shadow duration-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-300`}>
+                <h3 className="font-bold group-hover:text-blue-900 dark:group-hover:text-blue-300">{p.title}</h3>
+                <p className={`mt-2 flex-1 text-sm ${muted}`}>{p.text}</p>
+                <span className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-blue-900 dark:text-blue-300">Read article <ArrowRight className="h-4 w-4" /></span>
+              </a>
+            ))}
+          </div>
+        </section>
+
+        {/* FAQ */}
+        <section aria-labelledby="faq" className={section}>
+          <h2 id="faq" className={h2}>Frequently asked questions</h2>
+          <div className="mt-8 grid gap-3 md:grid-cols-2">
+            {FAQS.map((f) => (
+              <details key={f.q} className={`${card} group p-0`}>
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 p-5 font-semibold">
+                  {f.q}
+                  <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
+                </summary>
+                <p className={`px-5 pb-5 text-sm ${muted}`}>{f.a}</p>
+              </details>
+            ))}
+          </div>
+        </section>
+
+        {/* Contact */}
+        <section id="contact" className={section}>
+          <h2 className={h2}>Contact us</h2>
+          <p className={`mt-2 ${muted}`}>Tell us what you need. We usually reply within one working day.</p>
+          <div className="mt-8 grid gap-6 lg:grid-cols-5">
+            <form onSubmit={submit} noValidate className={`${card} lg:col-span-3`}>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-sm font-medium">Full name *<input name="name" autoComplete="name" required className={field} /></label>
+                <label className="block text-sm font-medium">Phone *<input name="phone" type="tel" autoComplete="tel" inputMode="tel" required className={field} /></label>
+                <label className="block text-sm font-medium">Email<input name="email" type="email" autoComplete="email" className={field} /></label>
+                <label className="block text-sm font-medium">Service
+                  <select name="service" value={service} onChange={(e) => setService(e.target.value)} className={field}>
+                    <option value="">Select a service</option>
+                    {ALL_SERVICES.map((s) => <option key={s}>{s}</option>)}
+                    <option>{SOFTWARE_PLAN}</option>
+                    <option>Other</option>
+                  </select>
+                </label>
+              </div>
+              <label className="mt-4 block text-sm font-medium">Message<textarea name="message" rows={4} maxLength={2000} className={field} /></label>
+              {/* Honeypot: hidden from people, bots fill it */}
+              <input name="company_website" tabIndex={-1} autoComplete="off" aria-hidden="true" className="hidden" />
+              {error && <p role="alert" className="mt-3 text-sm font-medium text-red-600">{error}</p>}
+              {status === 'sent' && <p role="status" className="mt-3 text-sm font-medium text-emerald-600">Thank you. Your enquiry has been sent and we will contact you shortly.</p>}
+              {status === 'error' && <p role="alert" className="mt-3 text-sm font-medium text-red-600">The enquiry could not be sent. Please call or WhatsApp us at {CONTACT.phone}.</p>}
+              <button type="submit" disabled={status === 'sending'} className={`${btnAccent} mt-5 w-full sm:w-auto disabled:cursor-wait disabled:opacity-70`}>
+                {status === 'sending' ? 'Sending…' : 'Send enquiry'}
+              </button>
+            </form>
+            <address className={`${card} not-italic lg:col-span-2`}>
+              <ul className="space-y-4 text-sm">
+                <li><a href={CONTACT.tel} className="flex min-h-11 items-center gap-3 hover:text-blue-900 dark:hover:text-blue-300"><Phone className="h-5 w-5 shrink-0 text-blue-900 dark:text-blue-300" aria-hidden="true" />{CONTACT.phone}</a></li>
+                <li><a href={CONTACT.whatsapp} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center gap-3 hover:text-blue-900 dark:hover:text-blue-300"><MessageCircle className="h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />WhatsApp {CONTACT.phone}</a></li>
+                <li><a href={`mailto:${CONTACT.email}`} className="flex min-h-11 items-center gap-3 break-all hover:text-blue-900 dark:hover:text-blue-300"><Mail className="h-5 w-5 shrink-0 text-blue-900 dark:text-blue-300" aria-hidden="true" />{CONTACT.email}</a></li>
+                <li className="flex gap-3"><MapPin className="h-5 w-5 shrink-0 text-blue-900 dark:text-blue-300" aria-hidden="true" />{CONTACT.address}</li>
+                <li className="flex gap-3"><Clock className="h-5 w-5 shrink-0 text-blue-900 dark:text-blue-300" aria-hidden="true" />{CONTACT.hours}</li>
+                <li className="flex gap-3"><ShieldCheck className="h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />Services delivered online across India.</li>
+              </ul>
+            </address>
+          </div>
+        </section>
+      </main>
+
+      {/* Footer */}
+      <footer className="border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 text-sm sm:grid-cols-2 sm:px-6 lg:grid-cols-4">
+          <div>
+            <p className="font-bold">FinPulse Consulting</p>
+            <p className={`mt-2 ${muted}`}>{CONTACT.address}</p>
+          </div>
+          <div>
+            <p className="font-bold">Services</p>
+            <ul className={`mt-2 space-y-1 ${muted}`}>{SERVICE_GROUPS.map((g) => <li key={g.title}>{g.title}</li>)}</ul>
+          </div>
+          <div>
+            <p className="font-bold">Software</p>
+            <ul className={`mt-2 space-y-1 ${muted}`}>
+              <li><button onClick={onEnter} className="cursor-pointer hover:underline">Open Web Tools</button></li>
+              <li><a href="/finpulse-tally-bridge.zip" download className="hover:underline">Tally Bridge extension</a></li>
+            </ul>
+          </div>
+          <div>
+            <p className="font-bold">Company</p>
+            <ul className={`mt-2 space-y-1 ${muted}`}>
+              <li><a href="/blog/" className="hover:underline">Blog</a></li>
+              <li><a href="/terms.html" className="hover:underline">Terms of Service</a></li>
+              <li><a href="/privacy.html" className="hover:underline">Privacy Policy</a></li>
+            </ul>
           </div>
         </div>
-      </div>
-    </section>
-
-    {/* Desktop app: the full software */}
-    <section className="mx-auto max-w-6xl px-6 py-12">
-      <div className="text-center">
-        <MonitorDown className="mx-auto mb-4 h-8 w-8 text-indigo-600" />
-        <h2 className="text-2xl font-extrabold">Poora software: Audit with Vaswani desktop app</h2>
-        <p className="mx-auto mt-3 max-w-2xl text-sm text-slate-600">
-          GST portal se automatic download aur poore office (kai PC) ke liye Windows desktop app. Sab data aapke office ke computer par rehta hai.
+        <p className={`border-t border-slate-200 px-4 py-5 text-center text-xs dark:border-slate-800 ${muted}`}>
+          © {new Date().getFullYear()} FinPulse Consulting · Audit with Vaswani. All rights reserved.
         </p>
-      </div>
-      <p className="mx-auto mt-4 max-w-2xl text-center text-sm text-slate-700">
-        <strong>Sirf desktop app mein:</strong> {DESKTOP_ONLY}
-      </p>
-      <div className="mt-8 text-center">
-        <button
-          disabled
-          className="inline-flex min-h-11 cursor-not-allowed items-center gap-2 rounded-xl bg-slate-200 px-6 py-3 text-sm font-bold uppercase tracking-wider text-slate-500"
-        >
-          <Download className="h-4 w-4" /> Download jaldi aayega
-        </button>
-      </div>
-    </section>
+      </footer>
 
-    {/* Footer */}
-    <footer className="border-t border-slate-200 bg-white">
-      <div className="mx-auto max-w-6xl px-6 py-6 text-center text-xs text-slate-500">
-        © {new Date().getFullYear()} FinPulse Consulting · Audit with Vaswani. Sab adhikar surakshit. ·{' '}
-        <a href="/privacy.html" className="underline hover:text-slate-700">Privacy policy</a>
+      {/* Mobile contact bar */}
+      <div className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-2 border-t border-slate-200 bg-white md:hidden dark:border-slate-800 dark:bg-slate-950">
+        <a href={CONTACT.whatsapp} target="_blank" rel="noopener noreferrer" className="flex h-14 items-center justify-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+          <MessageCircle className="h-5 w-5" aria-hidden="true" /> WhatsApp
+        </a>
+        <a href={CONTACT.tel} className="flex h-14 items-center justify-center gap-2 border-l border-slate-200 text-sm font-semibold text-blue-900 dark:border-slate-800 dark:text-blue-300">
+          <Phone className="h-5 w-5" aria-hidden="true" /> Call
+        </a>
       </div>
-    </footer>
-  </div>
-);
+    </div>
+  );
+};
