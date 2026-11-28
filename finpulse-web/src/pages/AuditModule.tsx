@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeft, Download, Server, Wifi, WifiOff, RefreshCw,
   Search, Filter, TrendingUp, AlertTriangle, CheckCircle2,
@@ -130,6 +130,24 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
   const [cashAuditObservations, setCashAuditObservations] = useState<CashAuditObservation[]>([]);
   const [allLedgersData, setAllLedgersData] = useState<Map<string, { parentGroup: string; closingBalance: number; isDebit: boolean }>>(new Map());
   const [allVouchersList, setAllVouchersList] = useState<{ ledgerName: string; date: string; voucherType: string; voucherNumber: string; amount: number; isDebit: boolean }[]>([]);
+
+  // Each audit module works on its own: switching module clears the Tally connection and
+  // the fetched data, so every module connects and fetches from Tally itself.
+  const lastSubModule = useRef(selectedSubModule);
+  useEffect(() => {
+    if (lastSubModule.current === selectedSubModule) return;
+    lastSubModule.current = selectedSubModule;
+    setConnectionStatus('disconnected');
+    setDebtors([]);
+    setCreditors([]);
+    setCashAccounts([]);
+    setVouchersMap(new Map());
+    setLedgerParentMap(new Map());
+    setGroupParentMap(new Map());
+    setAllLedgersData(new Map());
+    setAllVouchersList([]);
+    setIsDemoData(false);
+  }, [selectedSubModule]);
 
   // --- Direct Expense Auditor states ---
   const [directExpTab, setDirectExpTab] = useState<'summary' | 'vouchers'>('summary');
