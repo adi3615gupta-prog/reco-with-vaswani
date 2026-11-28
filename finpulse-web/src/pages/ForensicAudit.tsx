@@ -159,10 +159,7 @@ export default function ForensicAudit({
             setRawVouchers(forensicVouchers);
 
             // 3. Extract amounts for Benford's Law (already fetched in forensicVouchers!)
-            if (forensicVouchers.length > 0) {
-                const amounts = forensicVouchers.map(v => v.amount);
-                setRawDetailedAmounts(amounts);
-            }
+            setRawDetailedAmounts(forensicVouchers.map(v => v.amount));
 
             toast.success('Forensic analysis complete!');
         } catch (error: any) {
@@ -340,7 +337,7 @@ export default function ForensicAudit({
                 </div>
                 <div>
                     <label className="text-[11px] text-slate-500">Financial year</label>
-                    <FySelect fromDate={state.fromDate} onChange={(from, to) => { dispatch({ type: 'SET_FROM_DATE', payload: from }); dispatch({ type: 'SET_TO_DATE', payload: to }); }} className="block bg-slate-50 border border-slate-200 rounded-md text-sm text-slate-900 mt-1 h-9 px-2 cursor-pointer" />
+                    <FySelect fromDate={state.fromDate} onChange={(from, to) => { dispatch({ type: 'SET_FROM_DATE', payload: from }); dispatch({ type: 'SET_TO_DATE', payload: to }); setRawVouchers([]); setRawDetailedAmounts([]); }} className="block bg-slate-50 border border-slate-200 rounded-md text-sm text-slate-900 mt-1 h-9 px-2 cursor-pointer" />
                 </div>
                 <div>
                     <label className="text-[11px] text-slate-500">Minimum amount (₹)</label>

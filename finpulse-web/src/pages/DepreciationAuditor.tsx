@@ -656,7 +656,7 @@ export default function DepreciationAuditor({
                     </div>
                     <div>
                         <label className="text-[10px] uppercase font-black tracking-widest text-slate-500">Financial Year</label>
-                        <FySelect fullYear fromDate={fromDate} onChange={(from, to) => { setFromDate(from); setToDate(to); }} className="block w-full bg-slate-50 border border-slate-200 rounded-md text-sm text-slate-900 mt-1 h-9 px-2 cursor-pointer" />
+                        <FySelect fullYear fromDate={fromDate} onChange={(from, to) => { setFromDate(from); setToDate(to); setAssets([]); }} className="block w-full bg-slate-50 border border-slate-200 rounded-md text-sm text-slate-900 mt-1 h-9 px-2 cursor-pointer" />
                     </div>
                     <Button onClick={handleRunAnalysis} disabled={isLoading} className="w-full bg-rose-600 hover:bg-rose-500 font-bold transition-all text-xs uppercase tracking-wide h-[36px]">
                         {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Zap className="mr-2 h-4 w-4" />}

@@ -864,7 +864,7 @@ export function runCashComplianceAudit(
  * Handles alphanumeric prefixes and numeric suffixes.
  */
 export function detectVoucherNumberGaps(
-  vouchers: { voucherNumber: string; isCancelled?: boolean; isOptional?: boolean }[]
+  vouchers: { voucherNumber: string; voucherType?: string; isCancelled?: boolean; isOptional?: boolean }[]
 ): ForensicObservation[] {
   const observations: ForensicObservation[] = [];
   if (vouchers.length < 2) return [];
@@ -876,6 +876,7 @@ export function detectVoucherNumberGaps(
       const match = v.voucherNumber.match(/^(.*?)(\d+)([^\d]*)$/);
       if (match) {
         return {
+          series: (v.voucherType || '').toUpperCase(), // each voucher type keeps its own numbering
           prefix: match[1].toUpperCase(),
           num: parseInt(match[2], 10),
           suffix: match[3].toUpperCase(),
@@ -887,6 +888,7 @@ export function detectVoucherNumberGaps(
       return null;
     })
     .filter(v => v !== null) as {
+      series: string;
       prefix: string;
       num: number;
       suffix: string;
@@ -898,7 +900,7 @@ export function detectVoucherNumberGaps(
   // Group by prefix + suffix
   const groups = new Map<string, typeof parsedVouchers>();
   for (const pv of parsedVouchers) {
-    const key = `${pv.prefix}___${pv.suffix}`;
+    const key = `${pv.series}___${pv.prefix}___${pv.suffix}`;
     if (!groups.has(key)) {
       groups.set(key, []);
     }
@@ -917,9 +919,7 @@ export function detectVoucherNumberGaps(
     const min = sorted[0].num;
     const max = sorted[sorted.length - 1].num;
 
-    const parts = key.split('___');
-    const prefix = parts[0];
-    const suffix = parts[1];
+    const [, prefix, suffix] = key.split('___');
 
     const rangeSize = max - min;
 
@@ -3249,16 +3249,21 @@ export interface AuditVoucherWorkingPaper {
 export function runAuditSampling(vouchers: { ledgerName: string; date: string; voucherType: string; voucherNumber: string; amount: number; isDebit: boolean }[], config: SamplingConfig): SampleItem[] {
   if (!vouchers || vouchers.length === 0) return [];
 
-  // Convert raw vouchers to flat sample pool items
-  const pool: SampleItem[] = vouchers.map((v, idx) => ({
-    id: `${v.date}_${v.voucherType}_${v.voucherNumber}_${v.ledgerName}_${idx}`,
-    date: v.date,
-    voucherType: v.voucherType,
-    voucherNumber: v.voucherNumber,
-    ledgerName: v.ledgerName,
-    amount: Math.abs(v.amount),
-    isDebit: v.isDebit
-  }));
+  // Population = vouchers, not ledger lines: lines of one voucher share date + type + number.
+  // Voucher value = its debit total; the ledger shown is the voucher's biggest line.
+  const byVoucher = new Map<string, SampleItem & { top: number }>();
+  vouchers.forEach(v => {
+    const key = `${v.date}_${v.voucherType}_${v.voucherNumber}`;
+    const amt = Math.abs(v.amount);
+    let item = byVoucher.get(key);
+    if (!item) {
+      item = { id: key, date: v.date, voucherType: v.voucherType, voucherNumber: v.voucherNumber, ledgerName: v.ledgerName, amount: 0, isDebit: v.isDebit, top: -1 };
+      byVoucher.set(key, item);
+    }
+    if (v.isDebit) item.amount += amt;
+    if (amt > item.top) { item.top = amt; item.ledgerName = v.ledgerName; item.isDebit = v.isDebit; }
+  });
+  const pool: SampleItem[] = [...byVoucher.values()].map(({ top, ...item }) => item);
 
   switch (config.method) {
     case 'high-value': {
@@ -3269,15 +3274,20 @@ export function runAuditSampling(vouchers: { ledgerName: string; date: string; v
     case 'random': {
       const count = config.randomCount ?? 30;
       if (pool.length <= count) return [...pool];
-      // Deterministic pseudo-random selection to ensure same results for the same pool
+      // Seeded shuffle (mulberry32): a real random draw, and the same pool gives the same sample for saved papers
       const sorted = [...pool].sort((a, b) => a.id.localeCompare(b.id));
-      const sampled: SampleItem[] = [];
-      const step = sorted.length / count;
-      for (let i = 0; i < count; i++) {
-        const index = Math.floor(i * step + (Math.sin(i) * 0.5 + 0.5) * (step - 1));
-        sampled.push(sorted[Math.min(index, sorted.length - 1)]);
+      let seed = sorted.length * 2654435761;
+      const rand = () => {
+        seed = (seed + 0x6D2B79F5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      for (let i = sorted.length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1));
+        [sorted[i], sorted[j]] = [sorted[j], sorted[i]];
       }
-      return sampled;
+      return sorted.slice(0, count);
     }
 
     case 'systematic': {
