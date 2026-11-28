@@ -725,12 +725,13 @@ export function runCashComplianceAudit(
   asOnDate: string
 ): CashAuditObservation[] {
   const observations: CashAuditObservation[] = [];
-  const loanPartyNames = new Set(loanParties.map(p => p.partyName));
+  const loanPartyNames = new Set(loanParties.map(p => p.partyName.toUpperCase()));
+  const isContra = (v: TallyVoucherEntry) => /contra/i.test(v.voucherType || '');
 
-  // 1. Check for Sec 40A(3): Aggregate Cash payments > ₹10,000 per party per day
+  // 1. Check for Sec 40A(3): Aggregate Cash payments > ₹10,000 per party per day (bank deposits via Contra are not payments)
   const dailyCashMap = new Map<string, { partyName: string; date: string; total: number; vouchers: TallyVoucherEntry[] }>();
   cashVouchers.forEach(v => {
-    if (!v.isDebit) { // Cash payment (cash credited)
+    if (!v.isDebit && !isContra(v)) { // Cash payment (cash credited)
       const party = v.partyName || v.counterpartyLedger || (v.voucherType && !['Payment', 'Journal', 'Contra'].includes(v.voucherType) ? v.voucherType : 'Unknown Party');
       const key = `${v.date}::${party}`;
       const entry = dailyCashMap.get(key) || { partyName: party, date: v.date, total: 0, vouchers: [] };
@@ -759,10 +760,20 @@ export function runCashComplianceAudit(
     }
   });
 
-  // 2. Check for Sec 269SS/T: Loan receipts/payments > ₹20,000
+  // 2. Check for Sec 269SS/T: Loan receipts/payments of ₹20,000 or more
+  const dailyReceipts = new Map<string, { partyName: string; date: string; total: number; vouchers: TallyVoucherEntry[] }>();
   cashVouchers.forEach(v => {
-    const party = v.partyName || v.counterpartyLedger || v.voucherType;
-    if (loanPartyNames.has(party) && v.amount > 20000) {
+    const party = v.partyName || v.counterpartyLedger || '';
+    if (!party || isContra(v)) return;
+    const isLoan = loanPartyNames.has(party.toUpperCase());
+    if (!isLoan && v.isDebit) { // non-loan cash receipt: collect for 269ST
+      const key = `${v.date}::${party}`;
+      const entry = dailyReceipts.get(key) || { partyName: party, date: v.date, total: 0, vouchers: [] };
+      entry.total += v.amount;
+      entry.vouchers.push(v);
+      dailyReceipts.set(key, entry);
+    }
+    if (isLoan && v.amount >= 20000) {
       const isReceipt = v.isDebit; // Debit to cash is a receipt
       observations.push({
         date: v.date,
@@ -776,6 +787,22 @@ export function runCashComplianceAudit(
         recommendation: 'Immediately reverse the transaction and use banking channels. This can attract a 100% penalty.'
       });
     }
+  });
+
+  // 2b. Sec 269ST: cash received from one person in a day of ₹2,00,000 or more
+  dailyReceipts.forEach(group => {
+    if (group.total < 200000) return;
+    observations.push({
+      date: group.date,
+      partyName: group.partyName,
+      voucherType: group.vouchers[0].voucherType,
+      voucherNumber: group.vouchers.map(v => v.voucherNumber).filter(Boolean).join(', '),
+      amount: group.total,
+      type: 'Loan Violation (269SS/T)',
+      severity: 'High',
+      description: `Cash received from ${group.partyName} on ${group.date} totals ₹${group.total.toLocaleString('en-IN')}, at or above the ₹2,00,000 limit of Sec 269ST.`,
+      recommendation: 'Receipts of ₹2 lakh or more from one person in a day must come through banking channels. Penalty under Sec 271DA equals the amount received.'
+    });
   });
 
   // 3. Negative Cash Balance Check

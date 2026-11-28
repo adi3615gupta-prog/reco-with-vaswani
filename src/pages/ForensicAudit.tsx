@@ -1,4 +1,5 @@
 import React, { useState, useReducer, useMemo } from 'react';
+import { FySelect, fyRange } from '@/components/FySelect';
 import { Zap, AlertTriangle, Search, FileText, BarChart2, ArrowLeft, Loader2, Download, ShieldCheck, Lock, Wifi, WifiOff, RefreshCw, Server } from 'lucide-react';
 import {
     fetchVouchersForForensics,
@@ -43,8 +44,8 @@ type ForensicAction =
 
 const initialState: ForensicState = {
     voucherType: 'Sales',
-    fromDate: '2024-04-01',
-    toDate: '2025-03-31',
+    fromDate: fyRange().from,
+    toDate: fyRange().to,
     minAmount: 0,
     maxAmountCap: 0
 };
@@ -338,12 +339,8 @@ export default function ForensicAudit({
                     </Select>
                 </div>
                 <div>
-                    <label className="text-[11px] text-slate-500">From</label>
-                    <Input type="date" value={state.fromDate} onChange={e => dispatch({ type: 'SET_FROM_DATE', payload: e.target.value })} className="bg-slate-50 border-slate-200 text-slate-900 mt-1 h-9" />
-                </div>
-                <div>
-                    <label className="text-[11px] text-slate-500">To</label>
-                    <Input type="date" value={state.toDate} onChange={e => dispatch({ type: 'SET_TO_DATE', payload: e.target.value })} className="bg-slate-50 border-slate-200 text-slate-900 mt-1 h-9" />
+                    <label className="text-[11px] text-slate-500">Financial year</label>
+                    <FySelect fromDate={state.fromDate} onChange={(from, to) => { dispatch({ type: 'SET_FROM_DATE', payload: from }); dispatch({ type: 'SET_TO_DATE', payload: to }); }} className="block bg-slate-50 border border-slate-200 rounded-md text-sm text-slate-900 mt-1 h-9 px-2 cursor-pointer" />
                 </div>
                 <div>
                     <label className="text-[11px] text-slate-500">Minimum amount (₹)</label>

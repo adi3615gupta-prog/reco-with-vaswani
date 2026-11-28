@@ -175,6 +175,20 @@ describe('CMA & Audit Statutory Compliance Suite', () => {
     expect(nonViolation).toBeUndefined();
   });
 
+  it('Audit: cash 269SS/T matches loan counterparty, flags 269ST, skips Contra', () => {
+    const vouchers: TallyVoucherEntry[] = [
+      { date: '2025-06-01', voucherType: 'Receipt', voucherNumber: 'R1', amount: 20000, isDebit: true, counterpartyLedger: 'Mr Loan Giver' },
+      { date: '2025-06-02', voucherType: 'Receipt', voucherNumber: 'R2', amount: 150000, isDebit: true, counterpartyLedger: 'BIG CUSTOMER' },
+      { date: '2025-06-02', voucherType: 'Receipt', voucherNumber: 'R3', amount: 60000, isDebit: true, counterpartyLedger: 'BIG CUSTOMER' },
+      { date: '2025-06-03', voucherType: 'Contra', voucherNumber: 'C1', amount: 50000, isDebit: false, counterpartyLedger: 'HDFC BANK' },
+    ];
+    const obs = runCashComplianceAudit(vouchers, [{ partyName: 'MR LOAN GIVER', parentGroup: 'UNSECURED LOANS' }], 0, '2025-06-30');
+    const sec269 = obs.filter(o => o.type === 'Loan Violation (269SS/T)');
+    expect(sec269.map(o => o.partyName).sort()).toEqual(['BIG CUSTOMER', 'Mr Loan Giver']);
+    expect(sec269.find(o => o.partyName === 'BIG CUSTOMER')?.amount).toBe(210000);
+    expect(obs.some(o => o.type === 'Disallowed Payment (40A(3))')).toBe(false);
+  });
+
   // ── 4. Section 194Q Gating Removal ────────────────────────────────
   it('Audit: Sec 194Q evaluates all Purchase/Expense ledgers > ₹50 Lakhs regardless of name keywords', () => {
     const mockTallyData = {

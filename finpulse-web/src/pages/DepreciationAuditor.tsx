@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { FySelect, fyRange } from '@/components/FySelect';
 import { 
     FileSpreadsheet, ArrowLeft, Loader2, Download, Zap, 
     AlertTriangle, Server, Wifi, WifiOff, RefreshCw, CheckCircle2, 
@@ -226,8 +227,8 @@ export default function DepreciationAuditor({
     setCompanyName: (name: string) => void;
     setConnectionStatus: (status: 'disconnected' | 'connecting' | 'connected' | 'error') => void;
 }) {
-    const [fromDate, setFromDate] = useState('2026-04-01');
-    const [toDate, setToDate] = useState('2027-03-31');
+    const [fromDate, setFromDate] = useState(fyRange().from);
+    const [toDate, setToDate] = useState(fyRange(undefined, true).to);
     const [entityType, setEntityType] = useState<'company' | 'individual'>('company');
     const [compActMethod, setCompActMethod] = useState<'SLM' | 'WDV'>('WDV');
     const [taxRate, setTaxRate] = useState(25);
@@ -654,12 +655,8 @@ export default function DepreciationAuditor({
                         <Input type="number" value={residualValuePct} onChange={e => setResidualValuePct(parseFloat(e.target.value) || 0)} className="bg-slate-50 border-slate-200 text-slate-900 mt-1" />
                     </div>
                     <div>
-                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-500">Books From</label>
-                        <Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="bg-slate-50 border-slate-200 text-slate-900 mt-1" />
-                    </div>
-                    <div>
-                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-500">Books To</label>
-                        <Input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className="bg-slate-50 border-slate-200 text-slate-900 mt-1" />
+                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-500">Financial Year</label>
+                        <FySelect fullYear fromDate={fromDate} onChange={(from, to) => { setFromDate(from); setToDate(to); }} className="block w-full bg-slate-50 border border-slate-200 rounded-md text-sm text-slate-900 mt-1 h-9 px-2 cursor-pointer" />
                     </div>
                     <Button onClick={handleRunAnalysis} disabled={isLoading} className="w-full bg-rose-600 hover:bg-rose-500 font-bold transition-all text-xs uppercase tracking-wide h-[36px]">
                         {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Zap className="mr-2 h-4 w-4" />}

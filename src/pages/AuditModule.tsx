@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { FySelect, fyRange } from '@/components/FySelect';
 import {
   ArrowLeft, Download, Server, Wifi, WifiOff, RefreshCw,
   Search, Filter, TrendingUp, AlertTriangle, CheckCircle2,
@@ -75,8 +76,8 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
   const [isFetching, setIsFetching] = useState(false);
 
   // --- Date state for Ageing ---
-  const [fromDate, setFromDate] = useState('2026-04-01');
-  const [evaluationDate, setEvaluationDate] = useState('2027-03-31');
+  const [fromDate, setFromDate] = useState(fyRange().from);
+  const [evaluationDate, setEvaluationDate] = useState(fyRange().to);
 
   // --- View tabs ---
   const [activeTab, setActiveTab] = useState<'debtors' | 'creditors' | 'insights'>('debtors');
@@ -137,9 +138,15 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
   const [directExpRiskFilter, setDirectExpRiskFilter] = useState<'All' | 'High' | 'Medium' | 'Low'>('All');
   const [directExpLedgerFilter, setDirectExpLedgerFilter] = useState('All');
 
+  // Tally sync also brings the previous year (for SA 520); expenses and sampling use only the selected FY
+  const periodVouchers = useMemo(
+    () => allVouchersList.filter(v => v.date >= fromDate && v.date <= evaluationDate),
+    [allVouchersList, fromDate, evaluationDate]
+  );
+
   const directExpenseResults = useMemo(() => {
-    return runDirectExpenseAudit(allVouchersList, ledgerParentMap, groupParentMap);
-  }, [allVouchersList, ledgerParentMap, groupParentMap]);
+    return runDirectExpenseAudit(periodVouchers, ledgerParentMap, groupParentMap);
+  }, [periodVouchers, ledgerParentMap, groupParentMap]);
 
   // --- SA 530 Audit Sampling states ---
   const [samplingConfig, setSamplingConfig] = useState<SamplingConfig>({
@@ -158,8 +165,8 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
 
   // Compute the sampled items list dynamically
   const sampledItems = useMemo(() => {
-    return runAuditSampling(allVouchersList, samplingConfig);
-  }, [allVouchersList, samplingConfig]);
+    return runAuditSampling(periodVouchers, samplingConfig);
+  }, [periodVouchers, samplingConfig]);
 
   // Load persisted working papers when companyName or period changes
   useEffect(() => {
@@ -262,7 +269,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
             fromDate,
             evaluationDate,
             samplingWorkingPapers,
-            totalPopulation: allVouchersList.length,
+            totalPopulation: periodVouchers.length,
             sampleSize: sampledItems.length
           }
         })
@@ -869,7 +876,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
             <FILTER>IsAuditVch</FILTER>
           </COLLECTION>
           <SYSTEM TYPE="FORMULAS" NAME="IsAuditVch">
-            ($$IsJournal:$VoucherTypeName OR $$IsPayment:$VoucherTypeName OR $$IsPurchase:$VoucherTypeName OR $$IsReceipt:$VoucherTypeName OR $$IsSales:$VoucherTypeName OR $$IsCreditNote:$VoucherTypeName OR $$IsDebitNote:$VoucherTypeName OR $VoucherTypeName = "Journal" OR $VoucherTypeName = "Payment" OR $VoucherTypeName = "Purchase" OR $VoucherTypeName = "Receipt" OR $VoucherTypeName = "Sales" OR $VoucherTypeName = "Credit Note" OR $VoucherTypeName = "Debit Note") AND NOT $IsCancelled AND NOT $IsOptional
+            ($$IsJournal:$VoucherTypeName OR $$IsPayment:$VoucherTypeName OR $$IsPurchase:$VoucherTypeName OR $$IsReceipt:$VoucherTypeName OR $$IsSales:$VoucherTypeName OR $$IsCreditNote:$VoucherTypeName OR $$IsDebitNote:$VoucherTypeName OR $$IsContra:$VoucherTypeName OR $VoucherTypeName = "Contra" OR $VoucherTypeName = "Journal" OR $VoucherTypeName = "Payment" OR $VoucherTypeName = "Purchase" OR $VoucherTypeName = "Receipt" OR $VoucherTypeName = "Sales" OR $VoucherTypeName = "Credit Note" OR $VoucherTypeName = "Debit Note") AND NOT $IsCancelled AND NOT $IsOptional
           </SYSTEM>
           
           <COLLECTION NAME="AuditLedgerEntries">
@@ -1209,7 +1216,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
 
       const parsedAllVouchers: { ledgerName: string; date: string; voucherType: string; voucherNumber: string; amount: number; isDebit: boolean }[] = [];
 
-      const entryBlockRegex = /<(?:AUDIT|ALL)?LEDGERENTRI(?:ES|Y)(?:\.LIST)?[^>]*>([\s\S]*?)<\/(?:AUDIT|ALL)?LEDGERENTRI(?:ES|Y)(?:\.LIST)?>/ig;
+      const entryBlockRegex = /<(?:AUDIT|ALL)?LEDGERENTR(?:IES|Y)(?:\.LIST)?[^>]*>([\s\S]*?)<\/(?:AUDIT|ALL)?LEDGERENTR(?:IES|Y)(?:\.LIST)?>/ig;
       let match: RegExpExecArray | null;
 
       while ((match = entryBlockRegex.exec(resp)) !== null) {
@@ -1231,7 +1238,8 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
         const amt = amtTag ? safeNum(amtTag[1]) : 0;
         const isDebit = posTag ? posTag[1].trim() === 'Yes' : true;
 
-        if (amt > 0) {
+        // Contra is fetched only for the cash book's running balance; other modules keep their old population
+        if (amt > 0 && !/contra/i.test(vType)) {
           parsedAllVouchers.push({
             ledgerName: unescapeXml(ledgerNameTag[1]).trim(),
             date: vDate,
@@ -1399,6 +1407,90 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
       toast.success(`Audit sync complete! Loaded ${parsedDebtors.length} debtors, ${parsedCreditors.length} creditors, and ${parsedCashAccounts.length} cash accounts.`, { id: syncToastId });
     } catch (err) {
       toast.error('Sync failed', { id: syncToastId, description: String(err) });
+    } finally {
+      setIsFetching(false);
+    }
+  };
+
+  // ─── Cash transactions: own Tally fetch (cash ledgers + their vouchers for the scan period only) ───
+  const handleFetchCashData = async () => {
+    const toastId = 'cash-tally-sync';
+    setIsFetching(true);
+    const num = (s?: string) => { const n = parseFloat((s || '').replace(/[₹,\s]|Dr|Cr/gi, '')); return isNaN(n) ? 0 : n; };
+    const tag = (block: string, name: string) => block.match(new RegExp(`<${name}\\b[^>]*>([^<]*)</${name}>`, 'i'))?.[1].trim() || '';
+    const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    try {
+      clearTallyMetadataCache();
+      const config: TallyConnectionConfig = { host: 'localhost', port: tallyPort };
+      toast.loading('Fetching ledger groups from Tally...', { id: toastId });
+      const metadata = await fetchTallyMetadata(config);
+
+      toast.loading(`Fetching cash balances as of ${evaluationDate}...`, { id: toastId });
+      const ledgersResp = await sendTallyRequest(buildAuditLedgersXml(evaluationDate), config, 25000);
+      const cashClosing = new Map<string, { name: string; closing: number }>();
+      const ledgerRegex = /<LEDGER([^>]*)>([\s\S]*?)<\/LEDGER>/ig;
+      let lm: RegExpExecArray | null;
+      while ((lm = ledgerRegex.exec(ledgersResp)) !== null) {
+        const name = extractLedgerNameFromBlock(lm[1], lm[2]);
+        if (!name || !isCashLedger(name, metadata, tag(lm[0], 'PARENT'))) continue;
+        const balStr = tag(lm[0], 'CLOSINGBALANCE');
+        const raw = num(balStr);
+        const isDebit = /dr/i.test(balStr) || (!/cr/i.test(balStr) && raw < 0);
+        cashClosing.set(name.toUpperCase(), { name, closing: isDebit ? Math.abs(raw) : -Math.abs(raw) });
+      }
+      if (cashClosing.size === 0) throw new Error('No Cash-in-Hand ledger found in Tally');
+
+      toast.loading(`Fetching vouchers ${fromDate} to ${evaluationDate}...`, { id: toastId });
+      const resp = await sendTallyRequest(buildAuditLedgerEntriesXml(fromDate.replace(/-/g, ''), evaluationDate.replace(/-/g, '')), config, 35000);
+      const entries: { ledgerName: string; date: string; voucherType: string; voucherNumber: string; amount: number; isDebit: boolean }[] = [];
+      const cashMap = new Map<string, TallyVoucherEntry[]>();
+      const entryRegex = /<(?:AUDIT|ALL)?LEDGERENTR(?:IES|Y)(?:\.LIST)?[^>]*>([\s\S]*?)<\/(?:AUDIT|ALL)?LEDGERENTR(?:IES|Y)(?:\.LIST)?>/ig;
+      let em: RegExpExecArray | null;
+      while ((em = entryRegex.exec(resp)) !== null) {
+        const ledgerName = unescape(tag(em[1], 'LEDGERNAME'));
+        const amount = Math.abs(num(tag(em[1], 'AMOUNT')));
+        if (!ledgerName || amount === 0) continue;
+        const d = tag(em[1], 'VCHDATE').replace(/\D/g, '');
+        const e = {
+          ledgerName,
+          date: `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`,
+          voucherType: tag(em[1], 'VCHTYPE') || 'Voucher',
+          voucherNumber: tag(em[1], 'VCHNUMBER') || 'Ref',
+          amount,
+          isDebit: tag(em[1], 'ISDEEMEDPOSITIVE') === 'Yes'
+        };
+        entries.push(e);
+        const key = ledgerName.toUpperCase();
+        if (cashClosing.has(key)) {
+          if (!cashMap.has(key)) cashMap.set(key, []);
+          cashMap.get(key)!.push({ date: e.date, voucherType: e.voucherType, voucherNumber: e.voucherNumber, amount, isDebit: e.isDebit });
+        }
+      }
+
+      const accounts: AuditParty[] = [...cashClosing.entries()].map(([key, { name, closing }]) => {
+        const vchs = cashMap.get(key) || [];
+        const net = vchs.reduce((s, v) => s + (v.isDebit ? v.amount : -v.amount), 0);
+        return {
+          partyName: name, gstin: '', totalOutstanding: closing,
+          days0_30: 0, days31_60: 0, days61_90: 0, days91_120: 0, days120_plus: 0,
+          avgPaymentDays: 0, riskStatus: 'Low', parentGroup: 'Cash Account' as any, email: '', phone: '',
+          invoiceCount: vchs.length, bills: [], oldestInvoiceDate: '', oldestInvoiceAge: 0,
+          netBalance: net, isAdvancePending: false, periodTxCount: vchs.length
+        };
+      });
+
+      setLedgerParentMap(metadata.ledgerParentMap);
+      setGroupParentMap(metadata.groupParentMap);
+      setDebtors([]); // desktop keeps state across modules: drop debtor data that has no vouchers now
+      setCreditors([]);
+      setCashAccounts(accounts);
+      setVouchersMap(cashMap);
+      setAllVouchersList(entries);
+      setIsDemoData(false);
+      const count = [...cashMap.values()].reduce((s, v) => s + v.length, 0);
+      toast.success(`Cash sync complete: ${accounts.length} cash ledger(s), ${count} cash entries.`, { id: toastId });
+    } catch (err) {
+      toast.error('Cash sync failed', { id: toastId, description: String(err) });
     } finally {
       setIsFetching(false);
     }
@@ -1653,20 +1745,29 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
 
   // --- Cash Transaction Compliance Observations ---
   useEffect(() => {
-    let cashVouchers: TallyVoucherEntry[] = [];
+    // Other side of each voucher (largest non-cash entry), so cash lines know who was paid / who paid
+    const counterparty = new Map<string, { name: string; amount: number }>();
+    allVouchersList.forEach(e => {
+      if (isCashLedger(e.ledgerName)) return;
+      const key = `${e.date}|${e.voucherType}|${e.voucherNumber}`;
+      const cur = counterparty.get(key);
+      if (!cur || e.amount > cur.amount) counterparty.set(key, { name: e.ledgerName, amount: e.amount });
+    });
+
+    // All cash ledgers, only the scan period (opening below is the balance on fromDate)
+    const cashVouchers: TallyVoucherEntry[] = [];
     for (const [name, vchs] of vouchersMap.entries()) {
-      if (isCashLedger(name)) {
-        cashVouchers = vchs;
-        break;
-      }
+      if (!isCashLedger(name)) continue;
+      vchs.forEach(v => {
+        if (v.date < fromDate || v.date > evaluationDate) return;
+        cashVouchers.push({ ...v, counterpartyLedger: counterparty.get(`${v.date}|${v.voucherType}|${v.voucherNumber}`)?.name });
+      });
     }
     if (cashVouchers.length === 0) {
       setCashAuditObservations([]);
       return;
     }
-    const cashAcc = cashAccounts.find(acc => acc.parentGroup === 'Cash Account') || cashAccounts[0];
-    const netChange = cashAcc?.netBalance || 0;
-    const openingBalance = (cashAcc?.totalOutstanding || 0) - netChange;
+    const openingBalance = cashAccounts.reduce((sum, acc) => sum + acc.totalOutstanding - (acc.netBalance || 0), 0);
 
     const loanParties: { partyName: string; parentGroup: string }[] = [];
     for (const [name, parent] of ledgerParentMap.entries()) {
@@ -1675,7 +1776,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
 
     const observations = runCashComplianceAudit(cashVouchers, loanParties, openingBalance, evaluationDate);
     setCashAuditObservations(observations);
-  }, [vouchersMap, cashAccounts, ledgerParentMap, evaluationDate]);
+  }, [vouchersMap, allVouchersList, cashAccounts, ledgerParentMap, fromDate, evaluationDate]);
 
   const cashMetrics = useMemo(() => {
     let sec40aCount = 0;
@@ -2039,12 +2140,8 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
           {/* Period and threshold controls */}
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
             <label className="flex items-center gap-1.5">
-              From
-              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
-            </label>
-            <label className="flex items-center gap-1.5">
-              To
-              <input type="date" value={evaluationDate} onChange={(e) => setEvaluationDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
+              Financial year
+              <FySelect fromDate={fromDate} onChange={(from, to) => { setFromDate(from); setEvaluationDate(to); }} />
             </label>
             <label className="flex items-center gap-1.5">
               Flag variance above
@@ -2348,7 +2445,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
                 {connectionStatus === 'connected' ? companyName : (connectionStatus === 'connecting' ? 'Connecting...' : 'Connect to Tally')}
               </button>
               <button
-                onClick={handleFetchTallyData}
+                onClick={handleFetchCashData}
                 disabled={connectionStatus !== 'connected' || isFetching}
                 className="h-9 px-3 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded-lg flex items-center gap-1.5 disabled:opacity-40 transition-colors"
               >
@@ -2369,12 +2466,8 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
           {/* Period controls */}
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
             <label className="flex items-center gap-1.5">
-              From
-              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
-            </label>
-            <label className="flex items-center gap-1.5">
-              To
-              <input type="date" value={evaluationDate} onChange={(e) => setEvaluationDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
+              Financial year
+              <FySelect fromDate={fromDate} onChange={(from, to) => { setFromDate(from); setEvaluationDate(to); }} />
             </label>
           </div>
 
@@ -2476,7 +2569,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
   }
 
   if (selectedSubModule === 'audit-sampling') {
-    const totalPopulation = allVouchersList.length;
+    const totalPopulation = periodVouchers.length;
     const sampleSize = sampledItems.length;
 
     const filteredSamples = sampledItems.filter(item => {
@@ -2624,25 +2717,9 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
 
             {/* Date Parameters */}
             <div className="bg-white/30 border border-slate-850 rounded-2xl p-5 backdrop-blur-sm flex flex-col justify-center space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] text-slate-600 font-bold uppercase tracking-wider mb-1 block">Scan From</label>
-                  <input
-                    type="date"
-                    value={fromDate}
-                    onChange={(e) => setFromDate(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-900 outline-none focus:border-indigo-500/50 [color-scheme:dark] font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-slate-600 font-bold uppercase tracking-wider mb-1 block">Scan To</label>
-                  <input
-                    type="date"
-                    value={evaluationDate}
-                    onChange={(e) => setEvaluationDate(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-900 outline-none focus:border-indigo-500/50 [color-scheme:dark] font-mono"
-                  />
-                </div>
+              <div>
+                <label className="text-[10px] text-slate-600 font-bold uppercase tracking-wider mb-1 block">Financial Year</label>
+                <FySelect fromDate={fromDate} onChange={(from, to) => { setFromDate(from); setEvaluationDate(to); }} className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-900 outline-none focus:border-indigo-500/50 cursor-pointer" />
               </div>
             </div>
           </div>
@@ -3057,12 +3134,8 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
           {/* Period controls */}
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
             <label className="flex items-center gap-1.5">
-              From
-              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
-            </label>
-            <label className="flex items-center gap-1.5">
-              To
-              <input type="date" value={evaluationDate} onChange={(e) => setEvaluationDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
+              Financial year
+              <FySelect fromDate={fromDate} onChange={(from, to) => { setFromDate(from); setEvaluationDate(to); }} />
             </label>
           </div>
 
@@ -3426,13 +3499,9 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
         {/* Period and data source */}
         <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
           <label className="flex items-center gap-1.5">
-            From
-            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
-          </label>
-          <label className="flex items-center gap-1.5">
-            To
-            <input type="date" value={evaluationDate} onChange={(e) => setEvaluationDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
-          </label>
+              Financial year
+              <FySelect fromDate={fromDate} onChange={(from, to) => { setFromDate(from); setEvaluationDate(to); }} />
+            </label>
           <label className="h-8 px-3 flex items-center gap-1.5 bg-white border border-dashed border-slate-300 rounded-lg cursor-pointer hover:border-indigo-400">
             Upload Excel
             <input type="file" accept=".xlsx,.xls" onChange={handleExcelImport} className="hidden" />
