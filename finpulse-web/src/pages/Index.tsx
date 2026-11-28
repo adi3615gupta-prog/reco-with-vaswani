@@ -1954,6 +1954,15 @@ export default function Index() {
           {isRouteAvailableOnWeb(appRoute) && appRoute === 'hub' && (
             <div className="w-full animate-slow-reveal relative">
 
+              {IS_WEB_BUILD && (
+                <button
+                  onClick={() => setVisitedLanding(false)}
+                  className="mb-4 inline-flex min-h-11 items-center gap-2 text-xs font-bold text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                >
+                  <ArrowLeft className="h-4 w-4" /> Back to website
+                </button>
+              )}
+
               {/* Ambient Luminous Gradient Mesh */}
               <div className="absolute -top-32 left-1/2 -translate-x-1/2 w-[920px] h-[280px] bg-gradient-to-b from-blue-100/40 via-slate-100/30 to-transparent blur-3xl pointer-events-none -z-10 rounded-full opacity-70" />
 
