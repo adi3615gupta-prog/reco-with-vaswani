@@ -220,6 +220,36 @@ function GstCalc() {
   );
 }
 
+/** Hero preview: a sample GST reconciliation summary. Illustrative figures, not client data. */
+function ReconPreview() {
+  const rows = [
+    { label: 'Invoices matched', value: '248', tone: 'text-emerald-600' },
+    { label: 'Mismatches in GSTR-2B', value: '6', tone: 'text-amber-700 dark:text-amber-400' },
+    { label: 'ITC at risk', value: '₹18,400', tone: 'text-red-600' },
+  ];
+  return (
+    <figure aria-label="Sample GST reconciliation preview" className={`${card} shadow-lg`}>
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-bold">GST Reconciliation</p>
+        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">Sample</span>
+      </div>
+      <p className={`mt-1 text-xs ${muted}`}>Purchase register vs GSTR-2B</p>
+      <ul className="mt-5">
+        {rows.map((r) => (
+          <li key={r.label} className="flex items-center justify-between border-b border-slate-100 py-3 text-sm last:border-0 dark:border-slate-800">
+            <span className={muted}>{r.label}</span>
+            <span className={`font-bold ${r.tone}`}>{r.value}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800" role="img" aria-label="About 97 percent of invoices matched">
+        <div className="h-full w-[97%] rounded-full bg-blue-900 dark:bg-blue-300" />
+      </div>
+      <p className={`mt-2 text-xs ${muted}`}>About 97% matched</p>
+    </figure>
+  );
+}
+
 interface WebLandingProps {
   onEnter: () => void;
 }
@@ -319,7 +349,10 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => {
 
       <main id="main">
         {/* Hero */}
-        <section className="mx-auto max-w-6xl px-4 pb-12 pt-14 sm:px-6 md:pt-20">
+        <section className="relative overflow-hidden">
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_85%_15%,rgba(30,58,138,0.12),transparent_45%),radial-gradient(circle_at_5%_0%,rgba(180,83,9,0.08),transparent_40%)] dark:bg-[radial-gradient(circle_at_85%_15%,rgba(147,197,253,0.14),transparent_45%)]" />
+          <div className="relative mx-auto grid max-w-6xl items-center gap-10 px-4 pb-12 pt-14 sm:px-6 md:grid-cols-2 md:pt-20">
+          <div>
           <p className="mb-4 text-xs font-bold uppercase tracking-widest text-amber-700 dark:text-amber-400">Serving clients across India, online</p>
           <h1 className="max-w-3xl text-3xl font-extrabold tracking-tight md:text-5xl">
             <RevealWords text="Business registration, tax compliance and professional software, in one place." />
@@ -328,7 +361,7 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => {
             FinPulse Consulting handles registrations, GST, income tax, TDS and ROC compliance for businesses, and offers browser-based
             reconciliation and audit tools for CA, CS and CMA professionals.
           </p>
-          <div className="mt-10 grid gap-4 md:grid-cols-2">
+          <div className="mt-10 grid gap-4 sm:grid-cols-2">
             <div className={`${card} flex flex-col`}>
               <p className="text-xs font-bold uppercase tracking-widest text-amber-700 dark:text-amber-400">For Businesses</p>
               <h2 className="mt-2 text-xl font-bold">Registration and compliance, handled end to end</h2>
@@ -346,6 +379,9 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => {
               </button>
             </div>
           </div>
+          </div>
+          <ReconPreview />
+          </div>
         </section>
 
         {/* Trust strip */}
@@ -356,6 +392,24 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => {
             <Stat label="Pan-India" text="online service delivery" />
             <Stat label="Your device" text="software data stays with you" />
           </ul>
+        </section>
+
+        {/* Why FinPulse */}
+        <section aria-labelledby="why" className={section}>
+          <h2 id="why" className={h2}>Why FinPulse</h2>
+          <div className="mt-8 grid gap-4 md:grid-cols-3">
+            {[
+              { icon: ShieldCheck, title: 'You approve before filing', text: 'Every application or return is shared with you for approval before it is submitted.' },
+              { icon: Clock, title: 'Clear timelines', text: 'We confirm the steps, documents and fee before any work starts.' },
+              { icon: Lock, title: 'Private by design', text: 'Software files are processed in your browser and are not sent to our servers.' },
+            ].map((w) => (
+              <div key={w.title} className={card}>
+                <w.icon className="h-7 w-7 text-blue-900 dark:text-blue-300" aria-hidden="true" />
+                <h3 className="mt-3 font-bold">{w.title}</h3>
+                <p className={`mt-2 text-sm ${muted}`}>{w.text}</p>
+              </div>
+            ))}
+          </div>
         </section>
 
         {/* Services */}
