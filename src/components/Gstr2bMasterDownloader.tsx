@@ -1,21 +1,27 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  Building2, Table, Calendar, CheckCircle2, Clock, Download, ExternalLink,
+  Calendar, CheckCircle2, Clock, Download, ExternalLink,
   FileSpreadsheet, FileText, Filter, MessageSquare, RefreshCw,
-  Search, Send, ShieldCheck, Sparkles, UploadCloud, Users, X,
+  Search, Send, Sparkles, UploadCloud, X,
   Check, AlertTriangle, ArrowUpDown, Eye, ArrowRight, Smartphone,
-  Laptop, Globe, CheckCheck, FileJson, Key, EyeOff,
+  Globe, CheckCheck, FileJson, Key, EyeOff,
   Zap, Play, Pause, SkipForward, Square, FolderSearch, Loader2,
-  DownloadCloud, Layers, ArrowDownToLine, Database, ChevronDown, Trash2
+  DownloadCloud, Layers, ArrowDownToLine, Database, ChevronDown,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getApiBase, safeApiFetch } from '@/lib/api';
 import { GSTR3BMonthKey, GSTR3B_MONTHS } from '@/lib/gstr3bEngine';
 import { exportGstr2bFullYearExcel } from '@/lib/gstr2bFullYearExport';
 import {
+  buildTaxPowerReport,
+  saveTaxPowerReport,
+  nextFyLabel,
+  TAXPOWER_REPORTS,
+  type TaxPowerReportKey
+} from '@/lib/gstr2bReportExports';
+import {
   startAndSubscribeGstr2bJob,
   cancelGstr2bJob,
-  bringGstr2bBrowserToFront,
   downloadGstr2bFullYearExcelAuthenticated
 } from '@/lib/gstr2bAutopilotClient';
 import * as XLSX from 'xlsx';
@@ -167,6 +173,7 @@ export default function Gstr2bMasterDownloader({
 
   // View Mode: Single filing month vs full 12-month FY consolidation
   const [viewMode, setViewMode] = useState<'MONTH' | 'FULL_YEAR'>('MONTH');
+  const [reportBusy, setReportBusy] = useState<string | null>(null);
 
   // Data States
   const [loading, setLoading] = useState(false);
@@ -339,16 +346,6 @@ export default function Gstr2bMasterDownloader({
   };
 
   // ─── SINGLE CLIENT AUTOPILOT SYNC ───────────────────────────────────────────
-  const handleBringToFront = async () => {
-    try {
-      await bringGstr2bBrowserToFront({
-        jobId: activeJobIdRef.current || undefined,
-        gstin: activeAutopilotClient?.gstin
-      });
-      toast.success('Focused browser window!');
-    } catch {}
-  };
-
   const handleCancelTask = async () => {
     try {
       autopilotAbortRef.current?.abort();
@@ -661,6 +658,50 @@ export default function Gstr2bMasterDownloader({
     };
   }, [filteredDetailInvoices]);
 
+  // Fetch one financial year's invoices (used for the next-FY part of the original-with-next-FY report)
+  const fetchFyInvoices = async (gstin: string, fy: string): Promise<any[]> => {
+    const res = await safeApiFetch(`/api/gstr2b/invoices/${gstin}?financialYear=${encodeURIComponent(fy)}`);
+    const data = await parseSafeJson(res);
+    if (!data.success) throw new Error(data.error || `Failed to load invoices for ${fy}`);
+    return data.invoices || [];
+  };
+
+  // TaxPower-style report export (12-month view only)
+  const handleTaxPowerReport = async (key: TaxPowerReportKey, client?: any) => {
+    const target: any = client || activeClientDetail || activeCockpitClient;
+    if (!target?.gstin) return;
+    if (viewMode !== 'FULL_YEAR') {
+      toast.info('Switch to the 12-month view to export reports');
+      return;
+    }
+    setReportBusy(key);
+    try {
+      // Always load the client's invoices for the FY, so this works from the cockpit as well as the detail panel
+      const invoices = await fetchFyInvoices(target.gstin, financialYear);
+      const nextFyInvoices = key === 'originalWithNextFy'
+        ? await fetchFyInvoices(target.gstin, nextFyLabel(financialYear))
+        : [];
+      const result = buildTaxPowerReport(key, {
+        clientInfo: {
+          trade_name: target.trade_name,
+          legal_name: target.legal_name,
+          gstin: target.gstin
+        },
+        financialYear,
+        invoices,
+        nextFyInvoices
+      });
+      saveTaxPowerReport(result);
+      toast.success(`Exported ${result.fileName}`, {
+        description: result.note || `${result.rowCount} rows`
+      });
+    } catch (e: any) {
+      toast.error('Report export failed', { description: e.message });
+    } finally {
+      setReportBusy(null);
+    }
+  };
+
   // Export line items to Excel
   const handleExportInvoicesExcel = () => {
     if (!activeClientDetail || detailInvoices.length === 0) return;
@@ -805,7 +846,8 @@ export default function Gstr2bMasterDownloader({
   const [monthInvoices, setMonthInvoices] = useState<Gstr2bInvoiceItem[]>([]);
   const [loadingMonthInvoices, setLoadingMonthInvoices] = useState(false);
   const [monthInvoiceSearch, setMonthInvoiceSearch] = useState('');
-  const [monthSectionFilter, setMonthSectionFilter] = useState<string>('ALL');
+  // Like the GSTR-3B downloader: the month report is hidden after download and shown only when "View Report" is clicked
+  const [monthReportOpen, setMonthReportOpen] = useState(false);
 
   const fetchMonthInvoices = async (monthName: string, gstin?: string) => {
     const targetGstin = gstin || activeCockpitClient?.gstin;
@@ -850,20 +892,8 @@ export default function Gstr2bMasterDownloader({
     }
   }, [currentSelectedMonth, activeCockpitClient?.gstin, activeCockpitClient?.stats?.totalInvoices, financialYear]);
 
-  const b2bMonthCount = useMemo(() => monthInvoices.filter(i => (i.section || '').toUpperCase().includes('B2B')).length, [monthInvoices]);
-  const cdnrMonthCount = useMemo(() => monthInvoices.filter(i => (i.section || '').toUpperCase().includes('CDNR')).length, [monthInvoices]);
-  const isdMonthCount = useMemo(() => monthInvoices.filter(i => (i.section || '').toUpperCase().includes('ISD')).length, [monthInvoices]);
-  const impgMonthCount = useMemo(() => monthInvoices.filter(i => (i.section || '').toUpperCase().includes('IMPG')).length, [monthInvoices]);
-
   const filteredMonthInvoices = useMemo(() => {
     return monthInvoices.filter((inv) => {
-      if (monthSectionFilter !== 'ALL') {
-        const sec = (inv.section || '').toUpperCase();
-        if (monthSectionFilter === 'B2B' && !sec.includes('B2B')) return false;
-        if (monthSectionFilter === 'CDNR' && !sec.includes('CDNR')) return false;
-        if (monthSectionFilter === 'ISD' && !sec.includes('ISD')) return false;
-        if (monthSectionFilter === 'IMPG' && !sec.includes('IMPG')) return false;
-      }
       if (monthInvoiceSearch.trim()) {
         const q = monthInvoiceSearch.toLowerCase().trim();
         const matchesInum = (inv.inum || '').toLowerCase().includes(q);
@@ -875,7 +905,7 @@ export default function Gstr2bMasterDownloader({
       }
       return true;
     });
-  }, [monthInvoices, monthSectionFilter, monthInvoiceSearch]);
+  }, [monthInvoices, monthInvoiceSearch]);
 
   const monthTotals = useMemo(() => {
     return filteredMonthInvoices.reduce(
@@ -932,129 +962,11 @@ export default function Gstr2bMasterDownloader({
     toast.success(`Exported ${filteredMonthInvoices.length} invoices to ${fileName}`);
   };
 
-  const [isClearingMonth, setIsClearingMonth] = useState(false);
-
-  const handleClearMonthData = async (monthName: string) => {
-    if (!activeCockpitClient?.gstin || activeCockpitClient.gstin === 'Not Configured' || activeCockpitClient.gstin === 'client-pending') {
-      toast.error('No client configured or selected.');
-      return;
-    }
-
-    const isSecond = ['January', 'February', 'March'].includes(monthName);
-    const mYear = isSecond ? endYear : startYear;
-    const targetPeriod = `${monthName} ${mYear}`;
-    const clientName = activeCockpitClient.trade_name || activeCockpitClient.legal_name || activeCockpitClient.gstin;
-
-    const confirmed = window.confirm(
-      `Clear GSTR-2B data for ${monthName} (${mYear})?\n\n` +
-      `Client: ${clientName} (${activeCockpitClient.gstin})\n\n` +
-      `• All stored inward invoices for ${monthName} will be cleared from database.\n` +
-      `• The month status will be reset back to Queued.\n` +
-      `• You can re-download or re-sync fresh 2B anytime.`
-    );
-    if (!confirmed) return;
-
-    setIsClearingMonth(true);
-    toast.info(`Clearing ${monthName} (${mYear}) 2B data...`);
-    try {
-      const url = `/api/gstr2b/clear/${encodeURIComponent(activeCockpitClient.gstin)}?period=${encodeURIComponent(targetPeriod)}&month=${encodeURIComponent(monthName)}&fy=${encodeURIComponent(financialYear)}`;
-      const res = await safeApiFetch(url, { method: 'DELETE' });
-      const data = await parseSafeJson(res);
-
-      if (data.success) {
-        toast.success(`Cleared GSTR-2B data for ${monthName} (${mYear}) successfully!`);
-        setMonthInvoices([]);
-        await fetchSummary();
-        await fetchMonthInvoices(monthName, activeCockpitClient.gstin);
-      } else {
-        toast.error(data.error || `Failed to clear GSTR-2B data for ${monthName}`);
-      }
-    } catch (err: any) {
-      console.error('Clear month error:', err);
-      toast.error('Error clearing month data', { description: err.message });
-    } finally {
-      setIsClearingMonth(false);
-    }
-  };
-
-  const handleClearAllMonthsData = async () => {
-    if (!activeCockpitClient?.gstin || activeCockpitClient.gstin === 'Not Configured' || activeCockpitClient.gstin === 'client-pending') {
-      toast.error('No client configured or selected.');
-      return;
-    }
-
-    const clientName = activeCockpitClient.trade_name || activeCockpitClient.legal_name || activeCockpitClient.gstin;
-
-    const confirmed = window.confirm(
-      `Clear ALL MONTHS of GSTR-2B data for FY ${financialYear}?\n\n` +
-      `Client: ${clientName} (${activeCockpitClient.gstin})\n\n` +
-      `• All stored inward invoices across all 12 months will be removed from local database.\n` +
-      `• All months will be reset back to Queued (0 Synced).\n` +
-      `• You can re-download fresh 2B via 12-Month Autopilot Loop anytime.`
-    );
-    if (!confirmed) return;
-
-    setIsClearingMonth(true);
-    toast.info(`Clearing all 2B data for ${activeCockpitClient.gstin}...`);
-    try {
-      const url = `/api/gstr2b/clear/${encodeURIComponent(activeCockpitClient.gstin)}?period=ALL&fy=${encodeURIComponent(financialYear)}`;
-      const res = await safeApiFetch(url, { method: 'DELETE' });
-      const data = await parseSafeJson(res);
-
-      if (data.success) {
-        toast.success(`Cleared all GSTR-2B data for ${clientName} successfully!`);
-        setMonthInvoices([]);
-        await fetchSummary();
-        await fetchMonthInvoices(currentSelectedMonth, activeCockpitClient.gstin);
-      } else {
-        toast.error(data.error || 'Failed to clear all GSTR-2B data');
-      }
-    } catch (err: any) {
-      console.error('Clear all months error:', err);
-      toast.error('Error clearing all months data', { description: err.message });
-    } finally {
-      setIsClearingMonth(false);
-    }
-  };
-
   return (
     <div className="space-y-2 animate-fade-in text-slate-800">
       {/* ─── 1. INTEGRATED COMMAND & CLIENT SCOPE HEADER (COMPACT & HIGH DENSITY) ─── */}
       <div className="bg-white rounded-xl border border-slate-200/90 px-3.5 py-2 shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
-        {/* Left: Client Identity & Quick Credentials */}
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0 shadow-2xs">
-            <Building2 className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-xs sm:text-[13px] font-bold text-slate-900 truncate max-w-[240px]" title={activeCockpitClient.trade_name}>
-                {activeCockpitClient.trade_name}
-              </span>
-              <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[9.5px] font-bold border border-emerald-200/60 flex items-center gap-1 shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                Active
-              </span>
-              <span className="font-mono text-[11px] font-bold text-slate-800 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 shrink-0">
-                {activeCockpitClient.gstin}
-              </span>
-              <span className="text-[10px] font-mono text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200/60 font-semibold shrink-0">
-                FY {financialYear}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 text-[10.5px] text-slate-500 mt-0.5 font-mono">
-              <span className="truncate max-w-[150px]" title={activeCockpitClient.portalUsername || 'Auto-Configured'}>
-                User: <span className="text-slate-800 font-sans font-medium">{activeCockpitClient.portalUsername || 'Auto-Configured'}</span>
-              </span>
-              <span className="text-slate-300">•</span>
-              <span className="flex items-center gap-1 text-slate-600">
-                <ShieldCheck className="w-3 h-3 text-emerald-600" /> Vault Locked
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Center: Mode Switcher & Month Selector */}
+        {/* Mode Switcher & Month Selector (client is picked in the page header above) */}
         <div className="flex items-center gap-2 flex-wrap">
           {/* Segmented Mode Switcher */}
           <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/70 shadow-inner">
@@ -1102,22 +1014,25 @@ export default function Gstr2bMasterDownloader({
           </div>
         </div>
 
-        {/* Right: Golden Rule Tag & 300+ Clients Toggle */}
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden lg:flex items-center gap-1 px-2.5 py-1 bg-amber-50/80 border border-amber-200/80 rounded-lg text-[10.5px] text-amber-900">
-            <ShieldCheck className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-            <span className="font-medium">Zero Data Loss Active</span>
-          </div>
-
-          <button
-            onClick={() => setClientCockpitMode(clientCockpitMode === 'COCKPIT' ? 'ALL_CLIENTS' : 'COCKPIT')}
-            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-2xs transition-all flex items-center gap-1.5 cursor-pointer"
-          >
-            <Users className="w-3.5 h-3.5 text-amber-300" />
-            <span>{clientCockpitMode === 'COCKPIT' ? '300+ Clients' : 'Back to Cockpit'}</span>
-          </button>
-        </div>
       </div>
+
+      {clientCockpitMode === 'COCKPIT' && viewMode === 'FULL_YEAR' && activeCockpitClient?.gstin && (
+        <div className="mb-3 p-3 rounded-xl border border-indigo-200 bg-indigo-50/60 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-indigo-900 mr-1">Reports · FY {financialYear}</span>
+          {TAXPOWER_REPORTS.map(r => (
+            <button
+              key={r.key}
+              type="button"
+              onClick={() => handleTaxPowerReport(r.key, activeCockpitClient)}
+              disabled={reportBusy !== null}
+              title={r.label}
+              className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-indigo-100 disabled:opacity-50 text-indigo-900 text-[11px] font-semibold border border-indigo-200 cursor-pointer transition-all"
+            >
+              {reportBusy === r.key ? 'Exporting…' : r.file}
+            </button>
+          ))}
+        </div>
+      )}
 
       {clientCockpitMode === 'COCKPIT' ? (
         <>
@@ -1136,27 +1051,18 @@ export default function Gstr2bMasterDownloader({
                   <span>{viewMode === 'FULL_YEAR' ? 'Launch 12-Month Autopilot' : `Launch ${currentSelectedMonth} Autopilot`}</span>
                 </button>
 
-                {/* Cancel Task */}
-                <button
-                  type="button"
-                  onClick={handleCancelTask}
-                  className="px-2.5 py-1.5 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-all flex items-center gap-1 cursor-pointer"
-                  title="Cleanly stop current running download"
-                >
-                  <Square className="w-3 h-3 text-slate-500 fill-slate-500" />
-                  <span>Cancel</span>
-                </button>
-
-                {/* Bring to Front */}
-                <button
-                  type="button"
-                  onClick={handleBringToFront}
-                  className="px-2.5 py-1.5 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-all flex items-center gap-1 cursor-pointer"
-                  title="Focus GST Portal Chrome window on desktop"
-                >
-                  <Laptop className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>Bring to Front</span>
-                </button>
+                {/* Cancel: only while a run is active */}
+                {activeAutopilotClient && (
+                  <button
+                    type="button"
+                    onClick={handleCancelTask}
+                    className="px-2.5 py-1.5 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-all flex items-center gap-1 cursor-pointer"
+                    title="Cleanly stop current running download"
+                  >
+                    <Square className="w-3 h-3 text-slate-500 fill-slate-500" />
+                    <span>Cancel</span>
+                  </button>
+                )}
 
                 {/* Scan Downloads */}
                 <button
@@ -1181,32 +1087,20 @@ export default function Gstr2bMasterDownloader({
                   <span>Drop Files</span>
                 </button>
 
-                {/* Subtle Divider */}
-                <div className="h-5 w-px bg-slate-200 mx-0.5 hidden sm:block" />
-
-                {/* Clear Selected Month */}
+                {/* View Data: shows / hides this month's invoice table (always visible, so the data can be opened) */}
                 <button
                   type="button"
-                  onClick={() => handleClearMonthData(currentSelectedMonth)}
-                  disabled={isClearingMonth}
-                  className="px-2.5 py-1.5 h-8 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/70 font-semibold text-xs transition-all flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                  title={`Clear stored GSTR-2B data for ${currentSelectedMonth} (${isSecondHalf ? endYear : startYear})`}
+                  onClick={() => {
+                    if (!monthReportOpen) fetchMonthInvoices(currentSelectedMonth, activeCockpitClient.gstin);
+                    setMonthReportOpen((v) => !v);
+                  }}
+                  className="px-2.5 py-1.5 h-8 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200/70 font-semibold text-xs transition-all flex items-center gap-1 cursor-pointer"
+                  title={monthReportOpen ? 'Hide this month data' : `View ${currentSelectedMonth} GSTR-2B data`}
                 >
-                  <Trash2 className={`w-3 h-3 text-rose-600 ${isClearingMonth ? 'animate-spin' : ''}`} />
-                  <span>Clear {currentSelectedMonth}</span>
+                  <FileText className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>{monthReportOpen ? 'Hide Data' : 'View Data'}</span>
                 </button>
 
-                {/* Clear All Months */}
-                <button
-                  type="button"
-                  onClick={handleClearAllMonthsData}
-                  disabled={isClearingMonth}
-                  className="px-2.5 py-1.5 h-8 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/70 font-semibold text-xs transition-all flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                  title="Clear all stored GSTR-2B data across all 12 months for this client"
-                >
-                  <Trash2 className={`w-3 h-3 text-rose-600 ${isClearingMonth ? 'animate-spin' : ''}`} />
-                  <span>Clear All Months</span>
-                </button>
               </div>
 
               {/* Status Indicator & Sync Summary */}
@@ -1225,44 +1119,6 @@ export default function Gstr2bMasterDownloader({
               </div>
             </div>
 
-            {/* Compact Metric Pulse Strip (Zero Space Wasted) */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1 border-t border-slate-100">
-              <div className="px-2 py-1 bg-slate-50/90 rounded-lg border border-slate-200/70 flex items-center justify-between">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-                  <span className="text-[10px] font-medium text-slate-600 truncate">Total Invoices</span>
-                </div>
-                <span className="font-mono text-xs font-bold text-slate-900 shrink-0">
-                  {activeCockpitClient.stats?.totalInvoices || 0}
-                </span>
-              </div>
-
-              <div className="px-2 py-1 bg-slate-50/90 rounded-lg border border-slate-200/70 flex items-center justify-between">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span className="text-[10px] font-medium text-slate-600 truncate">Eligible 2B ITC</span>
-                </div>
-                <span className="font-mono text-xs font-bold text-emerald-700 shrink-0">
-                  {formatCur(activeCockpitClient.stats?.eligibleItc?.total || 0)}
-                </span>
-              </div>
-
-              <div className="px-2 py-1 bg-slate-50/90 rounded-lg border border-slate-200/70 flex items-center justify-between">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <Zap className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                  <span className="text-[10px] font-medium text-slate-600 truncate">Loop Speed</span>
-                </div>
-                <span className="font-mono text-xs font-bold text-slate-800 shrink-0">1.8s / mo</span>
-              </div>
-
-              <div className="px-2 py-1 bg-slate-50/90 rounded-lg border border-slate-200/70 flex items-center justify-between">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <Database className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                  <span className="text-[10px] font-medium text-slate-600 truncate">Retention Guard</span>
-                </div>
-                <span className="font-mono text-xs font-bold text-emerald-700 shrink-0">100% Non-Block</span>
-              </div>
-            </div>
           </div>
 
           {/* ─── 3. COMPACT 12-MONTH TIMELINE RIBBON (April - March) ─── */}
@@ -1366,6 +1222,7 @@ export default function Gstr2bMasterDownloader({
           </div>
 
           {/* ─── 4. HIGH-DENSITY INLINE MONTH INVOICE VIEWER (MAX WORKSPACE) ─── */}
+          {monthReportOpen && (
           <div className="bg-white rounded-xl p-2.5 sm:p-3 border border-slate-200/90 shadow-2xs space-y-2">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2">
@@ -1403,30 +1260,6 @@ export default function Gstr2bMasterDownloader({
                       <X className="w-3 h-3" />
                     </button>
                   )}
-                </div>
-
-                {/* Section Filter Pills */}
-                <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/70 text-[10px] font-semibold">
-                  {[
-                    { key: 'ALL', label: `ALL (${monthInvoices.length})` },
-                    { key: 'B2B', label: `B2B (${b2bMonthCount})` },
-                    { key: 'CDNR', label: `CDNR (${cdnrMonthCount})` },
-                    { key: 'ISD', label: `ISD (${isdMonthCount})` },
-                    { key: 'IMPG', label: `IMPG (${impgMonthCount})` }
-                  ].map((sec) => (
-                    <button
-                      key={sec.key}
-                      type="button"
-                      onClick={() => setMonthSectionFilter(sec.key)}
-                      className={`px-2 py-0.5 rounded-md transition-all cursor-pointer ${
-                        monthSectionFilter === sec.key
-                          ? 'bg-white text-indigo-700 shadow-2xs font-bold'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {sec.label}
-                    </button>
-                  ))}
                 </div>
 
                 {/* Export Month XLSX */}
@@ -1609,6 +1442,7 @@ export default function Gstr2bMasterDownloader({
               </div>
             </div>
           </div>
+          )}
 
           {/* ─── 5. COMPACT 8-SHEET CONSOLIDATED EXCEL ENGINE ─── */}
           <div className="bg-white rounded-xl p-2.5 border border-slate-200/90 shadow-2xs space-y-1.5">
@@ -1621,10 +1455,6 @@ export default function Gstr2bMasterDownloader({
               </div>
 
               <div className="flex items-center gap-2 self-start sm:self-center">
-                <div className="hidden md:flex items-center gap-1 bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded text-[10px] font-semibold border border-emerald-200/60">
-                  <Table className="w-3 h-3" />
-                  Zero Merged Cells — 100% Sort &amp; XLOOKUP Safe
-                </div>
                 <button
                   onClick={() => handleDownload12mExcelDirect(activeCockpitClient)}
                   className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-semibold shadow-2xs transition-all flex items-center gap-1.5 shrink-0 cursor-pointer"
@@ -1635,29 +1465,6 @@ export default function Gstr2bMasterDownloader({
               </div>
             </div>
 
-            {/* 8 Compact Sub-ledger Chips Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1">
-              {[
-                { tag: 'S1', title: 'B2B Invoices', count: activeCockpitClient.stats?.b2bCount || 0 },
-                { tag: 'S2', title: 'B2BA Invoices', count: activeCockpitClient.stats?.b2baCount || 0 },
-                { tag: 'S3', title: 'CDNR Registry', count: activeCockpitClient.stats?.cdnrCount || 0 },
-                { tag: 'S4', title: 'CDNRA Reg', count: activeCockpitClient.stats?.cdnraCount || 0 },
-                { tag: 'S5', title: 'ISD Credits', count: activeCockpitClient.stats?.isdCount || 0 },
-                { tag: 'S6', title: 'IMPG Goods', count: activeCockpitClient.stats?.impgCount || 0 },
-                { tag: 'S7', title: 'IMPG SEZ', count: (activeCockpitClient.stats as any)?.impgsezCount || 0 },
-                { tag: 'S8', title: 'ECO Supplies', count: (activeCockpitClient.stats as any)?.ecoCount || 0 }
-              ].map((s) => (
-                <div key={s.tag} className="bg-slate-50 rounded-md py-1 px-2 border border-slate-200/70 hover:border-slate-300 transition-colors flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1 min-w-0">
-                    <span className="w-3.5 h-3.5 rounded bg-white text-purple-700 font-mono text-[8.5px] font-bold flex items-center justify-center border border-slate-200 shrink-0">
-                      {s.tag}
-                    </span>
-                    <span className="text-[10px] font-medium text-slate-800 truncate leading-none">{s.title}</span>
-                  </div>
-                  <span className="font-mono text-[10.5px] font-bold text-emerald-600 shrink-0">{s.count}</span>
-                </div>
-              ))}
-            </div>
           </div>
 
           {/* ─── 6. STREAMLINED STICKY BOTTOM STRIP ─── */}
@@ -1850,8 +1657,24 @@ export default function Gstr2bMasterDownloader({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5">
-                
+              <div className="flex items-center gap-2.5 flex-wrap">
+
+                {viewMode === 'FULL_YEAR' && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {TAXPOWER_REPORTS.map(r => (
+                      <button
+                        key={r.key}
+                        onClick={() => handleTaxPowerReport(r.key)}
+                        disabled={reportBusy !== null}
+                        title={r.label}
+                        className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white rounded-xl text-[11px] font-bold border border-slate-700 cursor-pointer transition-all"
+                      >
+                        {reportBusy === r.key ? 'Exporting…' : r.file}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <button
                   onClick={handleExportInvoicesExcel}
                   className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all border border-slate-700 cursor-pointer"

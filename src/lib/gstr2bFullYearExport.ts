@@ -20,12 +20,41 @@ export interface Gstr2bExportInvoice {
   total_val: number;
   source_period?: string;
   filing_date?: string;
+  orig_inum?: string;
+  orig_idt?: string;
+  irn?: string;
+  irn_date?: string;
+  source_type?: string;
 }
 
 const MONTH_ORDER = [
   'April', 'May', 'June', 'July', 'August', 'September',
   'October', 'November', 'December', 'January', 'February', 'March'
 ];
+
+// GST state codes -> names, in the "27-Maharashtra" form used by the TaxPower GSTR-2B export
+const GST_STATE_NAMES: Record<string, string> = {
+  '01': 'Jammu and Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh',
+  '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi', '08': 'Rajasthan', '09': 'Uttar Pradesh',
+  '10': 'Bihar', '11': 'Sikkim', '12': 'Arunachal Pradesh', '13': 'Nagaland', '14': 'Manipur',
+  '15': 'Mizoram', '16': 'Tripura', '17': 'Meghalaya', '18': 'Assam', '19': 'West Bengal',
+  '20': 'Jharkhand', '21': 'Odisha', '22': 'Chhattisgarh', '23': 'Madhya Pradesh', '24': 'Gujarat',
+  '26': 'Dadra and Nagar Haveli and Daman and Diu', '27': 'Maharashtra', '28': 'Andhra Pradesh',
+  '29': 'Karnataka', '30': 'Goa', '31': 'Lakshadweep', '32': 'Kerala', '33': 'Tamil Nadu',
+  '34': 'Puducherry', '35': 'Andaman and Nicobar Islands', '36': 'Telangana', '37': 'Andhra Pradesh',
+  '38': 'Ladakh', '97': 'Other Territory', '99': 'Centre Jurisdiction'
+};
+
+// Portal invoice-type codes -> the words TaxPower writes
+const INVOICE_TYPE_LABELS: Record<string, string> = {
+  R: 'Regular',
+  DE: 'Deemed Exports',
+  SEWP: 'SEZ Supplies with payment',
+  SEWOP: 'SEZ Supplies without payment'
+};
+
+// Standard GST rate slabs used to turn the invoice tax amounts into a rate
+const GST_SLABS = [0, 0.1, 0.25, 0.5, 1, 1.5, 3, 5, 6, 7.5, 12, 18, 28];
 
 function round2(num: any): number {
   return Math.round((Number(num) || 0) * 100) / 100;
@@ -43,26 +72,186 @@ export function formatGeneratedTimestamp(): string {
   return `${day}-${mon}-${yr} ${hrs}:${mins}:${secs}`;
 }
 
+/** "2026-27" -> "2026-2027" (TaxPower style). */
+export function formatFinYearLabel(fy: string): string {
+  const raw = String(fy || '').trim();
+  const m = raw.match(/^(\d{4})\s*[-/]\s*(\d{2}|\d{4})$/);
+  if (!m) return raw;
+  const end = m[2].length === 2 ? m[1].slice(0, 2) + m[2] : m[2];
+  return `${m[1]}-${end}`;
+}
+
+const STATE_CODE_BY_NAME: Record<string, string> = Object.fromEntries(
+  Object.entries(GST_STATE_NAMES).map(([code, name]) => [name.toLowerCase(), code])
+);
+
+/** "27", "27-Maharashtra" or "Maharashtra" -> "27-Maharashtra". Unknown input is returned as-is. */
+export function formatPosLabel(pos?: string): string {
+  const raw = String(pos || '').trim();
+  if (!raw) return '';
+  const m = raw.match(/^(\d{2})\b/);
+  if (m && GST_STATE_NAMES[m[1]]) return `${m[1]}-${GST_STATE_NAMES[m[1]]}`;
+  const code = STATE_CODE_BY_NAME[raw.toLowerCase()];
+  if (code) return `${code}-${GST_STATE_NAMES[code]}`;
+  return raw;
+}
+
+const MONTH_SHORT_TO_FULL: Record<string, string> = {
+  jan: 'January', feb: 'February', mar: 'March', apr: 'April', may: 'May', jun: 'June',
+  jul: 'July', aug: 'August', sep: 'September', oct: 'October', nov: 'November', dec: 'December'
+};
+
+const MONTH_NAMES_FULL = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'
+];
+
+/**
+ * Filing (GSTR-1) period in one format: "October,2026".
+ * Accepts "Oct'26", "102026", "October 2026", "October,2026".
+ */
+export function formatFilingPeriodLabel(raw?: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  let m = s.match(/^([A-Za-z]{3})[a-z]*['\s,]*(\d{2}|\d{4})$/);
+  if (m && MONTH_SHORT_TO_FULL[m[1].toLowerCase()]) {
+    const yr = m[2].length === 2 ? `20${m[2]}` : m[2];
+    return `${MONTH_SHORT_TO_FULL[m[1].toLowerCase()]},${yr}`;
+  }
+  m = s.match(/^(\d{2})(\d{4})$/);
+  if (m) {
+    const idx = parseInt(m[1], 10) - 1;
+    if (idx >= 0 && idx < 12) return `${MONTH_NAMES_FULL[idx]},${m[2]}`;
+  }
+  m = s.match(/^([A-Za-z]+)[,\s]+(\d{4})$/);
+  if (m) return `${m[1]},${m[2]}`;
+  return s;
+}
+
+/** "R" -> "Regular", etc. Other values are kept. */
+export function formatInvoiceTypeLabel(code?: string): string {
+  const raw = String(code || '').trim();
+  if (!raw) return 'Regular';
+  return INVOICE_TYPE_LABELS[raw.toUpperCase()] || raw;
+}
+
+/** Note type for CDNR/CDNRA rows: "C" -> "Credit", "D" -> "Debit". */
+export function formatNoteTypeLabel(code?: string): string {
+  const c = String(code || '').trim().toUpperCase();
+  if (c === 'D' || c === 'DEBIT') return 'Debit';
+  return 'Credit';
+}
+
+/** Period as TaxPower writes it: "October, 2026". */
+export function formatPeriodLabel(periodStr?: string, idt?: string, separator: string = ', '): string {
+  const monthUpper = getMonthNameFromPeriod(periodStr, idt);
+  const title = monthUpper.charAt(0) + monthUpper.slice(1).toLowerCase();
+  const raw = String(periodStr || '');
+  let year = (raw.match(/(20\d{2})/) || [])[1] || '';
+  if (!year && idt) year = (String(idt).match(/(20\d{2})/) || [])[1] || '';
+  return year ? `${title}${separator}${year}` : title;
+}
+
+/** Invoice/note date as a real Excel date. Accepts Date, dd-mm-yyyy, dd/mm/yyyy, yyyy-mm-dd. */
+export function toExcelDateCell(value: any): Date | string {
+  if (value instanceof Date && !isNaN(value.getTime())) return value;
+  const s = String(value ?? '').trim();
+  if (!s) return '';
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  return s;
+}
+
+/**
+ * Tax rate for a row, derived from the invoice's tax amounts (IGST+CGST+SGST) over the taxable value,
+ * snapped to the nearest GST slab. The stored data has no per-invoice rate, so this is an estimate;
+ * a mixed-rate invoice gives an average slab.
+ */
+export function deriveTaxRate(inv: Gstr2bExportInvoice): number {
+  const txval = Number(inv.txval) || 0;
+  const tax = (Number(inv.igst) || 0) + (Number(inv.cgst) || 0) + (Number(inv.sgst) || 0);
+  if (txval <= 0 || tax <= 0) return 0;
+  const pct = (tax / txval) * 100;
+  return GST_SLABS.reduce((best, s) => (Math.abs(s - pct) < Math.abs(best - pct) ? s : best), 0);
+}
+
 export { removeAllMergesFromWorkbook } from './excel/styles/zeroMergeGuard';
-import { removeAllMergesFromWorkbook } from './excel/styles/zeroMergeGuard';
+
+function getMonthNameFromPeriod(periodStr?: string, idt?: string): string {
+  const raw = (periodStr || '').trim();
+  const p = raw.toLowerCase();
+  for (const m of MONTH_ORDER) {
+    if (p.includes(m.toLowerCase())) return m.toUpperCase();
+  }
+  const calendarOrder = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const m6 = raw.match(/^(\d{2})(\d{4})$/);
+  if (m6) {
+    const mm = parseInt(m6[1], 10);
+    if (mm >= 1 && mm <= 12) return calendarOrder[mm - 1].toUpperCase();
+  }
+  const mSep = raw.match(/^(\d{1,2})[-/](\d{4})$/);
+  if (mSep) {
+    const mm = parseInt(mSep[1], 10);
+    if (mm >= 1 && mm <= 12) return calendarOrder[mm - 1].toUpperCase();
+  }
+  const mIso = raw.match(/^(\d{4})[-/](\d{1,2})$/);
+  if (mIso) {
+    const mm = parseInt(mIso[2], 10);
+    if (mm >= 1 && mm <= 12) return calendarOrder[mm - 1].toUpperCase();
+  }
+  if (idt) {
+    const parts = idt.split(/[\/\-]/);
+    if (parts.length >= 2) {
+      const mNum = parseInt(parts[1], 10);
+      if (mNum >= 1 && mNum <= 12) {
+        return calendarOrder[mNum - 1].toUpperCase();
+      }
+    }
+  }
+  return 'APRIL';
+}
+
+export interface WorkbookLayoutOptions {
+  /** Separator between month and year in Period cells: ", " (default) or "," (TaxPower's no-space style). */
+  periodSeparator?: string;
+  /** Filing period as MMYYYY (e.g. 082026) instead of "August,2026". */
+  filingPeriodNumeric?: boolean;
+}
+
+/** Filing period as MMYYYY: "Aug'26" or "August,2026" -> "082026". */
+export function formatFilingPeriodNumeric(raw?: string): string {
+  const label = formatFilingPeriodLabel(raw);
+  const m = label.match(/^([A-Za-z]+),(\d{4})$/);
+  if (!m) return label;
+  const idx = MONTH_NAMES_FULL.findIndex(x => x.toLowerCase() === m[1].toLowerCase());
+  return idx < 0 ? label : `${String(idx + 1).padStart(2, '0')}${m[2]}`;
+}
 
 export function generateGstr2bFullYearWorkbook({
   clientInfo = {},
   financialYear = '2026-2027',
-  invoices = []
+  invoices = [],
+  layout = {}
 }: {
   clientInfo: { trade_name?: string; legal_name?: string; gstin?: string };
   financialYear: string;
+  layout?: WorkbookLayoutOptions;
   invoices: Gstr2bExportInvoice[];
 }): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
   const dealerName = clientInfo.trade_name || clientInfo.legal_name || 'DEALER';
   const gstin = (clientInfo.gstin || '').toUpperCase();
   const timestampStr = formatGeneratedTimestamp();
+  const finYear = formatFinYearLabel(financialYear);
+  const cellOpts = { cellDates: true };
 
-  // 1. Group Invoices by Section
+  // 1. Group invoices by section
   const b2bInvoices: Gstr2bExportInvoice[] = [];
+  const b2baInvoices: Gstr2bExportInvoice[] = [];
   const cdnrInvoices: Gstr2bExportInvoice[] = [];
+  const cdnraInvoices: Gstr2bExportInvoice[] = [];
   const ecoInvoices: Gstr2bExportInvoice[] = [];
   const isdInvoices: Gstr2bExportInvoice[] = [];
   const impgInvoices: Gstr2bExportInvoice[] = [];
@@ -80,6 +269,10 @@ export function generateGstr2bFullYearWorkbook({
       } else {
         b2bRejected.push(inv);
       }
+    } else if (sec === 'B2BA') {
+      b2baInvoices.push(inv);
+    } else if (sec.includes('CDNRA')) {
+      cdnraInvoices.push(inv);
     } else if (sec.includes('CDNR')) {
       cdnrInvoices.push(inv);
     } else if (sec.includes('ISD')) {
@@ -95,346 +288,142 @@ export function generateGstr2bFullYearWorkbook({
     }
   }
 
-  // 2. Month-wise & Party-wise Calculation
-  const monthStats: Record<string, { b2b: any; cdnr: any }> = {};
-  MONTH_ORDER.forEach(m => {
-    monthStats[m.toUpperCase()] = {
-      b2b: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0 },
-      cdnr: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0 }
-    };
-  });
+  // Shared row builders (TaxPower column layout)
+  const periodSep = layout.periodSeparator ?? ', ';
+  const filingNumeric = layout.filingPeriodNumeric === true;
+  const invoiceCommonFields = (inv: Gstr2bExportInvoice) => [
+    formatPeriodLabel(inv.return_period, inv.idt, periodSep),
+    inv.supplier_name || '',
+    (inv.ctin || '').toUpperCase(),
+    formatPosLabel(inv.pos),
+    formatInvoiceTypeLabel(inv.inv_typ),
+    inv.rchrg === 'Y' ? 'Yes' : 'No'
+  ];
+  const taxFields = (inv: Gstr2bExportInvoice) => [
+    round2(inv.total_val || (inv.txval + inv.igst + inv.cgst + inv.sgst + inv.cess)),
+    round2(inv.txval),
+    deriveTaxRate(inv),
+    round2(inv.igst),
+    round2(inv.cgst),
+    round2(inv.sgst),
+    round2(inv.cess)
+  ];
+  const filingFields = (inv: Gstr2bExportInvoice) => [
+    filingNumeric ? formatFilingPeriodNumeric(inv.source_period) : formatFilingPeriodLabel(inv.source_period),
+    inv.filing_date || '',
+    inv.itc_available === 'Y' ? 'Yes' : 'No',
+    inv.itc_reason || ''
+  ];
+  const titleRows = (title: string) => [
+    [title],
+    ['Dealer Name:', null, dealerName],
+    ['GSTIN:', null, gstin],
+    ['FinYear:', null, finYear],
+    [],
+    [`GENERATED DATE & TIME :- ${timestampStr}`],
+    []
+  ];
 
-  const partyStats: Record<string, { b2b: any; cdnr: any }> = {};
-
-  const getMonthNameFromPeriod = (periodStr?: string, idt?: string): string => {
-    const raw = (periodStr || '').trim();
-    const p = raw.toLowerCase();
-    for (const m of MONTH_ORDER) {
-      if (p.includes(m.toLowerCase())) return m.toUpperCase();
-    }
-    const calendarOrder = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-    const m6 = raw.match(/^(\d{2})(\d{4})$/);
-    if (m6) {
-      const mm = parseInt(m6[1], 10);
-      if (mm >= 1 && mm <= 12) return calendarOrder[mm - 1].toUpperCase();
-    }
-    const mSep = raw.match(/^(\d{1,2})[-/](\d{4})$/);
-    if (mSep) {
-      const mm = parseInt(mSep[1], 10);
-      if (mm >= 1 && mm <= 12) return calendarOrder[mm - 1].toUpperCase();
-    }
-    const mIso = raw.match(/^(\d{4})[-/](\d{1,2})$/);
-    if (mIso) {
-      const mm = parseInt(mIso[2], 10);
-      if (mm >= 1 && mm <= 12) return calendarOrder[mm - 1].toUpperCase();
-    }
-    if (idt) {
-      const parts = idt.split(/[\/\-]/);
-      if (parts.length >= 2) {
-        const mNum = parseInt(parts[1], 10);
-        if (mNum >= 1 && mNum <= 12) {
-          return calendarOrder[mNum - 1].toUpperCase();
-        }
-      }
-    }
-    return 'APRIL';
-  };
-
-  b2bInvoices.forEach(inv => {
-    const mKey = getMonthNameFromPeriod(inv.return_period, inv.idt);
-    if (monthStats[mKey]) {
-      monthStats[mKey].b2b.taxable += Number(inv.txval) || 0;
-      monthStats[mKey].b2b.cgst += Number(inv.cgst) || 0;
-      monthStats[mKey].b2b.sgst += Number(inv.sgst) || 0;
-      monthStats[mKey].b2b.igst += Number(inv.igst) || 0;
-      monthStats[mKey].b2b.cess += Number(inv.cess) || 0;
-    }
-
-    const partyName = (inv.supplier_name || inv.ctin || 'UNKNOWN').trim().toUpperCase();
-    if (!partyStats[partyName]) {
-      partyStats[partyName] = {
-        b2b: { taxable: 0, cgst: 0, sgst: 0, igst: 0 },
-        cdnr: { taxable: 0, cgst: 0, sgst: 0, igst: 0 }
-      };
-    }
-    partyStats[partyName].b2b.taxable += Number(inv.txval) || 0;
-    partyStats[partyName].b2b.cgst += Number(inv.cgst) || 0;
-    partyStats[partyName].b2b.sgst += Number(inv.sgst) || 0;
-    partyStats[partyName].b2b.igst += Number(inv.igst) || 0;
-  });
-
-  cdnrInvoices.forEach(inv => {
-    const mKey = getMonthNameFromPeriod(inv.return_period, inv.idt);
-    if (monthStats[mKey]) {
-      monthStats[mKey].cdnr.taxable += Number(inv.txval) || 0;
-      monthStats[mKey].cdnr.cgst += Number(inv.cgst) || 0;
-      monthStats[mKey].cdnr.sgst += Number(inv.sgst) || 0;
-      monthStats[mKey].cdnr.igst += Number(inv.igst) || 0;
-      monthStats[mKey].cdnr.cess += Number(inv.cess) || 0;
-    }
-
-    const partyName = (inv.supplier_name || inv.ctin || 'UNKNOWN').trim().toUpperCase();
-    if (!partyStats[partyName]) {
-      partyStats[partyName] = {
-        b2b: { taxable: 0, cgst: 0, sgst: 0, igst: 0 },
-        cdnr: { taxable: 0, cgst: 0, sgst: 0, igst: 0 }
-      };
-    }
-    partyStats[partyName].cdnr.taxable += Number(inv.txval) || 0;
-    partyStats[partyName].cdnr.cgst += Number(inv.cgst) || 0;
-    partyStats[partyName].cdnr.sgst += Number(inv.sgst) || 0;
-    partyStats[partyName].cdnr.igst += Number(inv.igst) || 0;
-  });
-
-  const sortedParties = Object.keys(partyStats).sort((a, b) => {
-    const totA = partyStats[a].b2b.taxable + partyStats[a].cdnr.taxable;
-    const totB = partyStats[b].b2b.taxable + partyStats[b].cdnr.taxable;
-    return totB - totA;
-  });
-
-  // 3. Sheet B2B
-  const b2bSheetData: any[][] = [];
-  b2bSheetData.push(['GSTR-2B - B2B Invoices']);
-  b2bSheetData.push(['Dealer Name:', null, dealerName]);
-  b2bSheetData.push(['GSTIN:', null, gstin]);
-  b2bSheetData.push(['FinYear:', null, financialYear]);
-
-  const row5 = new Array(75).fill(null);
-  row5[57] = 'B2B';
-  row5[63] = 'CREDIT NOTE';
-  row5[69] = 'NET';
-  b2bSheetData.push(row5);
-
-  const row6 = new Array(75).fill(null);
-  row6[0] = `GENERATED DATE & TIME :- ${timestampStr}`;
-  row6[33] = 'B2B';
-  row6[39] = 'CREDIT NOTE';
-  row6[45] = 'NET';
-  b2bSheetData.push(row6);
-  b2bSheetData.push([]);
-
-  const b2bRow8 = [
+  // 2. Sheet B2B: invoice table only, no side summary blocks
+  const b2bHeaders = [
     'Period', 'Trade/Legal name', 'GSTIN of supplier', 'POS', 'Invoice Type', 'Reverse Charge',
     'Invoice No', 'Invoice Date', 'Invoice Value', 'Taxable Value', 'Tax Rate', 'IGST', 'CGST', 'SGST', 'Cess',
     'GSTR-1/5 Filling Period', 'GSTR-1/5 Filling Date', 'ITC Availibility', 'Reason', 'Source Type',
-    'E-Invoice Applicable', 'IRN', 'IRN Generated Date', 'ITC Claim Status', 'ITC Claim Period',
-    null,
-    'MONTHS', 'TAXABLE', 'CGST', 'SGST', 'IGST',
-    null,
-    'MONTHS', 'TAXABLE', 'CGST', 'SGST', 'IGST',
-    null,
-    'MONTHS', 'TAXABLE', 'CGST', 'SGST', 'IGST',
-    null,
-    'MONTHS', 'TAXABLE', 'CGST', 'SGST', 'IGST',
-    null, null,
-    'PARTY NAME', 'TAXABLE', 'CGST', 'SGST', 'IGST',
-    null,
-    'PARTY NAME', 'TAXABLE', 'CGST', 'SGST', 'IGST',
-    null,
-    'PARTY NAME', 'TAXABLE', 'CGST', 'SGST', 'IGST',
-    null,
-    'PARTY NAME', 'TAXABLE', 'CGST', 'SGST', 'IGST'
+    'E-Invoice Applicable', 'IRN', 'IRN Generated Date', 'ITC Claim Status', 'ITC Claim Period'
   ];
-  b2bSheetData.push(b2bRow8);
-
-  const maxDataRows = Math.max(b2bInvoices.length, MONTH_ORDER.length, sortedParties.length);
-
-  for (let r = 0; r < maxDataRows; r++) {
-    const row = new Array(75).fill(null);
-
-    if (r < b2bInvoices.length) {
-      const inv = b2bInvoices[r];
-      row[0] = inv.return_period || '';
-      row[1] = inv.supplier_name || '';
-      row[2] = (inv.ctin || '').toUpperCase();
-      row[3] = inv.pos || '';
-      row[4] = inv.inv_typ || 'Regular';
-      row[5] = inv.rchrg === 'Y' ? 'Yes' : 'No';
-      row[6] = inv.inum || '';
-      row[7] = inv.idt || '';
-      row[8] = round2(inv.total_val || (inv.txval + inv.igst + inv.cgst + inv.sgst + inv.cess));
-      row[9] = round2(inv.txval);
-      row[10] = 0;
-      row[11] = round2(inv.igst);
-      row[12] = round2(inv.cgst);
-      row[13] = round2(inv.sgst);
-      row[14] = round2(inv.cess);
-      row[15] = inv.source_period || '';
-      row[16] = inv.filing_date || '';
-      row[17] = inv.itc_available === 'Y' ? 'Yes' : 'No';
-      row[18] = inv.itc_reason || '';
-      row[19] = ''; row[20] = ''; row[21] = ''; row[22] = ''; row[23] = ''; row[24] = '';
-
-      const mText = getMonthNameFromPeriod(inv.return_period, inv.idt);
-      row[26] = mText;
-      row[27] = round2(inv.txval);
-      row[28] = round2(inv.cgst);
-      row[29] = round2(inv.sgst);
-      row[30] = round2(inv.igst);
-
-      row[51] = inv.supplier_name || inv.ctin || '';
-      row[52] = round2(inv.txval);
-      row[53] = round2(inv.cgst);
-      row[54] = round2(inv.sgst);
-      row[55] = round2(inv.igst);
-    }
-
-    if (r < MONTH_ORDER.length) {
-      const mName = MONTH_ORDER[r].toUpperCase();
-      const s = monthStats[mName] || { b2b: {}, cdnr: {} };
-      row[32] = mName;
-      row[33] = round2(s.b2b.taxable);
-      row[34] = round2(s.b2b.cgst);
-      row[35] = round2(s.b2b.sgst);
-      row[36] = round2(s.b2b.igst);
-
-      row[38] = mName;
-      row[39] = round2(s.cdnr.taxable);
-      row[40] = round2(s.cdnr.cgst);
-      row[41] = round2(s.cdnr.sgst);
-      row[42] = round2(s.cdnr.igst);
-
-      row[44] = mName;
-      row[45] = round2(s.b2b.taxable - s.cdnr.taxable);
-      row[46] = round2(s.b2b.cgst - s.cdnr.cgst);
-      row[47] = round2(s.b2b.sgst - s.cdnr.sgst);
-      row[48] = round2(s.b2b.igst - s.cdnr.igst);
-    }
-
-    if (r < sortedParties.length) {
-      const pName = sortedParties[r];
-      const ps = partyStats[pName] || { b2b: {}, cdnr: {} };
-      row[57] = pName;
-      row[58] = round2(ps.b2b.taxable);
-      row[59] = round2(ps.b2b.cgst);
-      row[60] = round2(ps.b2b.sgst);
-      row[61] = round2(ps.b2b.igst);
-
-      row[63] = pName;
-      row[64] = round2(ps.cdnr.taxable);
-      row[65] = round2(ps.cdnr.cgst);
-      row[66] = round2(ps.cdnr.sgst);
-      row[67] = round2(ps.cdnr.igst);
-
-      row[69] = pName;
-      row[70] = round2(ps.b2b.taxable - ps.cdnr.taxable);
-      row[71] = round2(ps.b2b.cgst - ps.cdnr.cgst);
-      row[72] = round2(ps.b2b.sgst - ps.cdnr.sgst);
-      row[73] = round2(ps.b2b.igst - ps.cdnr.igst);
-    }
-
-    b2bSheetData.push(row);
+  const b2bData: any[][] = titleRows('GSTR-2B - B2B Invoices');
+  b2bData.push(b2bHeaders);
+  for (const inv of b2bInvoices) {
+    b2bData.push([
+      ...invoiceCommonFields(inv),
+      inv.inum || '',
+      toExcelDateCell(inv.idt),
+      ...taxFields(inv),
+      ...filingFields(inv),
+      inv.source_type || '', '', inv.irn || '', inv.irn_date || '', '', ''
+    ]);
   }
-
-  const b2bWs = XLSX.utils.aoa_to_sheet(b2bSheetData);
+  const b2bWs = XLSX.utils.aoa_to_sheet(b2bData, cellOpts);
   b2bWs['!merges'] = [];
   XLSX.utils.book_append_sheet(wb, b2bWs, 'B2B');
 
-  // 4. Sheet CDNR
-  const cdnrSheetData: any[][] = [
-    ['GSTR-2B - CDNR Invoices'],
-    ['Dealer Name:', null, dealerName],
-    ['GSTIN:', null, gstin],
-    ['FinYear:', null, financialYear],
-    new Array(51).fill(null)
+  // 3. Sheet B2BA: amended invoices (TaxPower layout)
+  const b2baHeaders = [
+    'Period', 'Trade/Legal name', 'GSTIN of supplier', 'POS', 'Invoice Type', 'Reverse Charge',
+    'Original Invoice No', 'Original Invoice Date', 'Revised Invoice No', 'Revised Invoice Date',
+    'Invoice Value', 'Taxable Value', 'Tax Rate', 'IGST', 'CGST', 'SGST', 'Cess',
+    'GSTR-1/5 Filling Period', 'GSTR-1/5 Filling Date', 'ITC Availibility', 'Reason', 'E-Invoice Applicable'
   ];
-  const cdnrRow6 = new Array(51).fill(null);
-  cdnrRow6[0] = `GENERATED DATE & TIME :- ${timestampStr}`;
-  cdnrSheetData.push(cdnrRow6);
-  cdnrSheetData.push([]);
+  const b2baData: any[][] = titleRows('GSTR-2B - B2BA Invoices');
+  b2baData.push(b2baHeaders);
+  for (const inv of b2baInvoices) {
+    b2baData.push([
+      ...invoiceCommonFields(inv),
+      inv.orig_inum || '', toExcelDateCell(inv.orig_idt || ''),
+      inv.inum || '', toExcelDateCell(inv.idt),
+      ...taxFields(inv),
+      ...filingFields(inv),
+      ''
+    ]);
+  }
+  const b2baWs = XLSX.utils.aoa_to_sheet(b2baData, cellOpts);
+  b2baWs['!merges'] = [];
+  XLSX.utils.book_append_sheet(wb, b2baWs, 'B2BA');
 
-  const cdnrRow8 = [
+  // 4. Sheet CDNR
+  const cdnrHeaders = [
     'Period', 'Trade/Legal name', 'GSTIN of supplier', 'POS', 'Invoice Type', 'Reverse Charge',
     'Note Type', 'Note No', 'Note Date', 'Invoice Value', 'Taxable Value', 'Tax Rate', 'IGST', 'CGST', 'SGST', 'Cess',
-    'GSTR-1/5 Filling Period', 'GSTR-1/5 Filling Date', 'ITC Availibility', 'Reason', 'Source Type',
-    'E-Invoice Applicable', 'IRN', 'IRN Generated Date', 'ITC Claim Status', 'ITC Claim Period',
-    null,
-    'MONTHS', 'TAXABLE', 'CGST', 'SGST', 'IGST',
-    null,
-    'MONTHS', 'TAXABLE', 'CGST', 'SGST', 'IGST',
-    null,
-    'PARTY NAME', 'TAXABLE', 'CGST', 'SGST', 'IGST',
-    null,
-    'PARTY NAME', 'TAXABLE', 'CGST', 'SGST', 'IGST'
+    'GSTR-1/5 Filling Period', 'GSTR-1/5 Filling Date', 'ITC Availibility', 'Reason', 'Source Type', 'E-Invoice Applicable'
   ];
-  cdnrSheetData.push(cdnrRow8);
-
-  const cdnrMaxRows = Math.max(cdnrInvoices.length, MONTH_ORDER.length, sortedParties.length);
-
-  for (let r = 0; r < cdnrMaxRows; r++) {
-    const row = new Array(51).fill(null);
-
-    if (r < cdnrInvoices.length) {
-      const inv = cdnrInvoices[r];
-      row[0] = inv.return_period || '';
-      row[1] = inv.supplier_name || '';
-      row[2] = (inv.ctin || '').toUpperCase();
-      row[3] = inv.pos || '';
-      row[4] = inv.inv_typ || 'Credit Note';
-      row[5] = inv.rchrg === 'Y' ? 'Yes' : 'No';
-      row[6] = 'Credit';
-      row[7] = inv.inum || '';
-      row[8] = inv.idt || '';
-      row[9] = round2(inv.total_val || (inv.txval + inv.igst + inv.cgst + inv.sgst + inv.cess));
-      row[10] = round2(inv.txval);
-      row[11] = 0;
-      row[12] = round2(inv.igst);
-      row[13] = round2(inv.cgst);
-      row[14] = round2(inv.sgst);
-      row[15] = round2(inv.cess);
-      row[16] = inv.source_period || '';
-      row[17] = inv.filing_date || '';
-      row[18] = inv.itc_available === 'Y' ? 'Yes' : 'No';
-      row[19] = inv.itc_reason || '';
-
-      const mText = getMonthNameFromPeriod(inv.return_period, inv.idt);
-      row[27] = mText;
-      row[28] = round2(inv.txval);
-      row[29] = round2(inv.cgst);
-      row[30] = round2(inv.sgst);
-      row[31] = round2(inv.igst);
-
-      row[39] = inv.supplier_name || inv.ctin || '';
-      row[40] = round2(inv.txval);
-      row[41] = round2(inv.cgst);
-      row[42] = round2(inv.sgst);
-      row[43] = round2(inv.igst);
-    }
-
-    if (r < MONTH_ORDER.length) {
-      const mName = MONTH_ORDER[r].toUpperCase();
-      const s = monthStats[mName] || { cdnr: {} };
-      row[33] = mName;
-      row[34] = round2(s.cdnr.taxable);
-      row[35] = round2(s.cdnr.cgst);
-      row[36] = round2(s.cdnr.sgst);
-      row[37] = round2(s.cdnr.igst);
-    }
-
-    if (r < sortedParties.length) {
-      const pName = sortedParties[r];
-      const ps = partyStats[pName] || { cdnr: {} };
-      row[45] = pName;
-      row[46] = round2(ps.cdnr.taxable);
-      row[47] = round2(ps.cdnr.cgst);
-      row[48] = round2(ps.cdnr.sgst);
-      row[49] = round2(ps.cdnr.igst);
-    }
-
-    cdnrSheetData.push(row);
+  const cdnrData: any[][] = titleRows('GSTR-2B - CDNR Invoices');
+  cdnrData.push(cdnrHeaders);
+  // For note rows the importer stores the note code (C/D) in inv_typ, so the invoice type is set to Regular here
+  for (const inv of cdnrInvoices) {
+    cdnrData.push([
+      ...invoiceCommonFields({ ...inv, inv_typ: 'R' }),
+      formatNoteTypeLabel(inv.inv_typ),
+      inv.inum || '',
+      toExcelDateCell(inv.idt),
+      ...taxFields(inv),
+      ...filingFields(inv),
+      inv.source_type || '', ''
+    ]);
   }
-
-  const cdnrWs = XLSX.utils.aoa_to_sheet(cdnrSheetData);
+  const cdnrWs = XLSX.utils.aoa_to_sheet(cdnrData, cellOpts);
   cdnrWs['!merges'] = [];
   XLSX.utils.book_append_sheet(wb, cdnrWs, 'CDNR');
 
-  // 5. Append Other Section Sheets
+  // 5. Sheet CDNRA: amended credit/debit notes
+  const cdnraHeaders = [
+    'Period', 'Trade/Legal name', 'GSTIN of supplier', 'POS', 'Invoice Type', 'Reverse Charge',
+    'Note Type', 'Original Note No', 'Original Note Date', 'Revised Note No', 'Revised Note Date',
+    'Invoice Value', 'Taxable Value', 'Tax Rate', 'IGST', 'CGST', 'SGST', 'Cess',
+    'GSTR-1/5 Filling Period', 'GSTR-1/5 Filling Date', 'ITC Availibility', 'Reason'
+  ];
+  const cdnraData: any[][] = titleRows('GSTR-2B - CDNRA Invoices');
+  cdnraData.push(cdnraHeaders);
+  for (const inv of cdnraInvoices) {
+    cdnraData.push([
+      ...invoiceCommonFields({ ...inv, inv_typ: 'R' }),
+      formatNoteTypeLabel(inv.inv_typ),
+      inv.orig_inum || '', toExcelDateCell(inv.orig_idt || ''),
+      inv.inum || '', toExcelDateCell(inv.idt),
+      ...taxFields(inv),
+      ...filingFields(inv)
+    ]);
+  }
+  const cdnraWs = XLSX.utils.aoa_to_sheet(cdnraData, cellOpts);
+  cdnraWs['!merges'] = [];
+  XLSX.utils.book_append_sheet(wb, cdnraWs, 'CDNRA');
+
+  // 6. Other section sheets
   const addStandardSheet = (name: string, title: string, items: Gstr2bExportInvoice[], headers: string[]) => {
     const sData: any[][] = [
       [title],
       ['Dealer Name:', null, dealerName],
       ['GSTIN:', null, gstin],
-      ['FinYear:', null, financialYear],
+      ['FinYear:', null, finYear],
       [],
       [`GENERATED DATE & TIME :- ${timestampStr}`],
       [],
@@ -463,7 +452,7 @@ export function generateGstr2bFullYearWorkbook({
         sData.push([
           inv.return_period || '', inv.supplier_name || '', (inv.ctin || '').toUpperCase(),
           inv.pos || '', inv.inv_typ || 'Regular', inv.rchrg === 'Y' ? 'Yes' : 'No',
-          inv.inum || '', inv.idt || '', round2(inv.total_val), round2(inv.txval), 0,
+          inv.inum || '', inv.idt || '', round2(inv.total_val), round2(inv.txval), deriveTaxRate(inv),
           round2(inv.igst), round2(inv.cgst), round2(inv.sgst), round2(inv.cess),
           inv.source_period || '', inv.filing_date || '', 'No', inv.itc_reason || 'Ineligible ITC',
           '', '', '', ''
@@ -473,7 +462,7 @@ export function generateGstr2bFullYearWorkbook({
           inv.return_period || '', inv.supplier_name || '', (inv.ctin || '').toUpperCase(),
           inv.pos || '', inv.inv_typ || 'Credit Note', inv.rchrg === 'Y' ? 'Yes' : 'No',
           'Credit', inv.inum || '', inv.idt || '', round2(inv.total_val), round2(inv.txval),
-          0, round2(inv.igst), round2(inv.cgst), round2(inv.sgst), round2(inv.cess),
+          deriveTaxRate(inv), round2(inv.igst), round2(inv.cgst), round2(inv.sgst), round2(inv.cess),
           inv.source_period || '', inv.filing_date || '', 'No', inv.itc_reason || 'Ineligible ITC',
           '', '', '', ''
         ]);
@@ -487,7 +476,7 @@ export function generateGstr2bFullYearWorkbook({
         ]);
       }
     });
-    const ws = XLSX.utils.aoa_to_sheet(sData);
+    const ws = XLSX.utils.aoa_to_sheet(sData, cellOpts);
     ws['!merges'] = [];
     XLSX.utils.book_append_sheet(wb, ws, name);
   };
@@ -529,8 +518,10 @@ export function generateGstr2bFullYearWorkbook({
     'E-Invoice Applicable', 'IRN', 'IRN Generated Date'
   ]);
 
-  // Final Zero-Merge Defense-in-Depth Guardrail
-  removeAllMergesFromWorkbook(wb);
+  // Zero merges in every sheet, title rows included (CLAUDE.md rule 1)
+  for (const name of wb.SheetNames) {
+    wb.Sheets[name]['!merges'] = [];
+  }
 
   return wb;
 }

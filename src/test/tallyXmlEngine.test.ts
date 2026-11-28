@@ -17,6 +17,7 @@ import {
   buildTallyDayBookExportXml,
   parseTallyDayBookXml,
   parseTallyDayBookMultiXml,
+  parseUniversalVouchersFromRows,
   DualEntryVoucher,
   MultiEntryVoucher,
   QuickEntryTemplate,
@@ -658,6 +659,39 @@ describe('tallyXmlEngine Unit & Scrutiny Test Suite', () => {
       expect(multi[0].legs).toHaveLength(5);
       expect(multi[0].legs[1].ledgerName).toBe('Input CGST 9%');
       expect(multi[0].legs[1].amount).toBe(-9000);
+    });
+  });
+
+  describe('parseUniversalVouchersFromRows (slot layout)', () => {
+    it('turns one row into one balanced voucher; Dr amounts negative, Cr positive', () => {
+      const rows = [{
+        Date: '2026-11-27', 'Voucher Type': 'Journal', 'Voucher Number': 'JV-001', Narration: 'Bank charges + GST',
+        'Dr Ledger 1': 'Bank Charges', 'Dr Amount 1': '1000',
+        'Dr Ledger 2': 'Input CGST', 'Dr Amount 2': '90',
+        'Dr Ledger 3': 'Input SGST', 'Dr Amount 3': '90',
+        'Cr Ledger 1': 'HDFC Bank', 'Cr Amount 1': '1,180',
+        'Dr Total': '1180', 'Cr Total': '1180', Check: 'OK',
+      }];
+      const out = parseUniversalVouchersFromRows(rows);
+      expect(out).toHaveLength(1);
+      expect(out[0].voucherNumber).toBe('JV-001');
+      expect(out[0].legs).toEqual([
+        { ledgerName: 'Bank Charges', amount: -1000 },
+        { ledgerName: 'Input CGST', amount: -90 },
+        { ledgerName: 'Input SGST', amount: -90 },
+        { ledgerName: 'HDFC Bank', amount: 1180 },
+      ]);
+      expect(out[0].checkTotal).toBe(0);
+    });
+
+    it('skips empty slots and rows with no date', () => {
+      const rows = [
+        { Date: '2026-11-27', 'Voucher Type': 'Journal', 'Voucher Number': 'JV-1', 'Dr Ledger 1': 'Rent', 'Dr Amount 1': '500', 'Cr Ledger 1': '', 'Cr Amount 1': '' },
+        { Date: '', 'Voucher Type': 'Journal', 'Voucher Number': 'JV-2', 'Dr Ledger 1': 'Rent', 'Dr Amount 1': '500', 'Cr Ledger 1': 'Bank', 'Cr Amount 1': '500' },
+      ];
+      const out = parseUniversalVouchersFromRows(rows);
+      expect(out).toHaveLength(1);
+      expect(out[0].legs).toEqual([{ ledgerName: 'Rent', amount: -500 }]);
     });
   });
 });

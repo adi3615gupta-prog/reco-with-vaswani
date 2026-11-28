@@ -1,4 +1,6 @@
 import express from 'express';
+import multer from 'multer';
+import { parseStatementBuffer } from './bank-statement-parser.cjs';
 import cors from 'cors';
 import fs from 'fs';
 import { exec, spawn, execSync } from 'child_process';
@@ -343,6 +345,17 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
+
+// Bank statement import: local parse only (Excel / text PDF), nothing is sent outside this machine
+const bankStatementUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
+app.post('/api/bank-statements/parse', authenticateToken, bankStatementUpload.single('file'), async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    try {
+        res.json(await parseStatementBuffer(req.file.buffer, req.file.originalname, undefined, req.body.password));
+    } catch (err) {
+        res.status(422).json({ error: `${req.file.originalname}: ${err.message}`, code: err.code || 'PARSE_ERROR' });
+    }
+});
 
 // Health & Ping Endpoints (fast, unauthenticated for latency diagnostics)
 app.get('/api/ping', (req, res) => res.json({ success: true, status: 'ok', isServer: true, pcName: os.hostname(), timestamp: Date.now() }));

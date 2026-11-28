@@ -10,6 +10,8 @@ import {
     saveAttachment,
     getAttachmentsByNoticeId,
     saveNoticeReply,
+    saveNoticePortalInputs,
+    findSameOrderReference,
     getNoticesSummary,
     deleteNotice,
     clearDemoNotices,
@@ -147,6 +149,20 @@ export function setupNoticesRoutes(app, db, authenticateToken = null) {
             res.json({ success: true, result });
         } catch (err) {
             console.error('[Notices API] Error saving reply:', err);
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    // Save the reply panel's portal inputs (APL-01 table, DRC-01A/01B references, etc.) on the notice
+    app.post('/api/notices/portal-inputs/save', async (req, res) => {
+        try {
+            const { id, inputs } = req.body || {};
+            if (!id) return res.status(400).json({ success: false, error: 'id required' });
+            const result = await saveNoticePortalInputs(db, id, inputs);
+            if (!result.changes) return res.status(404).json({ success: false, error: 'notice not found' });
+            res.json({ success: true, result });
+        } catch (err) {
+            console.error('[Notices API] Error saving portal inputs:', err);
             res.status(500).json({ success: false, error: err.message });
         }
     });
@@ -326,9 +342,16 @@ export function setupNoticesRoutes(app, db, authenticateToken = null) {
                     error: 'Unable to extract valid GSTIN from uploaded notice PDF. Please provide client GSTIN.'
                 });
             }
-            const detectedRef = cls.portalRefNo || `NOTICE-${Date.now()}`;
+            // Without a reference in the text, derive a stable placeholder from the document itself,
+            // so re-uploading the same file updates its record instead of creating a duplicate.
+            const detectedRef = cls.portalRefNo || `NOTICE-${crypto.createHash('sha1').update(String(extractedText || fileName)).digest('hex').slice(0, 12)}`;
             const detectedFy = cls.financialYear || '2023-24';
             const issueDate = cls.issueDate || new Date().toISOString().split('T')[0];
+            // Same DRC-07 order already stored under another reference: update that record, do not duplicate it.
+            const sameOrderRef = String(cls.formCode || '').startsWith('DRC-07')
+                ? await findSameOrderReference(db, { gstin: detectedGstin, fy: detectedFy, issueDate, total: amounts.totalDemanded, ref: detectedRef })
+                : null;
+            const storedRef = sameOrderRef || detectedRef;
             const dueDate = cls.explicitDueDate || computeLimitationDueDate(cls.formCode, issueDate);
 
             const newNotice = {
@@ -337,7 +360,7 @@ export function setupNoticesRoutes(app, db, authenticateToken = null) {
                 portal_source: 'PDF_UPLOAD',
                 notice_type: cls.formCode,
                 form_description: `${cls.formCode}${cls.isScannedImagePdf ? ' [Scanned Image PDF - Needs OCR/Review]' : ''}${cls.paramCodes.length ? ` [Params: ${cls.paramCodes.join(', ')}]` : ''}`,
-                reference_no: detectedRef,
+                reference_no: storedRef,
                 din: cls.din || '',
                 financial_year: detectedFy,
                 tax_period: 'Annual',

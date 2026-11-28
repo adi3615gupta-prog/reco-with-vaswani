@@ -99,7 +99,7 @@ export const DEFENSE_QUICK_CHIPS = [
         id: 'challenge_sec74',
         label: '+ Challenge Sec 74 Fraud Invocation',
         shortDesc: 'Portal disclosures cannot constitute suppression',
-        snippet: `\n### PRELIMINARY OBJECTION: UNLAWFUL INVOCATION OF EXTENDED PERIOD UNDER SECTION 74\nThe impugned notice has arbitrarily invoked Section 74 alleging "fraud, willful misstatement or suppression of facts to evade tax". It is a settled principle of law that mere difference between Form GSTR-1 and GSTR-3B discovered from the returns filed by the taxpayer cannot constitute "suppression".\nAs held by the Hon’ble Supreme Court of India in *Uniworth Textiles Ltd. vs. Commissioner of Central Excise (2013) 9 SCC 753*:\n*"Every failure to pay tax or declaration of difference cannot be equated with fraud or willful suppression. The department must establish positive deliberate acts with conscious mens rea."*\nAll transactions were duly disclosed in the statutory books of accounts and portal filings. Consequently, the invocation of Section 74 is legally unsustainable and time-barred.\n`
+        snippet: `\n### PRELIMINARY OBJECTION: UNLAWFUL INVOCATION OF EXTENDED PERIOD UNDER SECTION 74\nThe impugned notice has arbitrarily invoked Section 74 alleging "fraud, willful misstatement or suppression of facts to evade tax". It is a settled principle of law that mere difference between Form GSTR-1 and GSTR-3B discovered from the returns filed by the taxpayer cannot constitute "suppression".\nSupreme Court case law requires positive evidence of mens rea for suppression (authority to be verified before filing):\n*"Every failure to pay tax or declaration of difference cannot be equated with fraud or willful suppression. The department must establish positive deliberate acts with conscious mens rea."*\nAll transactions were duly disclosed in the statutory books of accounts and portal filings. Consequently, the invocation of Section 74 is legally unsustainable and time-barred.\n`
     },
     {
         id: 'sec75_4_hearing',
@@ -155,7 +155,6 @@ export const VERIFIED_CITATION_BANK: Record<string, CourtPrecedent> = {
     'SOLVI_2025': { caseTitle: 'M/s Solvi Enterprises v. Additional Commissioner Grade 2', court: 'Allahabad High Court', citation: '2025:AHC:42270 (24.03.2025)', ratioDecidendi: 'Bona fide purchases supported by tax invoices, GSTR-2A, and physical movement cannot be denied ITC due to subsequent retrospective vendor cancellation.' },
     'JYM_2026': { caseTitle: 'JYM Global Trading Company v. Superintendent CGST', court: 'Bombay High Court', citation: '2026:BHC-OS:9751-DB (16.04.2026)', ratioDecidendi: 'Rule 86A blocking of Electronic Credit Ledger premised on registration cancellation cannot survive once GST registration is restored.' },
     'SATYAM_SC': { caseTitle: 'Assistant Commissioner (ST) v. M/s Satyam Shivam Papers Pvt. Ltd.', court: 'Supreme Court of India', citation: '2022 (S.C.) 12.01.2022', ratioDecidendi: 'Absent deliberate tax evasion intent, Sec 129 detention penalty cannot be imposed for bona fide E-Way Bill transit exigencies.' },
-    'UNIWORTH_SC': { caseTitle: 'Uniworth Textiles Ltd. v. CCE', court: 'Supreme Court of India', citation: '(2013) 9 SCC 753', ratioDecidendi: 'Mere non-payment or return mismatch without deliberate intent does not constitute suppression to invoke extended period u/s 74.' }
 };
 
 /**
@@ -169,7 +168,7 @@ Statutory Rules You MUST Apply:
 1. Section 16(5) & 16(6) of CGST Act (Finance No. 2 Act, 2024): Relaxes Section 16(4) time-bar for FY 2017-18 to 2020-21 filed up to 30.11.2021.
 2. Section 50(1) Proviso read with Rule 88B: Interest at 18% applies strictly on NET CASH debited from Electronic Cash Ledger, never on gross tax covered by available credit.
 3. CBIC Circular 183/15/2022 & 193/05/2023: Bona fide ITC mismatch verification via CA Certificate (> ₹5L) or Supplier Certificate (<= ₹5L).
-4. Section 74 Suppression Standard: Routine portal differences already on record cannot constitute "suppression" without positive evidence of mens rea (Uniworth Textiles, Apex Court).
+4. Section 74 Suppression Standard: Routine portal differences already on record cannot constitute "suppression" without positive evidence of mens rea (Supreme Court case law to be verified before citing).
 5. Section 75(4) Mandatory Personal Hearing: Personal hearing is mandatory before any adverse order is passed.
 
 Output Structure Standard:
@@ -271,6 +270,18 @@ function extractSanitizedAmounts(sanitizedText: string) {
         penaltyDemanded,
         totalDemanded: taxDemanded + interestDemanded + penaltyDemanded
     };
+}
+
+/**
+ * The order's own issue and period, read from its text (e.g. "Issues involved :- ITC claimed beyond time limit u/s 16(4)"
+ * and "Tax Period : APR 2018 - MAR 2019"). Empty when the text does not state them.
+ */
+function readOwnIssue(text: string): { issue: string; period: string } {
+    const issueMatch = text.match(/(?:Issues?\s+involved\s*[:\-]+|Order\s+In\s+the\s+matter\s+of\s*[:\-]+|Objection\s+in\s+brief[\s\S]{0,40}?)\s*([^\n]{8,140})/i);
+    const issue = issueMatch ? issueMatch[1].replace(/\s+/g, ' ').replace(/[.,;:\-]+$/, '').trim() : '';
+    const periodMatch = text.match(/Tax\s+Period\s*:?\s*([A-Z]{3,4}\s*\d{4}\s*-\s*[A-Z]{3,4}\s*\d{4})/i);
+    const period = periodMatch ? periodMatch[1].replace(/\s+/g, ' ').trim() : '';
+    return { issue, period };
 }
 
 function detectSanitizedIssues(sanitizedText: string, financialYear: string, isSec74: boolean, totals: { taxDemanded: number; interestDemanded: number; penaltyDemanded: number; totalDemanded: number }): IssueBreakdownItem[] {
@@ -440,9 +451,10 @@ function detectSanitizedIssues(sanitizedText: string, financialYear: string, isS
     }
 
     // Fallback generic issue only if zero specific issues matched
+    const ownIssue = readOwnIssue(sanitizedText);
     if (issues.length === 0) {
         issues.push({
-            allegationTitle: 'Discrepancy / Demand Raised in Impugned GST Proceedings',
+            allegationTitle: ownIssue.issue ? `${ownIssue.issue}${ownIssue.period ? ' (' + ownIssue.period + ')' : ''}` : 'Discrepancy / Demand Raised in Impugned GST Proceedings',
             taxableValue: 0,
             cgst: Math.round(totals.taxDemanded / 2),
             sgst: Math.round(totals.taxDemanded / 2),
@@ -454,7 +466,7 @@ function detectSanitizedIssues(sanitizedText: string, financialYear: string, isS
                 ? 'Department invoked Section 74 based on return/portal records already disclosed on GSTN without positive evidence of fraud or willful suppression.'
                 : 'Variance observed upon scrutiny of GST returns/ledgers which stands reconciled against audited books and statutory filings.',
             recommendedDefenseStrategy: 'Furnish full documentary reconciliation, bank proofs, and exercise mandatory Personal Hearing u/s 75(4).',
-            statutoryGround: isSec74 ? 'Challenge Sec 74 Mens Rea (Uniworth Textiles, SC) & Sec 75(4)' : 'Section 50(1) Proviso, Rule 88B & Section 75(4)',
+            statutoryGround: isSec74 ? 'Challenge Sec 74 Mens Rea (case law to be verified) & Sec 75(4)' : 'Section 50(1) Proviso, Rule 88B & Section 75(4)',
             requiredAnnexures: ['Certified Return-vs-Books Reconciliation Statement', 'Tax Invoices, E-Way Bills & Bank Statements']
         });
     }
@@ -467,7 +479,8 @@ function detectSanitizedIssues(sanitizedText: string, financialYear: string, isS
  */
 function generateDeterministicAnalysis(sanitizedText: string): TaxNoticeAnalysis {
     const headerZone = sanitizedText.slice(0, 1500);
-    const isDrc07Order = /\bAdjudication\s+Order\b|\[\s*U\/s\s*Section\s*7[34]A?\s*\(\s*9\s*\)|\b(?:FORM\s*GST\s*)?DRC-?07\b/i.test(headerZone);
+    // Same order markers as notices/classifier.js, so an order is not mistaken for a show-cause notice.
+    const isDrc07Order = /\bAdjudication\s+Order\b|\[\s*U\/s\s*Section\s*7[34]A?\s*\(\s*9\s*\)|\b(?:FORM\s*GST\s*)?DRC-?07\b|\bOrder\s+under\s+section\s*7[34]A?\b|\bOrder\s*Reference\s*No\b|\bSUMMARY\s+OF\s+THE\s+ORDER\b/i.test(headerZone);
     const isDrc01a = /\bFORM\s*GST\s*DRC-?01A\b|Intimation\s+of\s+tax\s+ascertained|Rule\s*142\s*\(\s*1A\s*\)/i.test(headerZone);
     const isDrc01b = /\bFORM\s*GST\s*DRC-?01B\b|Rule\s*88C/i.test(headerZone);
     const isDrc01c = /\bFORM\s*GST\s*DRC-?01C\b|Rule\s*88D/i.test(headerZone);
@@ -513,10 +526,10 @@ We request you to kindly consider the above explanation and drop this observatio
 
     const preliminaryObjections = [
         '1.1. **Books & Portal Compliance:** The Noticee has maintained regular audited books of accounts and discharged self-assessed taxes through statutory GSTR-1, GSTR-3B, and GSTR-9 filings.',
-        isSec74 ? '1.2. **Unlawful Invocation of Section 74 (No Suppression / Mens Rea):** All figures compared by the department originate from the taxpayer\'s own portal filings (GSTR-1/3B/2A/9). Absent deliberate fraud or suppression, extended invocation u/s 74 is untenable per Supreme Court judgment in *Uniworth Textiles Ltd. v. CCE (2013) 9 SCC 753*.' : '',
+        isSec74 ? '1.2. **Unlawful Invocation of Section 74 (No Suppression / Mens Rea):** All figures compared by the department originate from the taxpayer\'s own portal filings (GSTR-1/3B/2A/9). Absent deliberate fraud or suppression, extended invocation u/s 74 is untenable (Supreme Court authority to be verified before filing).' : '',
         hasParallel ? '1.3. **Bar on Parallel Proceedings u/s 6(2)(b):** Investigation Wing and Scrutiny Wing have initiated overlapping proceedings on identical return periods/paras, which is barred under Section 6(2)(b) (*M/s G.K. Trading Company v. Union of India*, Allahabad HC).' : '',
         hasAppealService ? '1.4. **Section 169 Proper Service & Limitation:** Mere portal upload without statutory communication under Section 169(1)(a)-(c) cannot curtail statutory appeal limitation under Section 107 (*Mr. Sahulhameed v. CTO*, Madras HC); 10% pre-deposit is complied with.' : '',
-        isRetroFy ? '1.5. **Section 16(5) Retrospective ITC Protection:** Under Section 16(5) inserted vide Finance (No. 2) Act, 2024 & Circular 211/2024-GST, ITC for FY 2017-18 to 2020-21 claimed in returns filed up to 30.11.2021 stands statutorily validated.' : ''
+        isRetroFy ? '1.5. **Section 16(5) Retrospective ITC Protection:** Under Section 16(5) inserted vide Finance (No. 2) Act, 2024 & Circular 237/31/2024-GST, ITC for FY 2017-18 to 2020-21 claimed in returns filed up to 30.11.2021 stands statutorily validated.' : ''
     ].filter(Boolean).join('\n');
 
     const noticeExplanationSection = `### 1. BRIEF BACKGROUND & ANATOMY OF THE IMPUGNED NOTICE / ORDER
@@ -663,7 +676,6 @@ Authorised Signatory
         ],
         courtPrecedents: [
             VERIFIED_CITATION_BANK.SOLVI_2025,
-            VERIFIED_CITATION_BANK.UNIWORTH_SC,
             {
                 caseTitle: 'Assistant Commissioner of State Tax v. Suncraft Energy Pvt. Ltd.',
                 court: 'Supreme Court of India',

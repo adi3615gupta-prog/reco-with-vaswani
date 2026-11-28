@@ -1442,6 +1442,43 @@ export function parseUniversalVouchersFromRows(rawJson: any[]): MultiEntryVouche
     return s;
   };
 
+  // Mode 0: Slot rows — one voucher per row: "Dr Ledger 1" / "Dr Amount 1" … "Cr Ledger 1" / "Cr Amount 1" …
+  const slotPairs = new Map<string, { ledger?: string; amount?: string }>();
+  Object.keys(rawJson[0] || {}).forEach((key) => {
+    const m = /^\s*(dr|cr)\s*(ledger|amount)\s*(\d+)\s*$/i.exec(key);
+    if (!m) return;
+    const slot = m[1].toLowerCase() + m[3];
+    const pair = slotPairs.get(slot) || {};
+    if (m[2].toLowerCase() === 'ledger') pair.ledger = key;
+    else pair.amount = key;
+    slotPairs.set(slot, pair);
+  });
+  if (Array.from(slotPairs.values()).some((p) => p.ledger)) {
+    const vouchers: MultiEntryVoucher[] = [];
+    rawJson.forEach((row, idx) => {
+      const legs: MultiEntryLeg[] = [];
+      slotPairs.forEach((pair, slot) => {
+        const ledgerName = pair.ledger ? String(row[pair.ledger] ?? '').trim() : '';
+        const amt = pair.amount ? Math.abs(cleanNumericAmount(row[pair.amount])) : 0;
+        if (!ledgerName || amt === 0) return;
+        legs.push({ ledgerName, amount: slot.startsWith('dr') ? -amt : amt });
+      });
+      const cleanDate = normalizeDate(getVal(row, ['^date', 'voucher\\s*date', 'vch\\s*date']));
+      if (!cleanDate || legs.length === 0) return;
+      vouchers.push({
+        id: 'slot-' + Date.now() + '-' + idx,
+        date: cleanDate,
+        voucherType: getVal(row, ['^type', 'voucher\\s*type', 'vch\\s*type']) || 'Journal',
+        voucherNumber: getVal(row, ['voucher\\s*(no|number)', 'vch\\s*no', '^number', '^no']) || undefined,
+        referenceNumber: getVal(row, ['reference', 'ref\\s*no', 'invoice\\s*no']) || undefined,
+        narration: getVal(row, ['narration', 'remarks', 'description', 'notes']),
+        legs,
+        checkTotal: Math.round(legs.reduce((s, l) => s + l.amount, 0) * 100) / 100,
+      });
+    });
+    return vouchers;
+  }
+
   // Check if first row has BOTH separate Debit Ledger and Credit Ledger
   const firstRow = rawJson[0] || {};
   const firstKeys = Object.keys(firstRow);

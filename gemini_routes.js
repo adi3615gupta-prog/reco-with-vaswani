@@ -805,6 +805,104 @@ export default function setupGeminiRoutes(app, db, firestore = null, authenticat
       res.status(500).json({ error: 'AI service error: ' + msg });
     }
   });
+
+  // POST /api/gemini/find-duplicate-parties — AI detection of duplicate vendor ledgers (Trade vs Legal name, abbreviations, typos)
+  app.post('/api/gemini/find-duplicate-parties', authMiddleware, async (req, res) => {
+    const { parties } = req.body || {};
+    if (!Array.isArray(parties) || parties.length < 2) {
+      return res.json({ groups: [] });
+    }
+
+    const { apiKey } = await getApiKeyAndOrigin();
+    if (!apiKey) {
+      return res.status(403).json({
+        error: 'AI activation key is not configured. Local fuzzy + PAN scan results are still available.',
+        unconfigured: true,
+      });
+    }
+
+    try {
+      // Cap payload to keep prompt fast and token-safe (prioritize unmatched / missing-GSTIN counterparties)
+      const compactList = parties.slice(0, 220).map((p) => ({
+        key: String(p.key || ''),
+        name: String(p.name || '').slice(0, 100),
+        gstin: String(p.gstin || '').slice(0, 40),
+        pr: Number(p.prCount || 0),
+        tb: Number(p.tbCount || 0),
+        diff: Number(p.totalDiff || 0),
+      }));
+
+      const genAI = new GoogleGenerativeAI(apiKey);
+      const systemInstruction = `You are a senior Indian Chartered Accountant (CA) GST Reconciliation Expert.
+Your job is to inspect a list of counterparty ledgers from Purchase Register (Books, pr count) and GSTR-2B (Portal, tb count) and identify duplicate entries that represent the SAME business entity.
+Look for:
+1. Trade Name vs Legal Name (e.g., "Airtel" vs "Bharti Airtel Ltd", "Zomato" vs "Eternal Ltd", "Tally" vs "Tally Solutions Pvt Ltd").
+2. Abbreviations, truncations, spacing, or spelling typos (e.g., "TATA AIG GEN INSURANCE COM LTD" vs "TATA AIG GENERAL INSURANCE CO. LTD.", "M/s K.K. Ent" vs "KK Enterprises Pvt Ltd", "Shree" vs "Shri").
+3. A Books-only entry missing GSTIN paired with a 2B-only entry with a valid GSTIN for the same supplier (especially when diff amounts nearly cancel out, e.g. +9798 and -9798).
+STRICT RULES:
+- NEVER group two entities that have DIFFERENT valid 10-character PANs (characters 3 to 12 of a 15-char GSTIN).
+- Only return groups with 2 or more keys from the input list and confidence >= 75.
+- Prefer the key with a valid 15-char GSTIN and Portal (tb > 0) name as primaryKey.
+- Return ONLY valid JSON matching: { "groups": [ { "keys": ["...","..."], "primaryKey": "...", "confidence": 90, "reason": "short explanation" } ] }`;
+
+      const modelCandidates = [
+        'gemini-2.0-flash',
+        'gemini-3.1-flash-lite',
+        'gemini-flash-latest',
+      ];
+
+      let responseText = null;
+      let lastError = null;
+      const prompt = `Identify duplicate counterparty groups from this JSON list:\n${JSON.stringify(compactList)}`;
+
+      for (const candidateModel of modelCandidates) {
+        try {
+          const model = genAI.getGenerativeModel({
+            model: candidateModel,
+            systemInstruction,
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json',
+            },
+          });
+          const result = await model.generateContent(prompt);
+          responseText = result.response.text();
+          if (responseText) break;
+        } catch (modelErr) {
+          lastError = modelErr;
+          if (modelErr.message?.includes('API_KEY_INVALID') || modelErr.message?.includes('API key not valid')) {
+            throw modelErr;
+          }
+          continue;
+        }
+      }
+
+      if (!responseText) {
+        throw lastError || new Error('No response from Gemini duplicate party detector');
+      }
+
+      let parsed;
+      try {
+        parsed = JSON.parse(responseText);
+      } catch {
+        const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+        parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : { groups: [] };
+      }
+
+      const groups = Array.isArray(parsed?.groups) ? parsed.groups : [];
+      return res.json({ groups });
+    } catch (err) {
+      console.error('[AI /find-duplicate-parties Error]:', err.message);
+      const msg = err.message || '';
+      if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
+        return res.status(403).json({ error: 'Invalid AI activation key.', unconfigured: true });
+      }
+      if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+        return res.status(429).json({ error: 'Cloud AI rate limit reached. Try again shortly.' });
+      }
+      return res.status(500).json({ error: 'AI duplicate scan failed: ' + msg });
+    }
+  });
 }
 
 /**

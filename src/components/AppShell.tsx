@@ -46,10 +46,12 @@ export type AppRoute =
   | 'income-tax'
   | 'clause44'
   | 'notices'
+  | 'gst-notices'
+  | 'income-tax-notices'
   | 'tally-xml'
   | 'voucher-reclass';
 
-export type ReturnsTabKey = 'working3b' | 'matrix' | 'ims2b' | 'gstr2b_downloader' | 'gstr1_working' | 'gstr1_downloader' | 'returns_tracking';
+export type ReturnsTabKey = 'working3b' | 'matrix' | 'ims2b' | 'gstr2b_downloader' | 'gstr3b_downloader' | 'gstr1_working' | 'gstr1_downloader' | 'returns_tracking';
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -167,14 +169,14 @@ const CONSOLIDATED_SUITES: ConsolidatedSuite[] = [
   },
   {
     id: 'notices',
-    label: 'GST Notices Hub',
+    label: 'Notices & Orders Suite',
     icon: ShieldAlert,
     color: 'text-indigo-600 group-hover/item:text-indigo-700',
     activeBg: 'bg-indigo-50 text-indigo-900 border-indigo-200/80',
     indicator: 'bg-indigo-600',
     badge: 'Shield',
-    desc: 'Autonomous portal notices scanner & AI reply drafter',
-    routes: ['notices']
+    desc: 'Income Tax & GST notices and orders',
+    routes: ['notices', 'gst-notices', 'income-tax-notices']
   },
   {
     id: 'dashboard',
@@ -196,7 +198,8 @@ const RETURNS_SUBMODULES: { id: ReturnsTabKey; num: string; label: string; icon:
   { id: 'gstr2b_downloader', num: '04', label: 'Inward 2B Autopilot', icon: CloudDownload },
   { id: 'matrix', num: '05', label: '12M FY Matrix', icon: Table },
   { id: 'returns_tracking', num: '06', label: 'Returns Tracker', icon: CalendarClock },
-  { id: 'gstr1_downloader', num: '07', label: 'GSTR-1 Autopilot', icon: CloudDownload }
+  { id: 'gstr1_downloader', num: '07', label: 'GSTR-1 Autopilot', icon: CloudDownload },
+  { id: 'gstr3b_downloader', num: '08', label: 'GSTR-3B Downloader', icon: CloudDownload }
 ];
 
 export interface SuiteCategory {
@@ -210,7 +213,7 @@ const SUITE_CATEGORIES: SuiteCategory[] = [
     suites: [
       CONSOLIDATED_SUITES[0], // Suite 01: Reco
       CONSOLIDATED_SUITES[2], // Suite 03: Returns & Filing
-      CONSOLIDATED_SUITES[7], // Shield: GST Notices Hub
+      CONSOLIDATED_SUITES[7], // Shield: Notices & Orders Suite
     ]
   },
   {
@@ -306,6 +309,19 @@ function SuiteLoadingFallback({ suiteName }: { suiteName: string }) {
     </div>
   );
 }
+
+// Modules inside the Statutory Audit suite, opened from the dock (keys match AuditModule's sub-views)
+const AUDIT_DOCK_MODULES: { key: string; label: string }[] = [
+  { key: 'debtors-creditors', label: 'Debtors & creditors' },
+  { key: 'cash-auditor', label: 'Cash' },
+  { key: 'analytical-procedures', label: 'SA 520' },
+  { key: 'forensic-audit', label: 'Forensic' },
+  { key: 'depreciation-auditor', label: 'Fixed assets' },
+  { key: 'direct-expenses', label: 'Direct expenses' },
+  { key: 'audit-sampling', label: 'SA 530' },
+  { key: 'creditor-finalisation', label: 'Finalisation' },
+  { key: 'monthly-audit', label: 'Monthly audit' },
+];
 
 export function AppShell({
   children,
@@ -541,208 +557,128 @@ export function AppShell({
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[var(--np-bg)] text-[var(--np-text)] font-sans transition-colors duration-200">
-      {/* 1. SMART CONSOLIDATED COLLAPSIBLE INTERACTIVE SIDEBAR RAIL (1:1 STITCH BLUEPRINT) */}
+      {/* 1. BOTTOM DOCK NAVIGATION — slides down to a grip; hover, focus or pin to open */}
       <aside
         id="smartSidebar"
         className={cn(
-          "sidebar-rail fixed left-0 top-0 h-full z-50 flex flex-col bg-white dark:bg-slate-900 border-r border-slate-200/90 dark:border-slate-800 pt-4 pb-2 group shadow-sm transition-all duration-300 overflow-hidden",
-          isPinned ? "!w-[17rem] shadow-xl" : ""
+          "fixed bottom-2 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center max-w-[calc(100vw-1rem)] bg-white/40 dark:bg-slate-900/40 backdrop-blur-2xl saturate-150 border border-white/60 dark:border-white/10 rounded-3xl shadow-[0_8px_32px_rgba(31,38,135,0.18)] transition-transform duration-200 delay-[150ms] hover:delay-0 has-[:focus-visible]:delay-0",
+          isPinned ? "translate-y-0" : "translate-y-[calc(100%-12px)] hover:translate-y-0 has-[:focus-visible]:translate-y-0"
         )}
       >
-        {/* Brand Header */}
-        <div className="px-3.5 mb-2 flex items-center justify-between min-h-12 flex-shrink-0">
-          <div
-            onClick={() => setAppRoute('hub')}
-            className="flex items-center gap-3 overflow-hidden cursor-pointer"
-            title="Finpulse Consulting (Click to return to Central Hub)"
-          >
-            <div className="w-10 h-10 shrink-0 flex items-center justify-center p-1 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 shadow-2xs">
-              <img
-                src="./logo.png"
-                alt="Finpulse Consulting Official Logo"
-                className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105"
-              />
-            </div>
-            <div className={cn("expanded-content", isPinned && "!opacity-100 !max-w-[220px] !translate-x-0")}>
-              <div className="font-bold text-slate-900 dark:text-white text-sm tracking-tight flex items-center gap-1.5 leading-none">
-                Finpulse Consulting
-                <span className="text-[9px] font-mono uppercase bg-slate-900 dark:bg-slate-800 text-white px-1.5 py-0.5 rounded font-semibold tracking-wider">v4.8</span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium tracking-wide mt-1">Enterprise Audit Suite</p>
-            </div>
+        <div className="w-10 h-1 mt-1.5 rounded-full bg-slate-300 dark:bg-slate-700 shrink-0" aria-hidden="true" />
+
+        {/* Statutory Audit modules, expanded above the dock while that suite is active */}
+        {appRoute === 'audit' && (
+          <div className="flex gap-1.5 px-3 pt-2 overflow-x-auto max-w-full scrollbar-none">
+            {AUDIT_DOCK_MODULES.map(mod => (
+              <button
+                key={mod.key}
+                type="button"
+                onClick={() => {
+                  (window as any).__auditPendingModule = mod.key;
+                  window.dispatchEvent(new CustomEvent('audit-open-module', { detail: mod.key }));
+                  setAppRoute('audit');
+                }}
+                className="px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border border-white/60 bg-white/50 text-slate-700 hover:bg-white/80 dark:border-white/10 dark:bg-white/5 dark:text-slate-200 dark:hover:bg-white/10 backdrop-blur-md transition-colors cursor-pointer"
+              >
+                {mod.label}
+              </button>
+            ))}
           </div>
+        )}
+
+        {/* Returns submodules, shown above the dock while Returns & Filing is active */}
+        {appRoute === 'returns' && (
+          <div className="flex gap-1 px-3 pt-2 overflow-x-auto max-w-full scrollbar-none">
+            {RETURNS_SUBMODULES.map(sub => {
+              const SubIcon = sub.icon;
+              const isSubActive = returnsTab === sub.id;
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => { if (setReturnsTab) setReturnsTab(sub.id); }}
+                  className={cn(
+                    "flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap transition-all cursor-pointer",
+                    isSubActive
+                      ? "bg-indigo-100/90 text-indigo-900 font-bold dark:bg-indigo-950/80 dark:text-indigo-200"
+                      : "text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/60"
+                  )}
+                >
+                  <SubIcon className="w-3 h-3 shrink-0" />
+                  <span>{sub.num}. {sub.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="flex items-end gap-1 px-3 pt-1.5 pb-2 overflow-x-auto max-w-full scrollbar-none">
+          {SUITE_CATEGORIES.flatMap(category => category.suites).map(suite => {
+            const Icon = suite.icon;
+            const isSuiteActive = suite.routes.includes(appRoute);
+            return (
+              <button
+                key={suite.id}
+                type="button"
+                onClick={() => setAppRoute(suite.id)}
+                title={suite.desc}
+                aria-label={suite.label}
+                className={cn(
+                  "flex flex-col items-center gap-0.5 min-w-[52px] px-2 py-1.5 rounded-xl transition-all group/item cursor-pointer border",
+                  isSuiteActive
+                    ? "bg-indigo-50/90 border-indigo-200/80 dark:bg-indigo-950/70 dark:border-indigo-800/80"
+                    : "border-transparent hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
+                )}
+              >
+                <Icon className={cn("w-5 h-5 transition-transform group-hover/item:scale-110", isSuiteActive ? "text-indigo-600 dark:text-indigo-400" : suite.color)} />
+                {(isPinned || isSuiteActive) && (
+                  <span className={cn("text-[10px] font-semibold truncate max-w-[84px]", isSuiteActive ? "text-indigo-900 dark:text-indigo-200" : "text-slate-600 dark:text-slate-400")}>
+                    {suite.label}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+
+          <span className="w-px self-stretch bg-slate-200 dark:bg-slate-700 mx-1" aria-hidden="true" />
+
+          <button
+            type="button"
+            onClick={() => setAppRoute('hub')}
+            title="Return to Central Compliance Workspace"
+            aria-label="Central Command Hub"
+            className={cn(
+              "flex flex-col items-center gap-0.5 min-w-[52px] px-2 py-1.5 rounded-xl transition-all hover:bg-slate-100/80 dark:hover:bg-slate-800/60",
+              appRoute === 'hub' && "bg-slate-100 dark:bg-slate-800"
+            )}
+          >
+            <Sparkles className="w-5 h-5 text-purple-500" />
+            {(isPinned || appRoute === 'hub') && <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">Hub</span>}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsSettingsOpen(true)}
+            title="System Settings (Data Path & Tally Bridge)"
+            aria-label="System Settings"
+            className="flex flex-col items-center gap-0.5 min-w-[52px] px-2 py-1.5 rounded-xl transition-all hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
+          >
+            <Settings className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+            {isPinned && <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">Settings</span>}
+          </button>
 
           <button
             type="button"
             onClick={togglePin}
+            title={isPinned ? "Unpin dock (auto-collapse)" : "Pin dock (keep open)"}
+            aria-label={isPinned ? "Unpin dock" : "Pin dock"}
             className={cn(
-              "expanded-content p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all flex items-center justify-center",
-              isPinned ? "!opacity-100 !max-w-[220px] text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 dark:text-indigo-400" : ""
+              "flex flex-col items-center gap-0.5 min-w-[40px] px-2 py-1.5 rounded-xl transition-all hover:bg-slate-100/80 dark:hover:bg-slate-800/60",
+              isPinned && "text-indigo-600 dark:text-indigo-400"
             )}
-            title={isPinned ? "Unpin Sidebar (Auto-collapse rail)" : "Pin Sidebar (Keep expanded)"}
           >
-            <Pin className={cn("w-4 h-4 transition-transform", isPinned && "rotate-45 fill-indigo-600 text-indigo-600 dark:fill-indigo-400 dark:text-indigo-400")} />
-          </button>
-        </div>
-
-        {/* Consolidated Primary Suites Navigation Rail - Categorized */}
-        <nav className="flex-1 px-3 space-y-2 overflow-y-auto overflow-x-hidden scrollbar-none mt-2">
-          {SUITE_CATEGORIES.map(category => (
-            <div key={category.title} className="space-y-1">
-              <div className={cn(
-                "expanded-content px-3 pt-2 pb-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500",
-                isPinned && "!opacity-100 !max-w-[220px] !translate-x-0"
-              )}>
-                {category.title}
-              </div>
-              {category.suites.map(suite => {
-                const Icon = suite.icon;
-                const isSuiteActive = suite.routes.includes(appRoute);
-
-                return (
-                  <div key={suite.id} className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => setAppRoute(suite.id)}
-                      className={cn(
-                        "w-full flex items-center gap-3.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all group/item relative border cursor-pointer",
-                        isSuiteActive
-                          ? "bg-indigo-50/90 text-indigo-900 border-indigo-200/80 shadow-xs dark:bg-indigo-950/70 dark:text-indigo-200 dark:border-indigo-800/80"
-                          : "border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800/60"
-                      )}
-                      title={suite.desc}
-                    >
-                      <div className="w-5 h-5 flex items-center justify-center flex-shrink-0">
-                        <Icon className={cn("w-5 h-5 transition-transform group-hover/item:scale-110", isSuiteActive ? "text-indigo-600 dark:text-indigo-400" : suite.color)} />
-                      </div>
-                      <span className={cn(
-                        "expanded-content text-xs font-semibold text-slate-700 dark:text-slate-300 group-hover/item:text-slate-900 dark:group-hover/item:text-white truncate flex-1 text-left",
-                        isPinned && "!opacity-100 !max-w-[220px] !translate-x-0"
-                      )}>
-                        {suite.label}
-                      </span>
-                      {suite.badge && (
-                        <span className={cn(
-                          "expanded-content text-[9px] px-1.5 py-0.2 rounded-full font-mono uppercase tracking-wider font-bold shrink-0",
-                          isPinned && "!opacity-100 !max-w-[220px] !translate-x-0",
-                          isSuiteActive ? 'bg-indigo-600 text-white dark:bg-indigo-500' : 'bg-indigo-50 text-indigo-700 border border-indigo-200/80 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/60'
-                        )}>
-                          {suite.badge}
-                        </span>
-                      )}
-                      {isSuiteActive && (
-                        <span className={cn(
-                          "expanded-content w-1.5 h-1.5 rounded-full shrink-0 bg-indigo-600 dark:bg-indigo-400",
-                          isPinned && "!opacity-100 !max-w-[220px] !translate-x-0"
-                        )}></span>
-                      )}
-                    </button>
-
-                    {/* If Returns & Filing is active, show the standalone submodules */}
-                    {suite.id === 'returns' && isSuiteActive && (
-                      <div className={cn(
-                        "max-h-0 opacity-0 overflow-hidden group-hover:max-h-96 group-hover:opacity-100 transition-all duration-300",
-                        isPinned && "!max-h-96 !opacity-100",
-                        "pl-8 pr-1 space-y-1"
-                      )}>
-                        {RETURNS_SUBMODULES.map(sub => {
-                          const SubIcon = sub.icon;
-                          const isSubActive = returnsTab === sub.id;
-                          return (
-                            <button
-                              key={sub.id}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (setReturnsTab) setReturnsTab(sub.id);
-                              }}
-                              className={cn(
-                                "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] transition-all text-left truncate cursor-pointer",
-                                isSubActive
-                                  ? "bg-indigo-100/90 text-indigo-900 font-bold shadow-2xs dark:bg-indigo-950/80 dark:text-indigo-200"
-                                  : "text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800/60"
-                              )}
-                            >
-                              <SubIcon className={cn("w-3 h-3 shrink-0", isSubActive ? "text-indigo-700 dark:text-indigo-400" : "text-slate-400 dark:text-slate-500")} />
-                              <span className="truncate">{sub.num}. {sub.label}</span>
-                              {isSubActive && <span className="w-1 h-1 rounded-full bg-indigo-600 dark:bg-indigo-400 ml-auto shrink-0" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-
-          <div className="pt-2">
-            <div className="border-t border-slate-100 dark:border-slate-800 mx-1" />
-          </div>
-
-          {/* Central Hub Quick Link */}
-          <button
-            type="button"
-            onClick={() => setAppRoute('hub')}
-            className={cn(
-              "w-full flex items-center gap-3.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-100/80 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800/60 transition-all",
-              appRoute === 'hub' ? "bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-bold" : ""
-            )}
-            title="Return to Central Compliance Workspace"
-          >
-            <div className="w-5 h-5 flex items-center justify-center flex-shrink-0">
-              <Sparkles className="w-4 h-4 text-purple-500" />
-            </div>
-            <span className={cn(
-              "whitespace-nowrap transition-opacity duration-200 truncate flex-1 text-left",
-              isPinned ? "opacity-100" : "opacity-0 group-hover/sidebar:opacity-100"
-            )}>
-              Central Command Hub
-            </span>
-          </button>
-        </nav>
-
-        {/* Sidebar Footer / Diagnostics & Settings */}
-        <div className="p-2.5 sm:p-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/60 flex flex-col gap-2 flex-shrink-0 mt-auto">
-          {/* User Profile Info */}
-          <div className="flex items-center gap-3 min-w-[200px] px-1 py-0.5" title={`${userName || loginUser} (${userDesignation || 'User'}${userDepartment ? ` • ${userDepartment}` : ''})`}>
-            <div className="w-8 h-8 rounded-full bg-slate-900 dark:bg-indigo-950 text-white dark:text-indigo-200 border border-transparent dark:border-indigo-800/80 flex items-center justify-center text-xs font-bold flex-shrink-0 shadow-xs">
-              {getInitials(userName || companyName || loginUser)}
-            </div>
-            <div className={cn("expanded-content overflow-hidden leading-tight", isPinned && "!opacity-100 !max-w-[220px] !translate-x-0")}>
-              <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{userName || loginUser || 'CA Vaswani'}</div>
-              <div className="text-[10px] text-indigo-700 dark:text-indigo-400 font-semibold truncate">
-                {userDesignation ? `${userDesignation}` : 'Staff Member'}
-                {userDepartment ? ` • ${userDepartment}` : ''}
-              </div>
-            </div>
-          </div>
-
-          {/* Engine Sync Status */}
-          <div className={cn("expanded-content pt-1 flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500 border-t border-slate-200/60 dark:border-slate-800", isPinned && "!opacity-100 !max-w-[220px] !translate-x-0")}>
-            <span className="font-mono text-[10px]">Engine v4.8</span>
-            <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium text-[10px]">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span>Online</span>
-            </span>
-          </div>
-
-          {/* Settings Trigger — Anchored at the very bottom */}
-          <button
-            type="button"
-            onClick={() => setIsSettingsOpen(true)}
-            className="w-full flex items-center gap-2.5 rounded-xl p-2 font-bold text-xs transition-all group border bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400 hover:shadow-xs cursor-pointer"
-            title="System Settings (Data Path & Tally Bridge)"
-          >
-            <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/80 border border-indigo-200 dark:border-indigo-800/80 flex items-center justify-center text-indigo-600 dark:text-indigo-400 group-hover:rotate-45 transition-transform flex-shrink-0">
-              <Settings className="w-3.5 h-3.5" />
-            </div>
-            <div className={cn("expanded-content flex flex-col text-left truncate", isPinned && "!opacity-100 !max-w-[220px] !translate-x-0")}>
-              <span className="truncate leading-tight text-slate-900 dark:text-slate-100 font-bold">System Settings</span>
-              <span className="text-[9px] text-slate-500 dark:text-slate-400 font-mono">Data Path &amp; Tally</span>
-            </div>
-            <span className={cn("expanded-content w-2 h-2 rounded-full bg-emerald-500 animate-pulse ml-auto shrink-0", isPinned && "!opacity-100 !max-w-[220px] !translate-x-0")}></span>
+            <Pin className={cn("w-4 h-4 transition-transform", isPinned && "rotate-45 fill-indigo-600 dark:fill-indigo-400")} />
           </button>
         </div>
       </aside>
@@ -750,7 +686,7 @@ export function AppShell({
       {/* 2. MAIN APPLICATION WORKSPACE AREA */}
       <div className={cn(
         "flex-1 flex flex-col min-w-0 overflow-hidden relative transition-all duration-300",
-        isPinned ? "pl-[17rem]" : "pl-[4.75rem]"
+        "pb-3"
       )}>
         {/* UNIVERSAL AUDIT TOP HEADER */}
         <header className="h-12 border-b border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-4 flex items-center justify-between shrink-0 z-40 transition-colors">

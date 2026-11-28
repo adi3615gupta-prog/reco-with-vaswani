@@ -13553,7 +13553,7 @@ var require_multer = __commonJS({
       }
       return makeMiddleware(setup.bind(this));
     };
-    function multer4(options) {
+    function multer5(options) {
       if (options === void 0) {
         return new Multer({});
       }
@@ -13562,3214 +13562,10 @@ var require_multer = __commonJS({
       }
       throw new TypeError("Expected object for argument options");
     }
-    module2.exports = multer4;
+    module2.exports = multer5;
     module2.exports.diskStorage = diskStorage;
     module2.exports.memoryStorage = memoryStorage;
     module2.exports.MulterError = MulterError;
-  }
-});
-
-// src/server_lib/incomeTaxEngine.js
-var incomeTaxEngine_exports = {};
-__export(incomeTaxEngine_exports, {
-  calculateNonIndividualTax: () => calculateNonIndividualTax,
-  calculateTaxLiability: () => calculateTaxLiability,
-  compareRegimes: () => compareRegimes
-});
-function toBigInt(value) {
-  if (value instanceof Decimal) {
-    return value._value;
-  }
-  if (typeof value === "bigint") {
-    return value * SCALE;
-  }
-  const str = String(value).trim();
-  if (str === "" || str === "NaN" || str === "Infinity" || str === "-Infinity") {
-    return 0n;
-  }
-  const negative = str.startsWith("-");
-  const abs = negative ? str.slice(1) : str;
-  const parts = abs.split(".");
-  const intPart = parts[0] || "0";
-  let fracPart = parts[1] || "";
-  if (fracPart.length > INTERNAL_PRECISION) {
-    const roundDigit = parseInt(fracPart[INTERNAL_PRECISION], 10);
-    fracPart = fracPart.slice(0, INTERNAL_PRECISION);
-    if (roundDigit >= 5) {
-      const fracNum = BigInt(fracPart) + 1n;
-      if (fracNum >= SCALE) {
-        const intNum = BigInt(intPart) + 1n;
-        const result = intNum * SCALE;
-        return negative ? -result : result;
-      }
-      fracPart = fracNum.toString().padStart(INTERNAL_PRECISION, "0");
-    }
-  } else {
-    fracPart = fracPart.padEnd(INTERNAL_PRECISION, "0");
-  }
-  const combined = BigInt(intPart) * SCALE + BigInt(fracPart);
-  return negative ? -combined : combined;
-}
-function D(value) {
-  if (value instanceof Decimal) return value;
-  return new Decimal(value);
-}
-function makeRule(regime, age, lower, upper, rate, fy) {
-  ruleId++;
-  return {
-    id: `SLAB_${ruleId}`,
-    regime_type: regime,
-    age_category: age,
-    lower_limit: lower,
-    upper_limit: upper,
-    rate_percent: rate,
-    financial_year: fy
-  };
-}
-function getAllTaxBracketRules(fy) {
-  ruleId = 0;
-  const rules = [];
-  if (fy === "FY2023-24") {
-    for (const age of [AgeCategory.NORMAL, AgeCategory.SENIOR, AgeCategory.SUPER_SENIOR]) {
-      rules.push(
-        makeRule(RegimeType.NEW, age, 0, 3e5, 0, fy),
-        makeRule(RegimeType.NEW, age, 300001, 6e5, 5, fy),
-        makeRule(RegimeType.NEW, age, 600001, 9e5, 10, fy),
-        makeRule(RegimeType.NEW, age, 900001, 12e5, 15, fy),
-        makeRule(RegimeType.NEW, age, 1200001, 15e5, 20, fy),
-        makeRule(RegimeType.NEW, age, 1500001, Infinity, 30, fy)
-      );
-    }
-  } else if (fy === "FY2024-25") {
-    for (const age of [AgeCategory.NORMAL, AgeCategory.SENIOR, AgeCategory.SUPER_SENIOR]) {
-      rules.push(
-        makeRule(RegimeType.NEW, age, 0, 3e5, 0, fy),
-        makeRule(RegimeType.NEW, age, 300001, 7e5, 5, fy),
-        makeRule(RegimeType.NEW, age, 700001, 1e6, 10, fy),
-        makeRule(RegimeType.NEW, age, 1000001, 12e5, 15, fy),
-        makeRule(RegimeType.NEW, age, 1200001, 15e5, 20, fy),
-        makeRule(RegimeType.NEW, age, 1500001, Infinity, 30, fy)
-      );
-    }
-  } else {
-    for (const age of [AgeCategory.NORMAL, AgeCategory.SENIOR, AgeCategory.SUPER_SENIOR]) {
-      rules.push(
-        makeRule(RegimeType.NEW, age, 0, 4e5, 0, fy),
-        makeRule(RegimeType.NEW, age, 400001, 8e5, 5, fy),
-        makeRule(RegimeType.NEW, age, 800001, 12e5, 10, fy),
-        makeRule(RegimeType.NEW, age, 1200001, 16e5, 15, fy),
-        makeRule(RegimeType.NEW, age, 1600001, 2e6, 20, fy),
-        makeRule(RegimeType.NEW, age, 2000001, 24e5, 25, fy),
-        makeRule(RegimeType.NEW, age, 2400001, Infinity, 30, fy)
-      );
-    }
-  }
-  rules.push(
-    makeRule(RegimeType.OLD, AgeCategory.NORMAL, 0, 25e4, 0, fy),
-    makeRule(RegimeType.OLD, AgeCategory.NORMAL, 250001, 5e5, 5, fy),
-    makeRule(RegimeType.OLD, AgeCategory.NORMAL, 500001, 1e6, 20, fy),
-    makeRule(RegimeType.OLD, AgeCategory.NORMAL, 1000001, Infinity, 30, fy)
-  );
-  rules.push(
-    makeRule(RegimeType.OLD, AgeCategory.SENIOR, 0, 3e5, 0, fy),
-    makeRule(RegimeType.OLD, AgeCategory.SENIOR, 300001, 5e5, 5, fy),
-    makeRule(RegimeType.OLD, AgeCategory.SENIOR, 500001, 1e6, 20, fy),
-    makeRule(RegimeType.OLD, AgeCategory.SENIOR, 1000001, Infinity, 30, fy)
-  );
-  rules.push(
-    makeRule(RegimeType.OLD, AgeCategory.SUPER_SENIOR, 0, 5e5, 0, fy),
-    makeRule(RegimeType.OLD, AgeCategory.SUPER_SENIOR, 500001, 1e6, 20, fy),
-    makeRule(RegimeType.OLD, AgeCategory.SUPER_SENIOR, 1000001, Infinity, 30, fy)
-  );
-  return rules;
-}
-function getRebate87AConfig(fy = "FY2025-26", regime = RegimeType.NEW) {
-  if (regime === RegimeType.OLD) {
-    return REBATE_87A_OLD;
-  }
-  if (fy === "FY2023-24" || fy === "FY2024-25") {
-    return {
-      incomeThreshold: 7e5,
-      maxRebate: 25e3
-    };
-  }
-  return REBATE_87A_NEW;
-}
-function resolveAgeCategory(age) {
-  if (age >= 80) return AgeCategory.SUPER_SENIOR;
-  if (age >= 60) return AgeCategory.SENIOR;
-  return AgeCategory.NORMAL;
-}
-function aggregateIncome(incomeRecords, profile, regime) {
-  const warnings = [];
-  let salary = ZERO;
-  let grossSalaryTotal = ZERO;
-  let standardDeductionAmount = ZERO;
-  let houseProperty = ZERO;
-  let business = ZERO;
-  let capitalGains = ZERO;
-  let otherSources = ZERO;
-  let stcg111A = ZERO;
-  let ltcg112A = ZERO;
-  let ltcg112 = ZERO;
-  let casualIncome = ZERO;
-  let agriculturalIncome = ZERO;
-  let deemedIncome115BBE = ZERO;
-  let cryptoVda = ZERO;
-  const ltcg112Details = [];
-  for (const record of incomeRecords) {
-    if (record.is_foreign_income) {
-      if (profile.residential_status === "NR") {
-        warnings.push(`Excluded foreign income of ${record.net_amount} for NR (Section 5)`);
-        continue;
-      } else if (profile.residential_status === "RNOR") {
-        if (!record.is_business_controlled_in_india) {
-          warnings.push(`Excluded foreign income of ${record.net_amount} for RNOR (Section 5)`);
-          continue;
-        }
-      }
-    }
-    const netAmt = D(record.net_amount);
-    let resolvedType = record.income_type;
-    const sec = (record.section_code || "").trim().toUpperCase();
-    const desc = (record.description || "").trim().toLowerCase();
-    const type = (record.income_type || "").trim().toUpperCase();
-    if (sec === "112A" || sec === "SEC_112A") {
-      resolvedType = IncomeType.LTCG_112A;
-    } else if (sec === "112" || sec === "SEC_112") {
-      resolvedType = IncomeType.LTCG_112;
-    } else if (type === "CRYPTO_VDA" || type === "CRYPTO" || type === "VDA" || sec === "194S" || sec === "115BBH" || desc.includes("crypto") || desc.includes("vda")) {
-      resolvedType = "CRYPTO_VDA";
-    }
-    switch (resolvedType) {
-      case IncomeType.SALARY:
-        grossSalaryTotal = grossSalaryTotal.add(netAmt);
-        break;
-      case IncomeType.HOUSE_PROPERTY:
-        houseProperty = houseProperty.add(netAmt);
-        break;
-      case IncomeType.BUSINESS:
-        business = business.add(netAmt);
-        break;
-      case IncomeType.CAPITAL_GAINS:
-        capitalGains = capitalGains.add(netAmt);
-        break;
-      case IncomeType.OTHER_SOURCES:
-        otherSources = otherSources.add(netAmt);
-        break;
-      // ── Special Rate Incomes ─────────────────────────────
-      case IncomeType.STCG_111A:
-        stcg111A = stcg111A.add(netAmt);
-        break;
-      case IncomeType.LTCG_112A:
-        ltcg112A = ltcg112A.add(netAmt);
-        break;
-      case IncomeType.LTCG_112:
-        ltcg112 = ltcg112.add(netAmt);
-        ltcg112Details.push({
-          amount: netAmt,
-          useIndexation: record.use_indexation === true
-        });
-        break;
-      case IncomeType.CASUAL_INCOME:
-        casualIncome = casualIncome.add(netAmt);
-        break;
-      case IncomeType.AGRICULTURAL_INCOME:
-        agriculturalIncome = agriculturalIncome.add(netAmt);
-        break;
-      case IncomeType.DEEMED_INCOME_115BBE:
-        deemedIncome115BBE = deemedIncome115BBE.add(netAmt);
-        break;
-      case IncomeType.CRYPTO_VDA:
-        cryptoVda = cryptoVda.add(netAmt);
-        break;
-      default:
-        warnings.push(`Unknown income type "${record.income_type}" for record ${record.id}. Treated as Other Sources.`);
-        otherSources = otherSources.add(netAmt);
-    }
-  }
-  if (grossSalaryTotal.gt(ZERO)) {
-    let stdDedLimit = ZERO;
-    if (regime === RegimeType.NEW) {
-      stdDedLimit = D(75e3);
-    } else if (regime === RegimeType.OLD) {
-      stdDedLimit = D(5e4);
-    }
-    standardDeductionAmount = Decimal.min(grossSalaryTotal, stdDedLimit);
-    salary = grossSalaryTotal.sub(standardDeductionAmount);
-  }
-  if (houseProperty.isNegative()) {
-    const maxHPLossSetOff = D(2e5);
-    if (houseProperty.abs().gt(maxHPLossSetOff)) {
-      warnings.push(
-        `House property loss \u20B9${houseProperty.abs().toINR()} exceeds \u20B92L set-off limit. Only \u20B92L can be set off against other income. Remaining carries forward.`
-      );
-      houseProperty = maxHPLossSetOff.neg();
-    }
-  }
-  const ltcg112AExemption = Decimal.min(
-    D(SPECIAL_RATES.LTCG_112A_EXEMPTION),
-    Decimal.max(ltcg112A, ZERO)
-  );
-  const ltcg112ANetTaxable = Decimal.max(ltcg112A.sub(ltcg112AExemption), ZERO);
-  const grossNormalIncome = salary.add(houseProperty).add(business).add(capitalGains).add(otherSources);
-  const totalSpecialIncome = stcg111A.add(ltcg112A).add(ltcg112).add(casualIncome).add(cryptoVda).add(deemedIncome115BBE);
-  const grossTotalIncome = grossNormalIncome.add(totalSpecialIncome);
-  return {
-    incomeBreakdown: {
-      salary,
-      houseProperty,
-      business,
-      capitalGains,
-      otherSources,
-      stcg111A,
-      ltcg112A,
-      ltcg112,
-      casualIncome,
-      agriculturalIncome,
-      deemedIncome115BBE,
-      cryptoVda
-    },
-    grossTotalIncome,
-    grossNormalIncome,
-    totalSpecialIncome,
-    ltcg112AExemption,
-    ltcg112ANetTaxable,
-    ltcg112Details,
-    warnings,
-    standardDeductionAmount
-  };
-}
-function applyDeductions(deductionRecords, grossNormalIncome, regime) {
-  const warnings = [];
-  const breakdown = [];
-  const aggregateGroupUsed = {};
-  let totalDeductions = ZERO;
-  for (const record of deductionRecords) {
-    const claimed = D(record.claimed_amount);
-    const limitConfig = DEDUCTION_LIMITS.find((d) => d.sectionCode === record.section_code);
-    if (!limitConfig) {
-      warnings.push(
-        `Unknown deduction section "${record.section_code}" for record ${record.id}. Skipped.`
-      );
-      breakdown.push({
-        sectionCode: record.section_code,
-        claimed,
-        allowed: ZERO,
-        statutoryLimit: ZERO,
-        reason: "Unknown section code \u2014 not in statutory database"
-      });
-      continue;
-    }
-    if (regime === RegimeType.NEW && !limitConfig.allowedInNewRegime) {
-      breakdown.push({
-        sectionCode: record.section_code,
-        claimed,
-        allowed: ZERO,
-        statutoryLimit: D(limitConfig.maxLimit === Infinity ? 0 : limitConfig.maxLimit),
-        reason: `Not allowed under New Regime (Section 115BAC)`
-      });
-      continue;
-    }
-    let maxAllowed = limitConfig.maxLimit === Infinity ? claimed : Decimal.min(claimed, D(limitConfig.maxLimit));
-    if (limitConfig.aggregateGroup) {
-      const groupKey = limitConfig.aggregateGroup;
-      const groupCap = D(AGGREGATE_CAPS[groupKey] || Infinity);
-      const groupUsed = aggregateGroupUsed[groupKey] || ZERO;
-      const groupRemaining = Decimal.max(groupCap.sub(groupUsed), ZERO);
-      maxAllowed = Decimal.min(maxAllowed, groupRemaining);
-      aggregateGroupUsed[groupKey] = groupUsed.add(maxAllowed);
-    }
-    const allowed = Decimal.min(claimed, maxAllowed).clampMin(0);
-    breakdown.push({
-      sectionCode: record.section_code,
-      claimed,
-      allowed,
-      statutoryLimit: D(limitConfig.maxLimit === Infinity ? 999999999 : limitConfig.maxLimit),
-      reason: allowed.eq(claimed) ? "Full claim allowed" : `Capped at statutory limit (${limitConfig.description})`
-    });
-    totalDeductions = totalDeductions.add(allowed);
-  }
-  const netTaxableNormalIncome = Decimal.max(grossNormalIncome.sub(totalDeductions), ZERO);
-  return {
-    deductionBreakdown: breakdown,
-    totalDeductions,
-    netTaxableNormalIncome,
-    warnings
-  };
-}
-function computeSlabTax(taxableIncome, slabs) {
-  let tax = ZERO;
-  const details = [];
-  const sortedSlabs = [...slabs].sort((a, b) => a.lower_limit - b.lower_limit);
-  for (const slab of sortedSlabs) {
-    const lower = D(slab.lower_limit);
-    const rate = D(slab.rate_percent);
-    let amountInSlab = ZERO;
-    if (taxableIncome.gt(lower)) {
-      const slabStart = slab.lower_limit === 0 ? ZERO : D(slab.lower_limit - 1);
-      const slabEnd = slab.upper_limit === Infinity ? taxableIncome : Decimal.min(D(slab.upper_limit), taxableIncome);
-      amountInSlab = Decimal.max(slabEnd.sub(slabStart), ZERO);
-    }
-    const taxInSlab = amountInSlab.percent(rate);
-    details.push({
-      lowerLimit: D(slab.lower_limit),
-      upperLimit: slab.upper_limit === Infinity ? D(999999999999) : D(slab.upper_limit),
-      taxableInSlab: amountInSlab,
-      rate,
-      taxInSlab
-    });
-    tax = tax.add(taxInSlab);
-  }
-  return { tax, details };
-}
-function applyRebate87A(totalComputedTax, taxOnLTCG112A, netTaxableNormalIncome, totalSpecialIncome, regime, fy) {
-  const warnings = [];
-  const totalNetTaxableIncome = netTaxableNormalIncome.add(totalSpecialIncome);
-  const config = getRebate87AConfig(fy, regime);
-  const threshold = D(config.incomeThreshold);
-  const maxRebate = D(config.maxRebate);
-  let rebate87AEligible = false;
-  let rebate87AAmount = ZERO;
-  let marginalRelief87A = ZERO;
-  if (totalNetTaxableIncome.lte(threshold)) {
-    rebate87AEligible = true;
-    const taxExcluding112A = Decimal.max(totalComputedTax.sub(taxOnLTCG112A), ZERO);
-    rebate87AAmount = Decimal.min(taxExcluding112A, maxRebate);
-    if (taxOnLTCG112A.isPositive()) {
-      warnings.push(
-        `Rebate u/s 87A of ${rebate87AAmount.toINR()} applied only to non-112A tax. Tax on LTCG u/s 112A (${taxOnLTCG112A.toINR()}) is excluded from rebate computation.`
-      );
-    }
-  } else if (regime === RegimeType.NEW) {
-    const excessOverThreshold = totalNetTaxableIncome.sub(threshold);
-    if (totalComputedTax.gt(excessOverThreshold)) {
-      const taxExcluding112A = Decimal.max(totalComputedTax.sub(taxOnLTCG112A), ZERO);
-      if (taxExcluding112A.gt(excessOverThreshold)) {
-        rebate87AEligible = true;
-        const uncappedRebate = taxExcluding112A.sub(excessOverThreshold);
-        rebate87AAmount = Decimal.min(uncappedRebate, taxExcluding112A);
-        marginalRelief87A = rebate87AAmount;
-        warnings.push(
-          `Marginal Relief on 87A applied: Income ${totalNetTaxableIncome.toINR()} exceeds \u20B912L threshold by ${excessOverThreshold.toINR()}. Tax capped to not exceed the excess.`
-        );
-      }
-    }
-  }
-  const taxAfterRebate = Decimal.max(totalComputedTax.sub(rebate87AAmount), ZERO);
-  return {
-    totalNetTaxableIncome,
-    rebate87AEligible,
-    rebate87AAmount,
-    marginalRelief87A,
-    taxAfterRebate,
-    warnings
-  };
-}
-function getSurchargeRate(totalIncome, brackets) {
-  for (const bracket of brackets) {
-    if (totalIncome.gt(bracket.incomeThreshold)) {
-      return D(bracket.rate);
-    }
-  }
-  return ZERO;
-}
-function getLowerSurchargeRate(currentRate, brackets) {
-  const sortedByThreshold = [...brackets].sort((a, b) => a.incomeThreshold - b.incomeThreshold);
-  for (let i = sortedByThreshold.length - 1; i >= 0; i--) {
-    if (D(sortedByThreshold[i].rate).eq(currentRate)) {
-      if (i > 0) {
-        return {
-          rate: D(sortedByThreshold[i - 1].rate),
-          threshold: D(sortedByThreshold[i].incomeThreshold)
-        };
-      } else {
-        return {
-          rate: ZERO,
-          threshold: D(sortedByThreshold[i].incomeThreshold)
-        };
-      }
-    }
-  }
-  return { rate: ZERO, threshold: ZERO };
-}
-function computeTaxAtIncome(income, regime, ageCategory, slabRules) {
-  const applicableSlabs = slabRules.filter(
-    (s) => s.regime_type === regime && s.age_category === ageCategory
-  );
-  const { tax } = computeSlabTax(income, applicableSlabs);
-  return tax;
-}
-function applySurcharge(taxAfterRebate, taxOnNormalIncome, taxOnSpecialIncome, totalNetTaxableIncome, netTaxableNormalIncome, regime, ageCategory, slabRules, taxOnDeemedIncome115BBE = ZERO) {
-  const warnings = [];
-  if (taxAfterRebate.isZero()) {
-    return {
-      applicableSurchargeRate: ZERO,
-      surchargeOnNormalTax: ZERO,
-      surchargeOnSpecialTax: ZERO,
-      surchargeOnSpecialTaxCapped: ZERO,
-      totalSurchargeBeforeMR: ZERO,
-      marginalReliefOnSurcharge: ZERO,
-      totalSurchargeAfterMR: ZERO,
-      taxAfterSurcharge: ZERO,
-      warnings
-    };
-  }
-  const brackets = regime === RegimeType.OLD ? SURCHARGE_BRACKETS_OLD : SURCHARGE_BRACKETS_NEW;
-  const applicableSurchargeRate = getSurchargeRate(totalNetTaxableIncome, brackets);
-  if (applicableSurchargeRate.isZero()) {
-    return {
-      applicableSurchargeRate: ZERO,
-      surchargeOnNormalTax: ZERO,
-      surchargeOnSpecialTax: ZERO,
-      surchargeOnSpecialTaxCapped: ZERO,
-      totalSurchargeBeforeMR: ZERO,
-      marginalReliefOnSurcharge: ZERO,
-      totalSurchargeAfterMR: ZERO,
-      taxAfterSurcharge: taxAfterRebate,
-      warnings
-    };
-  }
-  const normalTaxPortion = Decimal.min(taxOnNormalIncome, taxAfterRebate);
-  const surchargeOnNormalTax = normalTaxPortion.percent(applicableSurchargeRate);
-  const specialTaxPortion = Decimal.max(taxAfterRebate.sub(normalTaxPortion).sub(taxOnDeemedIncome115BBE), ZERO);
-  const uncappedSpecialSurcharge = specialTaxPortion.percent(applicableSurchargeRate);
-  const cappedRate = Decimal.min(applicableSurchargeRate, D(SPECIAL_INCOME_SURCHARGE_CAP));
-  const cappedSpecialSurcharge = specialTaxPortion.percent(cappedRate);
-  if (applicableSurchargeRate.gt(SPECIAL_INCOME_SURCHARGE_CAP) && specialTaxPortion.isPositive()) {
-    warnings.push(
-      `Surcharge on special income tax (\u20B9${specialTaxPortion.toFixed(0)}) capped at 15% (instead of ${applicableSurchargeRate.toFixed(0)}%) as per statutory provision.`
-    );
-  }
-  const surchargeOn115BBE = taxOnDeemedIncome115BBE.percent(25);
-  const totalSurchargeBeforeMR = surchargeOnNormalTax.add(cappedSpecialSurcharge).add(surchargeOn115BBE);
-  let marginalReliefOnSurcharge = ZERO;
-  const { rate: lowerRate, threshold } = getLowerSurchargeRate(applicableSurchargeRate, brackets);
-  if (threshold.isPositive()) {
-    const excessIncome = totalNetTaxableIncome.sub(threshold);
-    const taxPlusSurchargeActual = taxAfterRebate.add(totalSurchargeBeforeMR);
-    const taxAtThreshold = computeTaxAtIncome(threshold, regime, ageCategory, slabRules);
-    const surchargeAtThreshold = lowerRate.isZero() ? ZERO : taxAtThreshold.percent(lowerRate);
-    const taxPlusSurchargeAtThreshold = taxAtThreshold.add(surchargeAtThreshold);
-    const additionalTaxBurden = taxPlusSurchargeActual.sub(taxPlusSurchargeAtThreshold);
-    if (additionalTaxBurden.gt(excessIncome)) {
-      marginalReliefOnSurcharge = additionalTaxBurden.sub(excessIncome);
-      warnings.push(
-        `Marginal Relief on Surcharge applied: Income exceeds ${threshold.toINR()} threshold by ${excessIncome.toINR()}. Additional tax burden of ${additionalTaxBurden.toINR()} reduced by ${marginalReliefOnSurcharge.toINR()} to cap at excess income.`
-      );
-    }
-  }
-  const totalSurchargeAfterMR = Decimal.max(totalSurchargeBeforeMR.sub(marginalReliefOnSurcharge), ZERO);
-  const taxAfterSurcharge = taxAfterRebate.add(totalSurchargeAfterMR);
-  return {
-    applicableSurchargeRate,
-    surchargeOnNormalTax,
-    surchargeOnSpecialTax: uncappedSpecialSurcharge,
-    surchargeOnSpecialTaxCapped: cappedSpecialSurcharge,
-    totalSurchargeBeforeMR,
-    marginalReliefOnSurcharge,
-    totalSurchargeAfterMR,
-    taxAfterSurcharge,
-    warnings
-  };
-}
-function applyCess(taxAfterSurcharge) {
-  const cessRate = D(HEC_RATE);
-  const cessAmount = taxAfterSurcharge.percent(cessRate);
-  return { cessRate, cessAmount };
-}
-function calculateNonIndividualTax(profile, incomeRecords, deductionRecords) {
-  const entityType = profile.entity_type;
-  const step1 = aggregateIncome(incomeRecords, profile);
-  const totalDeductions = ZERO;
-  const netTaxableNormalIncome = step1.grossNormalIncome;
-  const totalNetTaxableIncome = step1.grossTotalIncome;
-  let baseRate = 30;
-  if (entityType === "DOMESTIC_COMPANY") {
-    const prov = profile.corporate_tax_section || "NORMAL";
-    if (prov === "SEC_115BAA") {
-      baseRate = 22;
-    } else if (prov === "SEC_115BAB") {
-      baseRate = 15;
-    } else {
-      baseRate = profile.company_turnover_under_400cr ? 25 : 30;
-    }
-  } else if (entityType === "FOREIGN_COMPANY") {
-    baseRate = 35;
-  }
-  const taxOnNormalIncome = netTaxableNormalIncome.percent(D(baseRate));
-  const taxOnSTCG111A = step1.incomeBreakdown.stcg111A.percent(D(20));
-  const taxOnLTCG112A = step1.ltcg112ANetTaxable.percent(D(12.5));
-  const taxOnLTCG112 = step1.incomeBreakdown.ltcg112.percent(D(12.5));
-  const taxOnCasualIncome = step1.incomeBreakdown.casualIncome.percent(D(30));
-  const taxOnCryptoVda = (step1.incomeBreakdown.cryptoVda || ZERO).percent(D(30));
-  const taxOnDeemedIncome115BBE = (step1.incomeBreakdown.deemedIncome115BBE || ZERO).percent(D(60));
-  const totalTaxOnSpecialIncome = taxOnSTCG111A.add(taxOnLTCG112A).add(taxOnLTCG112).add(taxOnCasualIncome).add(taxOnCryptoVda).add(taxOnDeemedIncome115BBE);
-  const totalComputedTax = taxOnNormalIncome.add(totalTaxOnSpecialIncome);
-  const rebate87AAmount = ZERO;
-  const taxAfterRebate = totalComputedTax;
-  let applicableSurchargeRate = ZERO;
-  let surchargeAmount = ZERO;
-  let marginalReliefOnSurcharge = ZERO;
-  const incomeVal = totalNetTaxableIncome.toNumber();
-  if (entityType === "PARTNERSHIP_FIRM" || entityType === "LLP") {
-    if (incomeVal > 1e7) {
-      applicableSurchargeRate = D(12);
-      const grossSurcharge = taxAfterRebate.percent(D(12));
-      const thresholdVal = 1e7;
-      const taxAtThreshold = D(thresholdVal).percent(D(baseRate));
-      const limitVal = taxAtThreshold.add(totalNetTaxableIncome.sub(D(thresholdVal)));
-      const actualTotal = taxAfterRebate.add(grossSurcharge);
-      if (actualTotal.gt(limitVal)) {
-        marginalReliefOnSurcharge = actualTotal.sub(limitVal);
-        surchargeAmount = Decimal.max(ZERO, grossSurcharge.sub(marginalReliefOnSurcharge));
-      } else {
-        surchargeAmount = grossSurcharge;
-      }
-    }
-  } else if (entityType === "DOMESTIC_COMPANY") {
-    const prov = profile.corporate_tax_section || "NORMAL";
-    if (prov === "SEC_115BAA" || prov === "SEC_115BAB") {
-      applicableSurchargeRate = D(10);
-      surchargeAmount = taxAfterRebate.percent(D(10));
-    } else {
-      if (incomeVal > 1e8) {
-        applicableSurchargeRate = D(12);
-        const grossSurcharge = taxAfterRebate.percent(D(12));
-        const thresholdVal = 1e8;
-        const taxAtThreshold = D(thresholdVal).percent(D(baseRate));
-        const surchargeAtThreshold = taxAtThreshold.percent(D(7));
-        const limitVal = taxAtThreshold.add(surchargeAtThreshold).add(totalNetTaxableIncome.sub(D(thresholdVal)));
-        const actualTotal = taxAfterRebate.add(grossSurcharge);
-        if (actualTotal.gt(limitVal)) {
-          marginalReliefOnSurcharge = actualTotal.sub(limitVal);
-          surchargeAmount = Decimal.max(ZERO, grossSurcharge.sub(marginalReliefOnSurcharge));
-        } else {
-          surchargeAmount = grossSurcharge;
-        }
-      } else if (incomeVal > 1e7) {
-        applicableSurchargeRate = D(7);
-        const grossSurcharge = taxAfterRebate.percent(D(7));
-        const thresholdVal = 1e7;
-        const taxAtThreshold = D(thresholdVal).percent(D(baseRate));
-        const limitVal = taxAtThreshold.add(totalNetTaxableIncome.sub(D(thresholdVal)));
-        const actualTotal = taxAfterRebate.add(grossSurcharge);
-        if (actualTotal.gt(limitVal)) {
-          marginalReliefOnSurcharge = actualTotal.sub(limitVal);
-          surchargeAmount = Decimal.max(ZERO, grossSurcharge.sub(marginalReliefOnSurcharge));
-        } else {
-          surchargeAmount = grossSurcharge;
-        }
-      }
-    }
-  } else if (entityType === "FOREIGN_COMPANY") {
-    if (incomeVal > 1e8) {
-      applicableSurchargeRate = D(5);
-      const grossSurcharge = taxAfterRebate.percent(D(5));
-      const thresholdVal = 1e8;
-      const taxAtThreshold = D(thresholdVal).percent(D(baseRate));
-      const surchargeAtThreshold = taxAtThreshold.percent(D(2));
-      const limitVal = taxAtThreshold.add(surchargeAtThreshold).add(totalNetTaxableIncome.sub(D(thresholdVal)));
-      const actualTotal = taxAfterRebate.add(grossSurcharge);
-      if (actualTotal.gt(limitVal)) {
-        marginalReliefOnSurcharge = actualTotal.sub(limitVal);
-        surchargeAmount = Decimal.max(ZERO, grossSurcharge.sub(marginalReliefOnSurcharge));
-      } else {
-        surchargeAmount = grossSurcharge;
-      }
-    } else if (incomeVal > 1e7) {
-      applicableSurchargeRate = D(2);
-      const grossSurcharge = taxAfterRebate.percent(D(2));
-      const thresholdVal = 1e7;
-      const taxAtThreshold = D(thresholdVal).percent(D(baseRate));
-      const limitVal = taxAtThreshold.add(totalNetTaxableIncome.sub(D(thresholdVal)));
-      const actualTotal = taxAfterRebate.add(grossSurcharge);
-      if (actualTotal.gt(limitVal)) {
-        marginalReliefOnSurcharge = actualTotal.sub(limitVal);
-        surchargeAmount = Decimal.max(ZERO, grossSurcharge.sub(marginalReliefOnSurcharge));
-      } else {
-        surchargeAmount = grossSurcharge;
-      }
-    }
-  }
-  if (step1.incomeBreakdown.deemedIncome115BBE && step1.incomeBreakdown.deemedIncome115BBE.gt(0)) {
-    const taxOnDeemedIncome115BBE2 = step1.incomeBreakdown.deemedIncome115BBE.percent(D(60));
-    const additional115BBESurcharge = taxOnDeemedIncome115BBE2.percent(D(25));
-    const previouslyAppliedSC = taxOnDeemedIncome115BBE2.percent(applicableSurchargeRate);
-    surchargeAmount = surchargeAmount.sub(previouslyAppliedSC).add(additional115BBESurcharge);
-  }
-  const taxAfterSurcharge = taxAfterRebate.add(surchargeAmount);
-  const cessAmount = taxAfterSurcharge.percent(D(4));
-  const totalTaxLiability = taxAfterSurcharge.add(cessAmount).roundToInt();
-  const effectiveTaxRate = totalNetTaxableIncome.isZero() ? ZERO : totalTaxLiability.div(totalNetTaxableIncome).mul(100);
-  const companyTypeStr = entityType === "DOMESTIC_COMPANY" ? "Domestic Corporate" : entityType === "FOREIGN_COMPANY" ? "Foreign Corporate" : "Partnership/LLP";
-  const computationNotes = [
-    {
-      section: entityType === "DOMESTIC_COMPANY" ? `u/s 115BAA/115BAB/Normal` : entityType === "FOREIGN_COMPANY" ? "Foreign Company Rate" : `FIRM/LLP Flat Rate`,
-      rationale: `${companyTypeStr} tax computed at a flat rate of ${baseRate}% on net taxable income.`,
-      lineItem: "Flat Rate Taxation",
-      applicableSection: entityType === "DOMESTIC_COMPANY" || entityType === "FOREIGN_COMPANY" ? "Corporate Tax" : "Flat Tax",
-      regime: "Both",
-      rationaleString: `${companyTypeStr} tax computed at a flat rate of ${baseRate}% on net taxable income.`
-    }
-  ];
-  if (surchargeAmount.gt(0)) {
-    computationNotes.push({
-      section: "Surcharge",
-      rationale: `Surcharge applied at ${applicableSurchargeRate}% as total income exceeds the threshold.`,
-      lineItem: "Surcharge",
-      applicableSection: "Surcharge",
-      regime: "Both",
-      rationaleString: `Surcharge applied at ${applicableSurchargeRate}% as total income exceeds the threshold.`
-    });
-  }
-  if (marginalReliefOnSurcharge.gt(0)) {
-    computationNotes.push({
-      section: "Marginal Relief",
-      rationale: `Marginal relief of \u20B9${new Intl.NumberFormat("en-IN").format(marginalReliefOnSurcharge.toNumber())} applied to restrict tax increase.`,
-      lineItem: "Marginal Relief",
-      applicableSection: "Marginal Relief",
-      regime: "Both",
-      rationaleString: `Marginal relief of \u20B9${new Intl.NumberFormat("en-IN").format(marginalReliefOnSurcharge.toNumber())} applied to restrict tax increase.`
-    });
-  }
-  const slabBreakdown = [
-    {
-      slabRange: `Flat Rate Tax (${baseRate}%)`,
-      ratePercentage: baseRate,
-      taxableAmountInSlab: totalNetTaxableIncome.toNumber(),
-      taxGenerated: taxOnNormalIncome.toNumber()
-    }
-  ];
-  const surchargeDetails = {
-    baseTaxAmount: taxAfterRebate.toNumber(),
-    appliedRate: applicableSurchargeRate.toNumber(),
-    grossSurcharge: taxAfterRebate.percent(applicableSurchargeRate).toNumber(),
-    marginalReliefSubtracted: marginalReliefOnSurcharge.toNumber(),
-    netSurcharge: surchargeAmount.toNumber()
-  };
-  const cessDetails = {
-    taxPlusSurcharge: taxAfterSurcharge.toNumber(),
-    ratePercentage: 4,
-    cessAmount: cessAmount.toNumber()
-  };
-  const calculationSheet = {
-    slabBreakdown,
-    surchargeDetails,
-    cessDetails
-  };
-  return {
-    profileId: profile.profile_id,
-    financialYear: profile.financial_year,
-    assessmentYear: profile.assessment_year,
-    regimeType: RegimeType.NEW,
-    ageCategory: AgeCategory.NORMAL,
-    standardDeductionAmount: step1.standardDeductionAmount,
-    incomeBreakdown: step1.incomeBreakdown,
-    grossTotalIncome: step1.grossTotalIncome,
-    grossNormalIncome: step1.grossNormalIncome,
-    totalSpecialIncome: step1.totalSpecialIncome,
-    ltcg112AExemption: step1.ltcg112AExemption,
-    ltcg112ANetTaxable: step1.ltcg112ANetTaxable,
-    deductionBreakdown: [],
-    totalDeductions,
-    netTaxableNormalIncome,
-    slabComputationDetails: [],
-    taxOnNormalIncome,
-    taxOnSTCG111A,
-    taxOnLTCG112A,
-    taxOnLTCG112,
-    taxOnCasualIncome,
-    taxOnCryptoVda,
-    totalTaxOnSpecialIncome,
-    totalComputedTax,
-    totalNetTaxableIncome,
-    rebate87AEligible: false,
-    rebate87AAmount,
-    marginalRelief87A: ZERO,
-    taxAfterRebate,
-    applicableSurchargeRate,
-    surchargeOnNormalTax: surchargeAmount,
-    surchargeOnSpecialTax: ZERO,
-    surchargeOnSpecialTaxCapped: ZERO,
-    totalSurchargeBeforeMR: taxAfterRebate.percent(applicableSurchargeRate),
-    marginalReliefOnSurcharge,
-    totalSurchargeAfterMR: surchargeAmount,
-    surchargeAmount,
-    taxAfterSurcharge,
-    cessRate: D(4),
-    cessAmount,
-    totalTaxLiability,
-    effectiveTaxRate,
-    computedAt: (/* @__PURE__ */ new Date()).toISOString(),
-    engineVersion: "1.0.0",
-    warnings: step1.warnings,
-    computationNotes,
-    calculationSheet
-  };
-}
-function calculateTaxLiability(profile, incomeRecords, deductionRecords, slabRules) {
-  const allWarnings = [];
-  const entityType = profile.entity_type || "INDIVIDUAL";
-  if (entityType !== "INDIVIDUAL" && entityType !== "HUF" && entityType !== "AOP_BOI") {
-    return calculateNonIndividualTax(profile, incomeRecords, deductionRecords);
-  }
-  const regime = profile.opted_for_new_regime ? RegimeType.NEW : RegimeType.OLD;
-  const ageForResolution = entityType === "HUF" || entityType === "AOP_BOI" ? 35 : profile.age;
-  const ageCategory = resolveAgeCategory(ageForResolution);
-  const rules = slabRules || getAllTaxBracketRules(profile.financial_year);
-  const step1 = aggregateIncome(incomeRecords, profile, regime);
-  allWarnings.push(...step1.warnings);
-  const filteredDeductions = deductionRecords.filter((d) => d.section_code !== "16ia");
-  const step2 = applyDeductions(filteredDeductions, step1.grossNormalIncome, regime);
-  allWarnings.push(...step2.warnings);
-  const incomes = incomeRecords;
-  const netTaxableIncome = step2.netTaxableNormalIncome.toNumber() + step1.incomeBreakdown.stcg111A.toNumber() + step1.incomeBreakdown.ltcg112A.toNumber() + step1.incomeBreakdown.ltcg112.toNumber() + step1.incomeBreakdown.casualIncome.toNumber() + (step1.incomeBreakdown.cryptoVda ? step1.incomeBreakdown.cryptoVda.toNumber() : 0) + (step1.incomeBreakdown.deemedIncome115BBE ? step1.incomeBreakdown.deemedIncome115BBE.toNumber() : 0);
-  let specialIncomeTotal = 0;
-  let taxOnSpecialIncome = 0;
-  const ltcg112_amount = step1.incomeBreakdown.ltcg112.toNumber();
-  const stcg111a_amount = step1.incomeBreakdown.stcg111A.toNumber();
-  const casual_income_amount = step1.incomeBreakdown.casualIncome.toNumber();
-  const crypto_vda_amount = step1.incomeBreakdown.cryptoVda ? step1.incomeBreakdown.cryptoVda.toNumber() : 0;
-  const agricultural_income_amount = step1.incomeBreakdown.agriculturalIncome ? step1.incomeBreakdown.agriculturalIncome.toNumber() : 0;
-  const deemed_income_115bbe_amount = step1.incomeBreakdown.deemedIncome115BBE ? step1.incomeBreakdown.deemedIncome115BBE.toNumber() : 0;
-  const ltcg112a_amount = step1.incomeBreakdown.ltcg112A.toNumber();
-  specialIncomeTotal = ltcg112a_amount + ltcg112_amount + stcg111a_amount + casual_income_amount + crypto_vda_amount + deemed_income_115bbe_amount;
-  const normalIncomeBase = Math.max(0, netTaxableIncome - specialIncomeTotal);
-  const applicableSlabs = rules.filter(
-    (s) => s.regime_type === regime && s.age_category === ageCategory
-  );
-  let taxOnNormalIncomeDecimal = ZERO;
-  let slabDetails = [];
-  const basicExemptionSlab = applicableSlabs.find((s) => s.lower_limit === 0);
-  const basicExemption = basicExemptionSlab ? basicExemptionSlab.upper_limit : 0;
-  if (agricultural_income_amount > 5e3 && normalIncomeBase > basicExemption) {
-    const step1Tax = computeSlabTax(D(normalIncomeBase + agricultural_income_amount), applicableSlabs).tax;
-    const step2Tax = computeSlabTax(D(basicExemption + agricultural_income_amount), applicableSlabs).tax;
-    taxOnNormalIncomeDecimal = Decimal.max(step1Tax.sub(step2Tax), ZERO);
-    slabDetails = computeSlabTax(D(normalIncomeBase), applicableSlabs).details;
-  } else {
-    const res = computeSlabTax(D(normalIncomeBase), applicableSlabs);
-    taxOnNormalIncomeDecimal = res.tax;
-    slabDetails = res.details;
-  }
-  const taxOnNormalIncome = taxOnNormalIncomeDecimal.toNumber();
-  const resStatus = String(profile.residential_status || "ROR");
-  const isResident = resStatus !== "NR" && resStatus !== "NON_RESIDENT";
-  let exemptionShortfall = isResident ? Math.max(0, basicExemption - normalIncomeBase) : 0;
-  let taxableLtcg112 = ltcg112_amount;
-  if (exemptionShortfall > 0 && taxableLtcg112 > 0) {
-    const offset112 = Math.min(exemptionShortfall, taxableLtcg112);
-    taxableLtcg112 -= offset112;
-    exemptionShortfall -= offset112;
-  }
-  let taxableLtcg112a = Math.max(0, ltcg112a_amount - 125e3);
-  if (exemptionShortfall > 0 && taxableLtcg112a > 0) {
-    const offset112a = Math.min(exemptionShortfall, taxableLtcg112a);
-    taxableLtcg112a -= offset112a;
-    exemptionShortfall -= offset112a;
-  }
-  let taxableStcg111a = stcg111a_amount;
-  if (exemptionShortfall > 0 && taxableStcg111a > 0) {
-    const offset111a = Math.min(exemptionShortfall, taxableStcg111a);
-    taxableStcg111a -= offset111a;
-    exemptionShortfall -= offset111a;
-  }
-  taxOnSpecialIncome += taxableLtcg112a * 0.125;
-  taxOnSpecialIncome += taxableLtcg112 * 0.125;
-  taxOnSpecialIncome += taxableStcg111a * 0.2;
-  taxOnSpecialIncome += casual_income_amount * 0.3;
-  taxOnSpecialIncome += crypto_vda_amount * 0.3;
-  taxOnSpecialIncome += deemed_income_115bbe_amount * 0.6;
-  const totalComputedTax = D(taxOnNormalIncome).add(D(taxOnSpecialIncome));
-  const step3 = {
-    slabDetails,
-    taxOnNormalIncome: D(taxOnNormalIncome),
-    taxOnSTCG111A: D(taxableStcg111a * 0.2),
-    taxOnLTCG112A: D(taxableLtcg112a * 0.125),
-    taxOnLTCG112: D(taxableLtcg112 * 0.125),
-    taxOnCasualIncome: D(casual_income_amount * 0.3),
-    taxOnCryptoVda: D(crypto_vda_amount * 0.3),
-    taxOnDeemedIncome115BBE: D(deemed_income_115bbe_amount * 0.6),
-    totalTaxOnSpecialIncome: D(taxOnSpecialIncome),
-    totalComputedTax
-  };
-  const step4 = applyRebate87A(
-    step3.totalComputedTax,
-    step3.taxOnLTCG112A,
-    step2.netTaxableNormalIncome,
-    step1.totalSpecialIncome,
-    regime,
-    profile.financial_year
-  );
-  allWarnings.push(...step4.warnings);
-  const step5 = applySurcharge(
-    step4.taxAfterRebate,
-    step3.taxOnNormalIncome,
-    step3.totalTaxOnSpecialIncome,
-    step4.totalNetTaxableIncome,
-    step2.netTaxableNormalIncome,
-    regime,
-    ageCategory,
-    rules,
-    step3.taxOnDeemedIncome115BBE || D(0)
-  );
-  allWarnings.push(...step5.warnings);
-  const step6 = applyCess(step5.taxAfterSurcharge);
-  const rawTaxLiability = step5.taxAfterSurcharge.add(step6.cessAmount).toNumber();
-  const totalTaxLiability = D(Math.round(rawTaxLiability / 10) * 10);
-  const effectiveTaxRate = step1.grossTotalIncome.isZero() ? ZERO : totalTaxLiability.div(step1.grossTotalIncome).mul(100);
-  const computationNotes = [];
-  const hasSalary = incomeRecords.some((r) => r.income_type === IncomeType.SALARY && r.gross_amount > 0);
-  if (hasSalary) {
-    const amtStr = regime === RegimeType.NEW ? "\u20B975,000" : "\u20B950,000";
-    computationNotes.push({
-      section: "u/s 16(ia)",
-      rationale: `Standard deduction of ${amtStr} applied against salary income under ${regime} regime.`,
-      lineItem: "Salary Standard Deduction",
-      applicableSection: "u/s 16(ia)",
-      regime: regime === RegimeType.NEW ? "New" : "Old",
-      rationaleString: `Standard deduction of ${amtStr} applied against salary income under ${regime} regime.`
-    });
-  }
-  const hasOldRegimeDeductions = deductionRecords.some(
-    (d) => ["80C", "80D", "80CCD1B", "80TTA", "80TTB"].includes(d.section_code) && d.claimed_amount > 0
-  );
-  if (regime === RegimeType.NEW && hasOldRegimeDeductions) {
-    computationNotes.push({
-      section: "Chapter VI-A",
-      rationale: "Deductions under 80C, 80D, etc., have been ignored as they are not allowable under the New Tax Regime (Section 115BAC).",
-      lineItem: "Chapter VI-A Deductions",
-      applicableSection: "Chapter VI-A",
-      regime: "New",
-      rationaleString: "Deductions under 80C, 80D, etc., have been ignored as they are not allowable under the New Tax Regime (Section 115BAC)."
-    });
-  }
-  const record80C = deductionRecords.find((d) => d.section_code === "80C");
-  if (record80C && regime === RegimeType.OLD) {
-    const allowed80C = step2.deductionBreakdown.find((b) => b.sectionCode === "80C")?.allowed || ZERO;
-    const claimed80C = D(record80C.claimed_amount);
-    if (claimed80C.gt(15e4)) {
-      computationNotes.push({
-        section: "u/s 80C",
-        rationale: "Deduction claimed under Section 80C has been restricted to the maximum statutory threshold of \u20B91,50,000 as per provisions of Section 80CCE.",
-        lineItem: "Section 80C Deduction",
-        applicableSection: "u/s 80C",
-        regime: "Old",
-        rationaleString: "Deduction claimed under Section 80C has been restricted to the maximum statutory threshold of \u20B91,50,000 as per provisions of Section 80CCE."
-      });
-    } else {
-      const fmt80C = new Intl.NumberFormat("en-IN").format(allowed80C.toNumber());
-      computationNotes.push({
-        section: "u/s 80C",
-        rationale: `Deduction u/s 80C of \u20B9${fmt80C} is fully allowed based on eligible tax-saving investments.`,
-        lineItem: "Section 80C Deduction",
-        applicableSection: "u/s 80C",
-        regime: "Old",
-        rationaleString: `Deduction u/s 80C of \u20B9${fmt80C} is fully allowed based on eligible tax-saving investments.`
-      });
-    }
-  }
-  const hpInterestRecord = deductionRecords.find((d) => d.section_code === "24b");
-  if (hpInterestRecord) {
-    if (regime === RegimeType.NEW) {
-      computationNotes.push({
-        section: "u/s 24(b)",
-        rationale: "Interest on self-occupied property u/s 24(b) is set to zero as set-off of house property loss is disallowed under Section 115BAC.",
-        lineItem: "House Property Interest",
-        applicableSection: "u/s 24(b)",
-        regime: "New",
-        rationaleString: "Interest on self-occupied property u/s 24(b) is set to zero as set-off of house property loss is disallowed under Section 115BAC."
-      });
-    } else {
-      computationNotes.push({
-        section: "u/s 24(b)",
-        rationale: "Interest deduction of up to \u20B92,00,000 is allowed on self-occupied property u/s 24(b) under the Old Tax Regime.",
-        lineItem: "House Property Interest",
-        applicableSection: "u/s 24(b)",
-        regime: "Old",
-        rationaleString: "Interest deduction of up to \u20B92,00,000 is allowed on self-occupied property u/s 24(b) under the Old Tax Regime."
-      });
-    }
-  }
-  const record80D = deductionRecords.find((d) => d.section_code === "80D");
-  if (record80D && regime === RegimeType.OLD) {
-    const allowed80D = step2.deductionBreakdown.find((b) => b.sectionCode === "80D")?.allowed || ZERO;
-    const fmt80D = new Intl.NumberFormat("en-IN").format(allowed80D.toNumber());
-    computationNotes.push({
-      section: "u/s 80D",
-      rationale: `Health insurance premium deduction of \u20B9${fmt80D} allowed under the Old Tax Regime.`,
-      lineItem: "Section 80D Health Insurance",
-      applicableSection: "u/s 80D",
-      regime: "Old",
-      rationaleString: `Health insurance premium deduction of \u20B9${fmt80D} allowed under the Old Tax Regime.`
-    });
-  }
-  if (step4.rebate87AAmount.gt(0)) {
-    const rebateAmount = new Intl.NumberFormat("en-IN").format(step4.rebate87AAmount.toNumber());
-    computationNotes.push({
-      section: "u/s 87A",
-      rationale: `Tax rebate of \u20B9${rebateAmount} applied as total taxable income falls within the allowable limit.`,
-      lineItem: "Rebate u/s 87A",
-      applicableSection: "u/s 87A",
-      regime: regime === RegimeType.NEW ? "New" : "Old",
-      rationaleString: `Tax rebate of \u20B9${rebateAmount} applied as total taxable income falls within the allowable limit.`
-    });
-  }
-  if (step5.totalSurchargeAfterMR.gt(0)) {
-    computationNotes.push({
-      section: "Surcharge",
-      rationale: "Surcharge applied at applicable rates because total income exceeds the statutory threshold.",
-      lineItem: "Surcharge Application",
-      applicableSection: "Surcharge",
-      regime: regime === RegimeType.NEW ? "New" : "Old",
-      rationaleString: "Surcharge applied at applicable rates because total income exceeds the statutory threshold."
-    });
-  }
-  if (step5.marginalReliefOnSurcharge.gt(0)) {
-    const reliefAmount = new Intl.NumberFormat("en-IN").format(step5.marginalReliefOnSurcharge.toNumber());
-    computationNotes.push({
-      section: "Marginal Relief",
-      rationale: `Marginal relief of \u20B9${reliefAmount} applied to restrict the tax increase to the incremental income above the threshold.`,
-      lineItem: "Surcharge Marginal Relief",
-      applicableSection: "Marginal Relief",
-      regime: regime === RegimeType.NEW ? "New" : "Old",
-      rationaleString: `Marginal relief of \u20B9${reliefAmount} applied to restrict the tax increase to the incremental income above the threshold.`
-    });
-  }
-  if (step1.incomeBreakdown.stcg111A.gt(0)) {
-    computationNotes.push({
-      section: "Sec 111A",
-      rationale: "STCG on listed equity shares is taxed at a flat rate of 20% u/s 111A, without any progressive slab benefits.",
-      lineItem: "Short-Term Capital Gains",
-      applicableSection: "Sec 111A",
-      regime: "Both",
-      rationaleString: "STCG on listed equity shares is taxed at a flat rate of 20% u/s 111A, without any progressive slab benefits."
-    });
-  }
-  if (step1.incomeBreakdown.ltcg112A.gt(0)) {
-    computationNotes.push({
-      section: "Sec 112A",
-      rationale: "LTCG on listed equity shares is exempt up to \u20B91.25 Lakhs, with the excess taxed at a flat rate of 12.5% u/s 112A.",
-      lineItem: "Long-Term Capital Gains",
-      applicableSection: "Sec 112A",
-      regime: "Both",
-      rationaleString: "LTCG on listed equity shares is exempt up to \u20B91.25 Lakhs, with the excess taxed at a flat rate of 12.5% u/s 112A."
-    });
-  }
-  if (step1.incomeBreakdown.casualIncome.gt(0)) {
-    computationNotes.push({
-      section: "Sec 115BB",
-      rationale: "Winnings from lottery/gambling/crypto are taxed at a flat 30% u/s 115BB/115BBH. No deductions or slab exemptions are allowed against this income.",
-      lineItem: "Casual Income",
-      applicableSection: "Sec 115BB",
-      regime: "Both",
-      rationaleString: "Winnings from lottery/gambling/crypto are taxed at a flat 30% u/s 115BB/115BBH. No deductions or slab exemptions are allowed against this income."
-    });
-  }
-  const slabBreakdown = step3.slabDetails.map((detail) => {
-    const isInfinity = detail.upperLimit.gt(1e11);
-    const range = isInfinity ? `\u20B9${new Intl.NumberFormat("en-IN").format(detail.lowerLimit.toNumber())}+` : `\u20B9${new Intl.NumberFormat("en-IN").format(detail.lowerLimit.toNumber())} - \u20B9${new Intl.NumberFormat("en-IN").format(detail.upperLimit.toNumber())}`;
-    return {
-      slabRange: range,
-      ratePercentage: detail.rate.toNumber(),
-      taxableAmountInSlab: detail.taxableInSlab.toNumber(),
-      taxGenerated: detail.taxInSlab.toNumber()
-    };
-  });
-  if (step1.incomeBreakdown.stcg111A.gt(0)) {
-    slabBreakdown.push({
-      slabRange: "STCG u/s 111A (Listed Shares)",
-      ratePercentage: 20,
-      taxableAmountInSlab: step1.incomeBreakdown.stcg111A.toNumber(),
-      taxGenerated: step3.taxOnSTCG111A.toNumber()
-    });
-  }
-  if (step1.incomeBreakdown.ltcg112A.gt(0)) {
-    const exemption = 125e3;
-    const taxableAmt = Math.max(step1.incomeBreakdown.ltcg112A.toNumber() - exemption, 0);
-    slabBreakdown.push({
-      slabRange: "LTCG u/s 112A (excl. \u20B91.25L)",
-      ratePercentage: 12.5,
-      taxableAmountInSlab: taxableAmt,
-      taxGenerated: step3.taxOnLTCG112A.toNumber()
-    });
-  }
-  if (step1.incomeBreakdown.ltcg112.gt(0)) {
-    slabBreakdown.push({
-      slabRange: "LTCG u/s 112 (Other Assets)",
-      ratePercentage: 12.5,
-      taxableAmountInSlab: step1.incomeBreakdown.ltcg112.toNumber(),
-      taxGenerated: step3.taxOnLTCG112.toNumber()
-    });
-  }
-  if (step1.incomeBreakdown.casualIncome.gt(0)) {
-    slabBreakdown.push({
-      slabRange: "Casual Winnings u/s 115BB",
-      ratePercentage: 30,
-      taxableAmountInSlab: step1.incomeBreakdown.casualIncome.toNumber(),
-      taxGenerated: step3.taxOnCasualIncome.toNumber()
-    });
-  }
-  if (step1.incomeBreakdown.cryptoVda && step1.incomeBreakdown.cryptoVda.gt(0)) {
-    slabBreakdown.push({
-      slabRange: "Crypto / VDA u/s 115BBH",
-      ratePercentage: 30,
-      taxableAmountInSlab: step1.incomeBreakdown.cryptoVda.toNumber(),
-      taxGenerated: (step3.taxOnCryptoVda || ZERO).toNumber()
-    });
-  }
-  const surchargeDetails = {
-    baseTaxAmount: step4.taxAfterRebate.toNumber(),
-    appliedRate: step5.applicableSurchargeRate.toNumber(),
-    grossSurcharge: step5.totalSurchargeBeforeMR.toNumber(),
-    marginalReliefSubtracted: step5.marginalReliefOnSurcharge.toNumber(),
-    netSurcharge: step5.totalSurchargeAfterMR.toNumber()
-  };
-  const cessDetails = {
-    taxPlusSurcharge: step5.taxAfterSurcharge.toNumber(),
-    ratePercentage: step6.cessRate.toNumber(),
-    cessAmount: step6.cessAmount.toNumber()
-  };
-  const calculationSheet = {
-    slabBreakdown,
-    surchargeDetails,
-    cessDetails
-  };
-  const assessment = {
-    // Profile
-    profileId: profile.profile_id,
-    financialYear: profile.financial_year,
-    assessmentYear: profile.assessment_year,
-    regimeType: regime,
-    ageCategory,
-    // Step 1
-    standardDeductionAmount: step1.standardDeductionAmount,
-    incomeBreakdown: step1.incomeBreakdown,
-    grossTotalIncome: step1.grossTotalIncome,
-    grossNormalIncome: step1.grossNormalIncome,
-    totalSpecialIncome: step1.totalSpecialIncome,
-    ltcg112AExemption: step1.ltcg112AExemption,
-    ltcg112ANetTaxable: step1.ltcg112ANetTaxable,
-    // Step 2
-    deductionBreakdown: step2.deductionBreakdown,
-    totalDeductions: step2.totalDeductions,
-    netTaxableNormalIncome: step2.netTaxableNormalIncome,
-    // Step 3
-    slabComputationDetails: step3.slabDetails,
-    taxOnNormalIncome: step3.taxOnNormalIncome,
-    taxOnSTCG111A: step3.taxOnSTCG111A,
-    taxOnLTCG112A: step3.taxOnLTCG112A,
-    taxOnLTCG112: step3.taxOnLTCG112,
-    taxOnCasualIncome: step3.taxOnCasualIncome,
-    taxOnCryptoVda: step3.taxOnCryptoVda,
-    taxOnDeemedIncome115BBE: step3.taxOnDeemedIncome115BBE,
-    totalTaxOnSpecialIncome: step3.totalTaxOnSpecialIncome,
-    totalComputedTax: step3.totalComputedTax,
-    // Step 4
-    totalNetTaxableIncome: step4.totalNetTaxableIncome,
-    rebate87AEligible: step4.rebate87AEligible,
-    rebate87AAmount: step4.rebate87AAmount,
-    marginalRelief87A: step4.marginalRelief87A,
-    taxAfterRebate: step4.taxAfterRebate,
-    // Step 5
-    applicableSurchargeRate: step5.applicableSurchargeRate,
-    surchargeOnNormalTax: step5.surchargeOnNormalTax,
-    surchargeOnSpecialTax: step5.surchargeOnSpecialTax,
-    surchargeOnSpecialTaxCapped: step5.surchargeOnSpecialTaxCapped,
-    totalSurchargeBeforeMR: step5.totalSurchargeBeforeMR,
-    marginalReliefOnSurcharge: step5.marginalReliefOnSurcharge,
-    totalSurchargeAfterMR: step5.totalSurchargeAfterMR,
-    surchargeAmount: step5.totalSurchargeAfterMR,
-    taxAfterSurcharge: step5.taxAfterSurcharge,
-    // Step 6
-    cessRate: step6.cessRate,
-    cessAmount: step6.cessAmount,
-    // Final
-    totalTaxLiability,
-    effectiveTaxRate,
-    // Metadata
-    computedAt: (/* @__PURE__ */ new Date()).toISOString(),
-    engineVersion: ENGINE_VERSION,
-    warnings: allWarnings,
-    computationNotes,
-    calculationSheet
-  };
-  return assessment;
-}
-function compareRegimes(profile, incomeRecords, deductionRecords) {
-  const entityType = profile.entity_type || "INDIVIDUAL";
-  if (entityType !== "INDIVIDUAL" && entityType !== "HUF" && entityType !== "AOP_BOI") {
-    const assessment = calculateNonIndividualTax(profile, incomeRecords, deductionRecords);
-    return {
-      oldRegimeAssessment: assessment,
-      newRegimeAssessment: assessment,
-      recommendation: "NEW",
-      savings: ZERO
-    };
-  }
-  const oldProfile = { ...profile, opted_for_new_regime: false };
-  const newProfile = { ...profile, opted_for_new_regime: true };
-  const oldAssessment = calculateTaxLiability(oldProfile, incomeRecords, deductionRecords);
-  const newAssessment = calculateTaxLiability(newProfile, incomeRecords, deductionRecords);
-  const oldTax = oldAssessment.totalTaxLiability;
-  const newTax = newAssessment.totalTaxLiability;
-  const recommendation = newTax.lte(oldTax) ? "NEW" : "OLD";
-  const savings = oldTax.gt(newTax) ? oldTax.sub(newTax) : newTax.sub(oldTax);
-  return {
-    oldRegimeAssessment: oldAssessment,
-    newRegimeAssessment: newAssessment,
-    recommendation,
-    savings
-  };
-}
-var INTERNAL_PRECISION, SCALE, Decimal, ZERO, IncomeType, RegimeType, AgeCategory, ruleId, DEDUCTION_LIMITS, SURCHARGE_BRACKETS_OLD, SURCHARGE_BRACKETS_NEW, SPECIAL_INCOME_SURCHARGE_CAP, REBATE_87A_NEW, REBATE_87A_OLD, SPECIAL_RATES, HEC_RATE, AGGREGATE_CAPS, ENGINE_VERSION;
-var init_incomeTaxEngine = __esm({
-  "src/server_lib/incomeTaxEngine.js"() {
-    INTERNAL_PRECISION = 4;
-    SCALE = BigInt(10 ** INTERNAL_PRECISION);
-    Decimal = class _Decimal {
-      /** @internal Scaled BigInt value (actual × 10^INTERNAL_PRECISION) */
-      _value;
-      constructor(value) {
-        if (value instanceof _Decimal) {
-          this._value = value._value;
-        } else if (typeof value === "bigint") {
-          this._value = value;
-        } else {
-          this._value = toBigInt(value);
-        }
-      }
-      // ── Factory ──────────────────────────────────────────────
-      /** Create from a raw scaled BigInt (internal use) */
-      static _fromRaw(raw) {
-        const d = Object.create(_Decimal.prototype);
-        d._value = raw;
-        return d;
-      }
-      static ZERO = _Decimal._fromRaw(0n);
-      // ── Arithmetic ───────────────────────────────────────────
-      add(other) {
-        const o = other instanceof _Decimal ? other._value : toBigInt(other);
-        return _Decimal._fromRaw(this._value + o);
-      }
-      sub(other) {
-        const o = other instanceof _Decimal ? other._value : toBigInt(other);
-        return _Decimal._fromRaw(this._value - o);
-      }
-      mul(other) {
-        const o = other instanceof _Decimal ? other._value : toBigInt(other);
-        const raw = this._value * o / SCALE;
-        return _Decimal._fromRaw(raw);
-      }
-      div(other) {
-        const o = other instanceof _Decimal ? other._value : toBigInt(other);
-        if (o === 0n) {
-          throw new Error("Decimal division by zero");
-        }
-        const raw = this._value * SCALE / o;
-        return _Decimal._fromRaw(raw);
-      }
-      /** Negate */
-      neg() {
-        return _Decimal._fromRaw(-this._value);
-      }
-      /** Absolute value */
-      abs() {
-        return _Decimal._fromRaw(this._value < 0n ? -this._value : this._value);
-      }
-      /** Returns the percentage: this * (percent / 100) */
-      percent(rate) {
-        return this.mul(rate).div(100);
-      }
-      /** Floor to nearest integer (towards zero) */
-      floor() {
-        const truncated = this._value / SCALE * SCALE;
-        if (this._value < 0n && truncated !== this._value) {
-          return _Decimal._fromRaw(truncated - SCALE);
-        }
-        return _Decimal._fromRaw(truncated);
-      }
-      /** Round to nearest integer */
-      roundToInt() {
-        const half = SCALE / 2n;
-        if (this._value >= 0n) {
-          return _Decimal._fromRaw((this._value + half) / SCALE * SCALE);
-        } else {
-          return _Decimal._fromRaw((this._value - half) / SCALE * SCALE);
-        }
-      }
-      // ── Comparison ───────────────────────────────────────────
-      gt(other) {
-        const o = other instanceof _Decimal ? other._value : toBigInt(other);
-        return this._value > o;
-      }
-      gte(other) {
-        const o = other instanceof _Decimal ? other._value : toBigInt(other);
-        return this._value >= o;
-      }
-      lt(other) {
-        const o = other instanceof _Decimal ? other._value : toBigInt(other);
-        return this._value < o;
-      }
-      lte(other) {
-        const o = other instanceof _Decimal ? other._value : toBigInt(other);
-        return this._value <= o;
-      }
-      eq(other) {
-        const o = other instanceof _Decimal ? other._value : toBigInt(other);
-        return this._value === o;
-      }
-      isZero() {
-        return this._value === 0n;
-      }
-      isNegative() {
-        return this._value < 0n;
-      }
-      isPositive() {
-        return this._value > 0n;
-      }
-      // ── Static helpers ───────────────────────────────────────
-      static max(...values) {
-        let result = values[0];
-        for (let i = 1; i < values.length; i++) {
-          if (values[i]._value > result._value) result = values[i];
-        }
-        return result;
-      }
-      static min(...values) {
-        let result = values[0];
-        for (let i = 1; i < values.length; i++) {
-          if (values[i]._value < result._value) result = values[i];
-        }
-        return result;
-      }
-      /** Clamp value to be at least `floor` (typically 0) */
-      clampMin(floor) {
-        const f = floor instanceof _Decimal ? floor._value : toBigInt(floor);
-        return this._value < f ? _Decimal._fromRaw(f) : this;
-      }
-      // ── Output ───────────────────────────────────────────────
-      toNumber() {
-        const intPart = this._value / SCALE;
-        const fracPart = this._value % SCALE;
-        const sign = this._value < 0n ? -1 : 1;
-        const absInt = intPart < 0n ? -intPart : intPart;
-        const absFrac = fracPart < 0n ? -fracPart : fracPart;
-        return sign * (Number(absInt) + Number(absFrac) / Number(SCALE));
-      }
-      toFixed(decimals = 2) {
-        const negative = this._value < 0n;
-        const abs = negative ? -this._value : this._value;
-        const intPart = abs / SCALE;
-        const fracPart = abs % SCALE;
-        const fracStr = fracPart.toString().padStart(INTERNAL_PRECISION, "0");
-        let outputFrac;
-        if (decimals <= 0) {
-          const roundDigit = parseInt(fracStr[0], 10);
-          const finalInt = roundDigit >= 5 ? intPart + 1n : intPart;
-          const prefix2 = negative ? "-" : "";
-          return `${prefix2}${finalInt}`;
-        } else if (decimals >= INTERNAL_PRECISION) {
-          outputFrac = fracStr.padEnd(decimals, "0");
-        } else {
-          const roundDigit = parseInt(fracStr[decimals], 10);
-          let truncated = fracStr.slice(0, decimals);
-          if (roundDigit >= 5) {
-            const incremented = (parseInt(truncated, 10) + 1).toString().padStart(decimals, "0");
-            if (incremented.length > decimals) {
-              const newInt = intPart + 1n;
-              const prefix2 = negative ? "-" : "";
-              return `${prefix2}${newInt}.${"0".repeat(decimals)}`;
-            }
-            truncated = incremented;
-          }
-          outputFrac = truncated;
-        }
-        const prefix = negative ? "-" : "";
-        if (outputFrac) {
-          return `${prefix}${intPart}.${outputFrac}`;
-        }
-        return `${prefix}${intPart}`;
-      }
-      toString() {
-        return this.toFixed(2);
-      }
-      /** Format as Indian currency string (e.g., "₹12,34,567.00") */
-      toINR() {
-        const num = this.toFixed(2);
-        const [intPart, fracPart] = num.split(".");
-        const negative = intPart.startsWith("-");
-        const absInt = negative ? intPart.slice(1) : intPart;
-        let formatted;
-        if (absInt.length <= 3) {
-          formatted = absInt;
-        } else {
-          const last3 = absInt.slice(-3);
-          const remaining = absInt.slice(0, -3);
-          const groups = [];
-          for (let i = remaining.length; i > 0; i -= 2) {
-            const start = Math.max(0, i - 2);
-            groups.unshift(remaining.slice(start, i));
-          }
-          formatted = groups.join(",") + "," + last3;
-        }
-        const prefix = negative ? "-\u20B9" : "\u20B9";
-        return `${prefix}${formatted}.${fracPart}`;
-      }
-    };
-    ZERO = Decimal.ZERO;
-    IncomeType = {
-      SALARY: "SALARY",
-      HOUSE_PROPERTY: "HOUSE_PROPERTY",
-      BUSINESS: "BUSINESS",
-      CAPITAL_GAINS: "CAPITAL_GAINS",
-      OTHER_SOURCES: "OTHER_SOURCES",
-      STCG_111A: "STCG_111A",
-      LTCG_112A: "LTCG_112A",
-      LTCG_112: "LTCG_112",
-      CASUAL_INCOME: "CASUAL_INCOME",
-      AGRICULTURAL_INCOME: "AGRICULTURAL_INCOME",
-      DEEMED_INCOME_115BBE: "DEEMED_INCOME_115BBE",
-      CRYPTO_VDA: "CRYPTO_VDA"
-    };
-    RegimeType = {
-      OLD: "OLD",
-      NEW: "NEW"
-    };
-    AgeCategory = {
-      NORMAL: "NORMAL",
-      SENIOR: "SENIOR",
-      SUPER_SENIOR: "SUPER_SENIOR"
-    };
-    ruleId = 0;
-    DEDUCTION_LIMITS = [
-      // ── Standard Deduction from Salary (Sec 16(ia)) ──────────
-      {
-        sectionCode: "16ia",
-        maxLimit: 75e3,
-        description: "Standard Deduction from Salary Income",
-        allowedInNewRegime: true,
-        aggregateGroup: null
-      },
-      // ── Section 80C / 80CCC / 80CCD(1) — Aggregate cap ₹1.5L ─
-      {
-        sectionCode: "80C",
-        maxLimit: 15e4,
-        description: "Life Insurance, PPF, ELSS, Tuition Fees, etc.",
-        allowedInNewRegime: false,
-        aggregateGroup: "80C_AGGREGATE"
-      },
-      {
-        sectionCode: "80CCC",
-        maxLimit: 15e4,
-        description: "Pension Fund Contribution",
-        allowedInNewRegime: false,
-        aggregateGroup: "80C_AGGREGATE"
-      },
-      {
-        sectionCode: "80CCD1",
-        maxLimit: 15e4,
-        description: "Employee NPS Contribution (own, within 80C limit)",
-        allowedInNewRegime: false,
-        aggregateGroup: "80C_AGGREGATE"
-      },
-      // ── Section 80CCD(1B) — Additional NPS ₹50,000 ───────────
-      {
-        sectionCode: "80CCD1B",
-        maxLimit: 5e4,
-        description: "Additional NPS Contribution (over 80C limit)",
-        allowedInNewRegime: false,
-        aggregateGroup: null
-      },
-      // ── Section 80CCD(2) — Employer NPS (no cap, 14% of salary) ─
-      {
-        sectionCode: "80CCD2",
-        maxLimit: Infinity,
-        description: "Employer NPS Contribution (up to 14% of salary)",
-        allowedInNewRegime: true,
-        // ✅ Allowed in New Regime
-        aggregateGroup: null
-      },
-      // ── Section 80D — Medical Insurance ───────────────────────
-      {
-        sectionCode: "80D",
-        maxLimit: 1e5,
-        description: "Medical Insurance Premium (self + family + parents)",
-        allowedInNewRegime: false,
-        aggregateGroup: null
-      },
-      // ── Section 80DD — Disabled Dependent ─────────────────────
-      {
-        sectionCode: "80DD",
-        maxLimit: 125e3,
-        description: "Maintenance of Disabled Dependent (\u20B975K/\u20B91.25L)",
-        allowedInNewRegime: false,
-        aggregateGroup: null
-      },
-      // ── Section 80DDB — Medical Treatment ─────────────────────
-      {
-        sectionCode: "80DDB",
-        maxLimit: 1e5,
-        description: "Medical Treatment of Specified Diseases",
-        allowedInNewRegime: false,
-        aggregateGroup: null
-      },
-      // ── Section 80E — Education Loan Interest ─────────────────
-      {
-        sectionCode: "80E",
-        maxLimit: Infinity,
-        description: "Interest on Education Loan (no cap, 8 AYs)",
-        allowedInNewRegime: false,
-        aggregateGroup: null
-      },
-      // ── Section 80EEA — Interest on Housing Loan (Affordable) ─
-      {
-        sectionCode: "80EEA",
-        maxLimit: 15e4,
-        description: "Interest on Housing Loan for Affordable Housing",
-        allowedInNewRegime: false,
-        aggregateGroup: null
-      },
-      // ── Section 80G — Donations ───────────────────────────────
-      {
-        sectionCode: "80G",
-        maxLimit: Infinity,
-        description: "Donations to Charitable Institutions (various limits)",
-        allowedInNewRegime: false,
-        aggregateGroup: null
-      },
-      // ── Section 80GG — Rent Paid (no HRA) ─────────────────────
-      {
-        sectionCode: "80GG",
-        maxLimit: 6e4,
-        description: "Rent Paid (when no HRA received) \u2014 \u20B95,000/month",
-        allowedInNewRegime: false,
-        aggregateGroup: null
-      },
-      // ── Section 80TTA — Savings Interest (non-senior) ─────────
-      {
-        sectionCode: "80TTA",
-        maxLimit: 1e4,
-        description: "Interest on Savings Account (non-senior citizens)",
-        allowedInNewRegime: false,
-        aggregateGroup: null
-      },
-      // ── Section 80TTB — Interest Income (senior citizens) ─────
-      {
-        sectionCode: "80TTB",
-        maxLimit: 5e4,
-        description: "Interest on Deposits (senior citizens only)",
-        allowedInNewRegime: false,
-        aggregateGroup: null
-      },
-      // ── Section 80U — Person with Disability ──────────────────
-      {
-        sectionCode: "80U",
-        maxLimit: 125e3,
-        description: "Person with Disability (\u20B975K/\u20B91.25L)",
-        allowedInNewRegime: false,
-        aggregateGroup: null
-      },
-      // ── Section 24(b) — Interest on Housing Loan (Self-Occupied) ─
-      {
-        sectionCode: "24b",
-        maxLimit: 2e5,
-        description: "Interest on Housing Loan for Self-Occupied Property",
-        allowedInNewRegime: false,
-        // ❌ NOT allowed in New Regime
-        aggregateGroup: null
-      }
-    ];
-    SURCHARGE_BRACKETS_OLD = [
-      { incomeThreshold: 5e7, rate: 37 },
-      { incomeThreshold: 2e7, rate: 25 },
-      { incomeThreshold: 1e7, rate: 15 },
-      { incomeThreshold: 5e6, rate: 10 }
-    ];
-    SURCHARGE_BRACKETS_NEW = [
-      { incomeThreshold: 2e7, rate: 25 },
-      { incomeThreshold: 1e7, rate: 15 },
-      { incomeThreshold: 5e6, rate: 10 }
-    ];
-    SPECIAL_INCOME_SURCHARGE_CAP = 15;
-    REBATE_87A_NEW = {
-      incomeThreshold: 12e5,
-      maxRebate: 6e4
-    };
-    REBATE_87A_OLD = {
-      incomeThreshold: 5e5,
-      maxRebate: 12500
-    };
-    SPECIAL_RATES = {
-      /** STCG u/s 111A — 20% from FY 2024-25 onward (Budget 2024) */
-      STCG_111A: 20,
-      /** LTCG u/s 112A — 12.5% on amount exceeding exemption */
-      LTCG_112A: 12.5,
-      /** LTCG u/s 112A exemption threshold */
-      LTCG_112A_EXEMPTION: 125e3,
-      /** LTCG u/s 112 — 12.5% (without indexation, FY 2025-26 default) */
-      LTCG_112_WITHOUT_INDEXATION: 12.5,
-      /** LTCG u/s 112 — 20% (with indexation, only for pre-23-Jul-2024 assets) */
-      LTCG_112_WITH_INDEXATION: 20,
-      /** Casual Income (Lottery, Crypto u/s 115BBH, Game Shows) — 30% flat */
-      CASUAL_INCOME: 30
-    };
-    HEC_RATE = 4;
-    AGGREGATE_CAPS = {
-      "80C_AGGREGATE": 15e4
-    };
-    ENGINE_VERSION = "1.0.0";
-  }
-});
-
-// node_modules/delayed-stream/lib/delayed_stream.js
-var require_delayed_stream = __commonJS({
-  "node_modules/delayed-stream/lib/delayed_stream.js"(exports2, module2) {
-    var Stream = require("stream").Stream;
-    var util = require("util");
-    module2.exports = DelayedStream;
-    function DelayedStream() {
-      this.source = null;
-      this.dataSize = 0;
-      this.maxDataSize = 1024 * 1024;
-      this.pauseStream = true;
-      this._maxDataSizeExceeded = false;
-      this._released = false;
-      this._bufferedEvents = [];
-    }
-    util.inherits(DelayedStream, Stream);
-    DelayedStream.create = function(source, options) {
-      var delayedStream = new this();
-      options = options || {};
-      for (var option in options) {
-        delayedStream[option] = options[option];
-      }
-      delayedStream.source = source;
-      var realEmit = source.emit;
-      source.emit = function() {
-        delayedStream._handleEmit(arguments);
-        return realEmit.apply(source, arguments);
-      };
-      source.on("error", function() {
-      });
-      if (delayedStream.pauseStream) {
-        source.pause();
-      }
-      return delayedStream;
-    };
-    Object.defineProperty(DelayedStream.prototype, "readable", {
-      configurable: true,
-      enumerable: true,
-      get: function() {
-        return this.source.readable;
-      }
-    });
-    DelayedStream.prototype.setEncoding = function() {
-      return this.source.setEncoding.apply(this.source, arguments);
-    };
-    DelayedStream.prototype.resume = function() {
-      if (!this._released) {
-        this.release();
-      }
-      this.source.resume();
-    };
-    DelayedStream.prototype.pause = function() {
-      this.source.pause();
-    };
-    DelayedStream.prototype.release = function() {
-      this._released = true;
-      this._bufferedEvents.forEach(function(args) {
-        this.emit.apply(this, args);
-      }.bind(this));
-      this._bufferedEvents = [];
-    };
-    DelayedStream.prototype.pipe = function() {
-      var r = Stream.prototype.pipe.apply(this, arguments);
-      this.resume();
-      return r;
-    };
-    DelayedStream.prototype._handleEmit = function(args) {
-      if (this._released) {
-        this.emit.apply(this, args);
-        return;
-      }
-      if (args[0] === "data") {
-        this.dataSize += args[1].length;
-        this._checkIfMaxDataSizeExceeded();
-      }
-      this._bufferedEvents.push(args);
-    };
-    DelayedStream.prototype._checkIfMaxDataSizeExceeded = function() {
-      if (this._maxDataSizeExceeded) {
-        return;
-      }
-      if (this.dataSize <= this.maxDataSize) {
-        return;
-      }
-      this._maxDataSizeExceeded = true;
-      var message = "DelayedStream#maxDataSize of " + this.maxDataSize + " bytes exceeded.";
-      this.emit("error", new Error(message));
-    };
-  }
-});
-
-// node_modules/combined-stream/lib/combined_stream.js
-var require_combined_stream = __commonJS({
-  "node_modules/combined-stream/lib/combined_stream.js"(exports2, module2) {
-    var util = require("util");
-    var Stream = require("stream").Stream;
-    var DelayedStream = require_delayed_stream();
-    module2.exports = CombinedStream;
-    function CombinedStream() {
-      this.writable = false;
-      this.readable = true;
-      this.dataSize = 0;
-      this.maxDataSize = 2 * 1024 * 1024;
-      this.pauseStreams = true;
-      this._released = false;
-      this._streams = [];
-      this._currentStream = null;
-      this._insideLoop = false;
-      this._pendingNext = false;
-    }
-    util.inherits(CombinedStream, Stream);
-    CombinedStream.create = function(options) {
-      var combinedStream = new this();
-      options = options || {};
-      for (var option in options) {
-        combinedStream[option] = options[option];
-      }
-      return combinedStream;
-    };
-    CombinedStream.isStreamLike = function(stream) {
-      return typeof stream !== "function" && typeof stream !== "string" && typeof stream !== "boolean" && typeof stream !== "number" && !Buffer.isBuffer(stream);
-    };
-    CombinedStream.prototype.append = function(stream) {
-      var isStreamLike = CombinedStream.isStreamLike(stream);
-      if (isStreamLike) {
-        if (!(stream instanceof DelayedStream)) {
-          var newStream = DelayedStream.create(stream, {
-            maxDataSize: Infinity,
-            pauseStream: this.pauseStreams
-          });
-          stream.on("data", this._checkDataSize.bind(this));
-          stream = newStream;
-        }
-        this._handleErrors(stream);
-        if (this.pauseStreams) {
-          stream.pause();
-        }
-      }
-      this._streams.push(stream);
-      return this;
-    };
-    CombinedStream.prototype.pipe = function(dest, options) {
-      Stream.prototype.pipe.call(this, dest, options);
-      this.resume();
-      return dest;
-    };
-    CombinedStream.prototype._getNext = function() {
-      this._currentStream = null;
-      if (this._insideLoop) {
-        this._pendingNext = true;
-        return;
-      }
-      this._insideLoop = true;
-      try {
-        do {
-          this._pendingNext = false;
-          this._realGetNext();
-        } while (this._pendingNext);
-      } finally {
-        this._insideLoop = false;
-      }
-    };
-    CombinedStream.prototype._realGetNext = function() {
-      var stream = this._streams.shift();
-      if (typeof stream == "undefined") {
-        this.end();
-        return;
-      }
-      if (typeof stream !== "function") {
-        this._pipeNext(stream);
-        return;
-      }
-      var getStream = stream;
-      getStream(function(stream2) {
-        var isStreamLike = CombinedStream.isStreamLike(stream2);
-        if (isStreamLike) {
-          stream2.on("data", this._checkDataSize.bind(this));
-          this._handleErrors(stream2);
-        }
-        this._pipeNext(stream2);
-      }.bind(this));
-    };
-    CombinedStream.prototype._pipeNext = function(stream) {
-      this._currentStream = stream;
-      var isStreamLike = CombinedStream.isStreamLike(stream);
-      if (isStreamLike) {
-        stream.on("end", this._getNext.bind(this));
-        stream.pipe(this, { end: false });
-        return;
-      }
-      var value = stream;
-      this.write(value);
-      this._getNext();
-    };
-    CombinedStream.prototype._handleErrors = function(stream) {
-      var self2 = this;
-      stream.on("error", function(err) {
-        self2._emitError(err);
-      });
-    };
-    CombinedStream.prototype.write = function(data) {
-      this.emit("data", data);
-    };
-    CombinedStream.prototype.pause = function() {
-      if (!this.pauseStreams) {
-        return;
-      }
-      if (this.pauseStreams && this._currentStream && typeof this._currentStream.pause == "function") this._currentStream.pause();
-      this.emit("pause");
-    };
-    CombinedStream.prototype.resume = function() {
-      if (!this._released) {
-        this._released = true;
-        this.writable = true;
-        this._getNext();
-      }
-      if (this.pauseStreams && this._currentStream && typeof this._currentStream.resume == "function") this._currentStream.resume();
-      this.emit("resume");
-    };
-    CombinedStream.prototype.end = function() {
-      this._reset();
-      this.emit("end");
-    };
-    CombinedStream.prototype.destroy = function() {
-      this._reset();
-      this.emit("close");
-    };
-    CombinedStream.prototype._reset = function() {
-      this.writable = false;
-      this._streams = [];
-      this._currentStream = null;
-    };
-    CombinedStream.prototype._checkDataSize = function() {
-      this._updateDataSize();
-      if (this.dataSize <= this.maxDataSize) {
-        return;
-      }
-      var message = "DelayedStream#maxDataSize of " + this.maxDataSize + " bytes exceeded.";
-      this._emitError(new Error(message));
-    };
-    CombinedStream.prototype._updateDataSize = function() {
-      this.dataSize = 0;
-      var self2 = this;
-      this._streams.forEach(function(stream) {
-        if (!stream.dataSize) {
-          return;
-        }
-        self2.dataSize += stream.dataSize;
-      });
-      if (this._currentStream && this._currentStream.dataSize) {
-        this.dataSize += this._currentStream.dataSize;
-      }
-    };
-    CombinedStream.prototype._emitError = function(err) {
-      this._reset();
-      this.emit("error", err);
-    };
-  }
-});
-
-// node_modules/asynckit/lib/defer.js
-var require_defer = __commonJS({
-  "node_modules/asynckit/lib/defer.js"(exports2, module2) {
-    module2.exports = defer;
-    function defer(fn) {
-      var nextTick = typeof setImmediate == "function" ? setImmediate : typeof process == "object" && typeof process.nextTick == "function" ? process.nextTick : null;
-      if (nextTick) {
-        nextTick(fn);
-      } else {
-        setTimeout(fn, 0);
-      }
-    }
-  }
-});
-
-// node_modules/asynckit/lib/async.js
-var require_async = __commonJS({
-  "node_modules/asynckit/lib/async.js"(exports2, module2) {
-    var defer = require_defer();
-    module2.exports = async;
-    function async(callback) {
-      var isAsync = false;
-      defer(function() {
-        isAsync = true;
-      });
-      return function async_callback(err, result) {
-        if (isAsync) {
-          callback(err, result);
-        } else {
-          defer(function nextTick_callback() {
-            callback(err, result);
-          });
-        }
-      };
-    }
-  }
-});
-
-// node_modules/asynckit/lib/abort.js
-var require_abort = __commonJS({
-  "node_modules/asynckit/lib/abort.js"(exports2, module2) {
-    module2.exports = abort;
-    function abort(state) {
-      Object.keys(state.jobs).forEach(clean.bind(state));
-      state.jobs = {};
-    }
-    function clean(key) {
-      if (typeof this.jobs[key] == "function") {
-        this.jobs[key]();
-      }
-    }
-  }
-});
-
-// node_modules/asynckit/lib/iterate.js
-var require_iterate = __commonJS({
-  "node_modules/asynckit/lib/iterate.js"(exports2, module2) {
-    var async = require_async();
-    var abort = require_abort();
-    module2.exports = iterate;
-    function iterate(list, iterator, state, callback) {
-      var key = state["keyedList"] ? state["keyedList"][state.index] : state.index;
-      state.jobs[key] = runJob(iterator, key, list[key], function(error, output) {
-        if (!(key in state.jobs)) {
-          return;
-        }
-        delete state.jobs[key];
-        if (error) {
-          abort(state);
-        } else {
-          state.results[key] = output;
-        }
-        callback(error, state.results);
-      });
-    }
-    function runJob(iterator, key, item, callback) {
-      var aborter;
-      if (iterator.length == 2) {
-        aborter = iterator(item, async(callback));
-      } else {
-        aborter = iterator(item, key, async(callback));
-      }
-      return aborter;
-    }
-  }
-});
-
-// node_modules/asynckit/lib/state.js
-var require_state = __commonJS({
-  "node_modules/asynckit/lib/state.js"(exports2, module2) {
-    module2.exports = state;
-    function state(list, sortMethod) {
-      var isNamedList = !Array.isArray(list), initState = {
-        index: 0,
-        keyedList: isNamedList || sortMethod ? Object.keys(list) : null,
-        jobs: {},
-        results: isNamedList ? {} : [],
-        size: isNamedList ? Object.keys(list).length : list.length
-      };
-      if (sortMethod) {
-        initState.keyedList.sort(isNamedList ? sortMethod : function(a, b) {
-          return sortMethod(list[a], list[b]);
-        });
-      }
-      return initState;
-    }
-  }
-});
-
-// node_modules/asynckit/lib/terminator.js
-var require_terminator = __commonJS({
-  "node_modules/asynckit/lib/terminator.js"(exports2, module2) {
-    var abort = require_abort();
-    var async = require_async();
-    module2.exports = terminator;
-    function terminator(callback) {
-      if (!Object.keys(this.jobs).length) {
-        return;
-      }
-      this.index = this.size;
-      abort(this);
-      async(callback)(null, this.results);
-    }
-  }
-});
-
-// node_modules/asynckit/parallel.js
-var require_parallel = __commonJS({
-  "node_modules/asynckit/parallel.js"(exports2, module2) {
-    var iterate = require_iterate();
-    var initState = require_state();
-    var terminator = require_terminator();
-    module2.exports = parallel;
-    function parallel(list, iterator, callback) {
-      var state = initState(list);
-      while (state.index < (state["keyedList"] || list).length) {
-        iterate(list, iterator, state, function(error, result) {
-          if (error) {
-            callback(error, result);
-            return;
-          }
-          if (Object.keys(state.jobs).length === 0) {
-            callback(null, state.results);
-            return;
-          }
-        });
-        state.index++;
-      }
-      return terminator.bind(state, callback);
-    }
-  }
-});
-
-// node_modules/asynckit/serialOrdered.js
-var require_serialOrdered = __commonJS({
-  "node_modules/asynckit/serialOrdered.js"(exports2, module2) {
-    var iterate = require_iterate();
-    var initState = require_state();
-    var terminator = require_terminator();
-    module2.exports = serialOrdered;
-    module2.exports.ascending = ascending;
-    module2.exports.descending = descending;
-    function serialOrdered(list, iterator, sortMethod, callback) {
-      var state = initState(list, sortMethod);
-      iterate(list, iterator, state, function iteratorHandler(error, result) {
-        if (error) {
-          callback(error, result);
-          return;
-        }
-        state.index++;
-        if (state.index < (state["keyedList"] || list).length) {
-          iterate(list, iterator, state, iteratorHandler);
-          return;
-        }
-        callback(null, state.results);
-      });
-      return terminator.bind(state, callback);
-    }
-    function ascending(a, b) {
-      return a < b ? -1 : a > b ? 1 : 0;
-    }
-    function descending(a, b) {
-      return -1 * ascending(a, b);
-    }
-  }
-});
-
-// node_modules/asynckit/serial.js
-var require_serial = __commonJS({
-  "node_modules/asynckit/serial.js"(exports2, module2) {
-    var serialOrdered = require_serialOrdered();
-    module2.exports = serial;
-    function serial(list, iterator, callback) {
-      return serialOrdered(list, iterator, null, callback);
-    }
-  }
-});
-
-// node_modules/asynckit/index.js
-var require_asynckit = __commonJS({
-  "node_modules/asynckit/index.js"(exports2, module2) {
-    module2.exports = {
-      parallel: require_parallel(),
-      serial: require_serial(),
-      serialOrdered: require_serialOrdered()
-    };
-  }
-});
-
-// node_modules/es-object-atoms/index.js
-var require_es_object_atoms = __commonJS({
-  "node_modules/es-object-atoms/index.js"(exports2, module2) {
-    "use strict";
-    module2.exports = Object;
-  }
-});
-
-// node_modules/es-errors/index.js
-var require_es_errors = __commonJS({
-  "node_modules/es-errors/index.js"(exports2, module2) {
-    "use strict";
-    module2.exports = Error;
-  }
-});
-
-// node_modules/es-errors/eval.js
-var require_eval = __commonJS({
-  "node_modules/es-errors/eval.js"(exports2, module2) {
-    "use strict";
-    module2.exports = EvalError;
-  }
-});
-
-// node_modules/es-errors/range.js
-var require_range = __commonJS({
-  "node_modules/es-errors/range.js"(exports2, module2) {
-    "use strict";
-    module2.exports = RangeError;
-  }
-});
-
-// node_modules/es-errors/ref.js
-var require_ref = __commonJS({
-  "node_modules/es-errors/ref.js"(exports2, module2) {
-    "use strict";
-    module2.exports = ReferenceError;
-  }
-});
-
-// node_modules/es-errors/syntax.js
-var require_syntax = __commonJS({
-  "node_modules/es-errors/syntax.js"(exports2, module2) {
-    "use strict";
-    module2.exports = SyntaxError;
-  }
-});
-
-// node_modules/es-errors/type.js
-var require_type = __commonJS({
-  "node_modules/es-errors/type.js"(exports2, module2) {
-    "use strict";
-    module2.exports = TypeError;
-  }
-});
-
-// node_modules/es-errors/uri.js
-var require_uri = __commonJS({
-  "node_modules/es-errors/uri.js"(exports2, module2) {
-    "use strict";
-    module2.exports = URIError;
-  }
-});
-
-// node_modules/math-intrinsics/abs.js
-var require_abs = __commonJS({
-  "node_modules/math-intrinsics/abs.js"(exports2, module2) {
-    "use strict";
-    module2.exports = Math.abs;
-  }
-});
-
-// node_modules/math-intrinsics/floor.js
-var require_floor = __commonJS({
-  "node_modules/math-intrinsics/floor.js"(exports2, module2) {
-    "use strict";
-    module2.exports = Math.floor;
-  }
-});
-
-// node_modules/math-intrinsics/max.js
-var require_max = __commonJS({
-  "node_modules/math-intrinsics/max.js"(exports2, module2) {
-    "use strict";
-    module2.exports = Math.max;
-  }
-});
-
-// node_modules/math-intrinsics/min.js
-var require_min = __commonJS({
-  "node_modules/math-intrinsics/min.js"(exports2, module2) {
-    "use strict";
-    module2.exports = Math.min;
-  }
-});
-
-// node_modules/math-intrinsics/pow.js
-var require_pow = __commonJS({
-  "node_modules/math-intrinsics/pow.js"(exports2, module2) {
-    "use strict";
-    module2.exports = Math.pow;
-  }
-});
-
-// node_modules/math-intrinsics/round.js
-var require_round = __commonJS({
-  "node_modules/math-intrinsics/round.js"(exports2, module2) {
-    "use strict";
-    module2.exports = Math.round;
-  }
-});
-
-// node_modules/math-intrinsics/isNaN.js
-var require_isNaN = __commonJS({
-  "node_modules/math-intrinsics/isNaN.js"(exports2, module2) {
-    "use strict";
-    module2.exports = Number.isNaN || function isNaN2(a) {
-      return a !== a;
-    };
-  }
-});
-
-// node_modules/math-intrinsics/sign.js
-var require_sign = __commonJS({
-  "node_modules/math-intrinsics/sign.js"(exports2, module2) {
-    "use strict";
-    var $isNaN = require_isNaN();
-    module2.exports = function sign(number) {
-      if ($isNaN(number) || number === 0) {
-        return number;
-      }
-      return number < 0 ? -1 : 1;
-    };
-  }
-});
-
-// node_modules/gopd/gOPD.js
-var require_gOPD = __commonJS({
-  "node_modules/gopd/gOPD.js"(exports2, module2) {
-    "use strict";
-    module2.exports = Object.getOwnPropertyDescriptor;
-  }
-});
-
-// node_modules/gopd/index.js
-var require_gopd = __commonJS({
-  "node_modules/gopd/index.js"(exports2, module2) {
-    "use strict";
-    var $gOPD = require_gOPD();
-    if ($gOPD) {
-      try {
-        $gOPD([], "length");
-      } catch (e) {
-        $gOPD = null;
-      }
-    }
-    module2.exports = $gOPD;
-  }
-});
-
-// node_modules/es-define-property/index.js
-var require_es_define_property = __commonJS({
-  "node_modules/es-define-property/index.js"(exports2, module2) {
-    "use strict";
-    var $defineProperty = Object.defineProperty || false;
-    if ($defineProperty) {
-      try {
-        $defineProperty({}, "a", { value: 1 });
-      } catch (e) {
-        $defineProperty = false;
-      }
-    }
-    module2.exports = $defineProperty;
-  }
-});
-
-// node_modules/has-symbols/shams.js
-var require_shams = __commonJS({
-  "node_modules/has-symbols/shams.js"(exports2, module2) {
-    "use strict";
-    module2.exports = function hasSymbols() {
-      if (typeof Symbol !== "function" || typeof Object.getOwnPropertySymbols !== "function") {
-        return false;
-      }
-      if (typeof Symbol.iterator === "symbol") {
-        return true;
-      }
-      var obj = {};
-      var sym = /* @__PURE__ */ Symbol("test");
-      var symObj = Object(sym);
-      if (typeof sym === "string") {
-        return false;
-      }
-      if (Object.prototype.toString.call(sym) !== "[object Symbol]") {
-        return false;
-      }
-      if (Object.prototype.toString.call(symObj) !== "[object Symbol]") {
-        return false;
-      }
-      var symVal = 42;
-      obj[sym] = symVal;
-      for (var _ in obj) {
-        return false;
-      }
-      if (typeof Object.keys === "function" && Object.keys(obj).length !== 0) {
-        return false;
-      }
-      if (typeof Object.getOwnPropertyNames === "function" && Object.getOwnPropertyNames(obj).length !== 0) {
-        return false;
-      }
-      var syms = Object.getOwnPropertySymbols(obj);
-      if (syms.length !== 1 || syms[0] !== sym) {
-        return false;
-      }
-      if (!Object.prototype.propertyIsEnumerable.call(obj, sym)) {
-        return false;
-      }
-      if (typeof Object.getOwnPropertyDescriptor === "function") {
-        var descriptor = (
-          /** @type {PropertyDescriptor} */
-          Object.getOwnPropertyDescriptor(obj, sym)
-        );
-        if (descriptor.value !== symVal || descriptor.enumerable !== true) {
-          return false;
-        }
-      }
-      return true;
-    };
-  }
-});
-
-// node_modules/has-symbols/index.js
-var require_has_symbols = __commonJS({
-  "node_modules/has-symbols/index.js"(exports2, module2) {
-    "use strict";
-    var origSymbol = typeof Symbol !== "undefined" && Symbol;
-    var hasSymbolSham = require_shams();
-    module2.exports = function hasNativeSymbols() {
-      if (typeof origSymbol !== "function") {
-        return false;
-      }
-      if (typeof Symbol !== "function") {
-        return false;
-      }
-      if (typeof origSymbol("foo") !== "symbol") {
-        return false;
-      }
-      if (typeof /* @__PURE__ */ Symbol("bar") !== "symbol") {
-        return false;
-      }
-      return hasSymbolSham();
-    };
-  }
-});
-
-// node_modules/get-proto/Reflect.getPrototypeOf.js
-var require_Reflect_getPrototypeOf = __commonJS({
-  "node_modules/get-proto/Reflect.getPrototypeOf.js"(exports2, module2) {
-    "use strict";
-    module2.exports = typeof Reflect !== "undefined" && Reflect.getPrototypeOf || null;
-  }
-});
-
-// node_modules/get-proto/Object.getPrototypeOf.js
-var require_Object_getPrototypeOf = __commonJS({
-  "node_modules/get-proto/Object.getPrototypeOf.js"(exports2, module2) {
-    "use strict";
-    var $Object = require_es_object_atoms();
-    module2.exports = $Object.getPrototypeOf || null;
-  }
-});
-
-// node_modules/function-bind/implementation.js
-var require_implementation = __commonJS({
-  "node_modules/function-bind/implementation.js"(exports2, module2) {
-    "use strict";
-    var ERROR_MESSAGE = "Function.prototype.bind called on incompatible ";
-    var toStr = Object.prototype.toString;
-    var max = Math.max;
-    var funcType = "[object Function]";
-    var concatty = function concatty2(a, b) {
-      var arr = [];
-      for (var i = 0; i < a.length; i += 1) {
-        arr[i] = a[i];
-      }
-      for (var j = 0; j < b.length; j += 1) {
-        arr[j + a.length] = b[j];
-      }
-      return arr;
-    };
-    var slicy = function slicy2(arrLike, offset) {
-      var arr = [];
-      for (var i = offset || 0, j = 0; i < arrLike.length; i += 1, j += 1) {
-        arr[j] = arrLike[i];
-      }
-      return arr;
-    };
-    var joiny = function(arr, joiner) {
-      var str = "";
-      for (var i = 0; i < arr.length; i += 1) {
-        str += arr[i];
-        if (i + 1 < arr.length) {
-          str += joiner;
-        }
-      }
-      return str;
-    };
-    module2.exports = function bind(that) {
-      var target = this;
-      if (typeof target !== "function" || toStr.apply(target) !== funcType) {
-        throw new TypeError(ERROR_MESSAGE + target);
-      }
-      var args = slicy(arguments, 1);
-      var bound;
-      var binder = function() {
-        if (this instanceof bound) {
-          var result = target.apply(
-            this,
-            concatty(args, arguments)
-          );
-          if (Object(result) === result) {
-            return result;
-          }
-          return this;
-        }
-        return target.apply(
-          that,
-          concatty(args, arguments)
-        );
-      };
-      var boundLength = max(0, target.length - args.length);
-      var boundArgs = [];
-      for (var i = 0; i < boundLength; i++) {
-        boundArgs[i] = "$" + i;
-      }
-      bound = Function("binder", "return function (" + joiny(boundArgs, ",") + "){ return binder.apply(this,arguments); }")(binder);
-      if (target.prototype) {
-        var Empty = function Empty2() {
-        };
-        Empty.prototype = target.prototype;
-        bound.prototype = new Empty();
-        Empty.prototype = null;
-      }
-      return bound;
-    };
-  }
-});
-
-// node_modules/function-bind/index.js
-var require_function_bind = __commonJS({
-  "node_modules/function-bind/index.js"(exports2, module2) {
-    "use strict";
-    var implementation = require_implementation();
-    module2.exports = Function.prototype.bind || implementation;
-  }
-});
-
-// node_modules/call-bind-apply-helpers/functionCall.js
-var require_functionCall = __commonJS({
-  "node_modules/call-bind-apply-helpers/functionCall.js"(exports2, module2) {
-    "use strict";
-    module2.exports = Function.prototype.call;
-  }
-});
-
-// node_modules/call-bind-apply-helpers/functionApply.js
-var require_functionApply = __commonJS({
-  "node_modules/call-bind-apply-helpers/functionApply.js"(exports2, module2) {
-    "use strict";
-    module2.exports = Function.prototype.apply;
-  }
-});
-
-// node_modules/call-bind-apply-helpers/reflectApply.js
-var require_reflectApply = __commonJS({
-  "node_modules/call-bind-apply-helpers/reflectApply.js"(exports2, module2) {
-    "use strict";
-    module2.exports = typeof Reflect !== "undefined" && Reflect && Reflect.apply;
-  }
-});
-
-// node_modules/call-bind-apply-helpers/actualApply.js
-var require_actualApply = __commonJS({
-  "node_modules/call-bind-apply-helpers/actualApply.js"(exports2, module2) {
-    "use strict";
-    var bind = require_function_bind();
-    var $apply = require_functionApply();
-    var $call = require_functionCall();
-    var $reflectApply = require_reflectApply();
-    module2.exports = $reflectApply || bind.call($call, $apply);
-  }
-});
-
-// node_modules/call-bind-apply-helpers/index.js
-var require_call_bind_apply_helpers = __commonJS({
-  "node_modules/call-bind-apply-helpers/index.js"(exports2, module2) {
-    "use strict";
-    var bind = require_function_bind();
-    var $TypeError = require_type();
-    var $call = require_functionCall();
-    var $actualApply = require_actualApply();
-    module2.exports = function callBindBasic(args) {
-      if (args.length < 1 || typeof args[0] !== "function") {
-        throw new $TypeError("a function is required");
-      }
-      return $actualApply(bind, $call, args);
-    };
-  }
-});
-
-// node_modules/dunder-proto/get.js
-var require_get = __commonJS({
-  "node_modules/dunder-proto/get.js"(exports2, module2) {
-    "use strict";
-    var callBind = require_call_bind_apply_helpers();
-    var gOPD = require_gopd();
-    var hasProtoAccessor;
-    try {
-      hasProtoAccessor = /** @type {{ __proto__?: typeof Array.prototype }} */
-      [].__proto__ === Array.prototype;
-    } catch (e) {
-      if (!e || typeof e !== "object" || !("code" in e) || e.code !== "ERR_PROTO_ACCESS") {
-        throw e;
-      }
-    }
-    var desc = !!hasProtoAccessor && gOPD && gOPD(
-      Object.prototype,
-      /** @type {keyof typeof Object.prototype} */
-      "__proto__"
-    );
-    var $Object = Object;
-    var $getPrototypeOf = $Object.getPrototypeOf;
-    module2.exports = desc && typeof desc.get === "function" ? callBind([desc.get]) : typeof $getPrototypeOf === "function" ? (
-      /** @type {import('./get')} */
-      function getDunder(value) {
-        return $getPrototypeOf(value == null ? value : $Object(value));
-      }
-    ) : false;
-  }
-});
-
-// node_modules/get-proto/index.js
-var require_get_proto = __commonJS({
-  "node_modules/get-proto/index.js"(exports2, module2) {
-    "use strict";
-    var reflectGetProto = require_Reflect_getPrototypeOf();
-    var originalGetProto = require_Object_getPrototypeOf();
-    var getDunderProto = require_get();
-    module2.exports = reflectGetProto ? function getProto(O) {
-      return reflectGetProto(O);
-    } : originalGetProto ? function getProto(O) {
-      if (!O || typeof O !== "object" && typeof O !== "function") {
-        throw new TypeError("getProto: not an object");
-      }
-      return originalGetProto(O);
-    } : getDunderProto ? function getProto(O) {
-      return getDunderProto(O);
-    } : null;
-  }
-});
-
-// node_modules/hasown/index.js
-var require_hasown = __commonJS({
-  "node_modules/hasown/index.js"(exports2, module2) {
-    "use strict";
-    var call = Function.prototype.call;
-    var $hasOwn = Object.prototype.hasOwnProperty;
-    var bind = require_function_bind();
-    module2.exports = bind.call(call, $hasOwn);
-  }
-});
-
-// node_modules/get-intrinsic/index.js
-var require_get_intrinsic = __commonJS({
-  "node_modules/get-intrinsic/index.js"(exports2, module2) {
-    "use strict";
-    var undefined2;
-    var $Object = require_es_object_atoms();
-    var $Error = require_es_errors();
-    var $EvalError = require_eval();
-    var $RangeError = require_range();
-    var $ReferenceError = require_ref();
-    var $SyntaxError = require_syntax();
-    var $TypeError = require_type();
-    var $URIError = require_uri();
-    var abs = require_abs();
-    var floor = require_floor();
-    var max = require_max();
-    var min = require_min();
-    var pow = require_pow();
-    var round = require_round();
-    var sign = require_sign();
-    var $Function = Function;
-    var getEvalledConstructor = function(expressionSyntax) {
-      try {
-        return $Function('"use strict"; return (' + expressionSyntax + ").constructor;")();
-      } catch (e) {
-      }
-    };
-    var $gOPD = require_gopd();
-    var $defineProperty = require_es_define_property();
-    var throwTypeError = function() {
-      throw new $TypeError();
-    };
-    var ThrowTypeError = $gOPD ? (function() {
-      try {
-        arguments.callee;
-        return throwTypeError;
-      } catch (calleeThrows) {
-        try {
-          return $gOPD(arguments, "callee").get;
-        } catch (gOPDthrows) {
-          return throwTypeError;
-        }
-      }
-    })() : throwTypeError;
-    var hasSymbols = require_has_symbols()();
-    var getProto = require_get_proto();
-    var $ObjectGPO = require_Object_getPrototypeOf();
-    var $ReflectGPO = require_Reflect_getPrototypeOf();
-    var $apply = require_functionApply();
-    var $call = require_functionCall();
-    var needsEval = {};
-    var TypedArray = typeof Uint8Array === "undefined" || !getProto ? undefined2 : getProto(Uint8Array);
-    var INTRINSICS = {
-      __proto__: null,
-      "%AggregateError%": typeof AggregateError === "undefined" ? undefined2 : AggregateError,
-      "%Array%": Array,
-      "%ArrayBuffer%": typeof ArrayBuffer === "undefined" ? undefined2 : ArrayBuffer,
-      "%ArrayIteratorPrototype%": hasSymbols && getProto ? getProto([][Symbol.iterator]()) : undefined2,
-      "%AsyncFromSyncIteratorPrototype%": undefined2,
-      "%AsyncFunction%": needsEval,
-      "%AsyncGenerator%": needsEval,
-      "%AsyncGeneratorFunction%": needsEval,
-      "%AsyncIteratorPrototype%": needsEval,
-      "%Atomics%": typeof Atomics === "undefined" ? undefined2 : Atomics,
-      "%BigInt%": typeof BigInt === "undefined" ? undefined2 : BigInt,
-      "%BigInt64Array%": typeof BigInt64Array === "undefined" ? undefined2 : BigInt64Array,
-      "%BigUint64Array%": typeof BigUint64Array === "undefined" ? undefined2 : BigUint64Array,
-      "%Boolean%": Boolean,
-      "%DataView%": typeof DataView === "undefined" ? undefined2 : DataView,
-      "%Date%": Date,
-      "%decodeURI%": decodeURI,
-      "%decodeURIComponent%": decodeURIComponent,
-      "%encodeURI%": encodeURI,
-      "%encodeURIComponent%": encodeURIComponent,
-      "%Error%": $Error,
-      "%eval%": eval,
-      // eslint-disable-line no-eval
-      "%EvalError%": $EvalError,
-      "%Float16Array%": typeof Float16Array === "undefined" ? undefined2 : Float16Array,
-      "%Float32Array%": typeof Float32Array === "undefined" ? undefined2 : Float32Array,
-      "%Float64Array%": typeof Float64Array === "undefined" ? undefined2 : Float64Array,
-      "%FinalizationRegistry%": typeof FinalizationRegistry === "undefined" ? undefined2 : FinalizationRegistry,
-      "%Function%": $Function,
-      "%GeneratorFunction%": needsEval,
-      "%Int8Array%": typeof Int8Array === "undefined" ? undefined2 : Int8Array,
-      "%Int16Array%": typeof Int16Array === "undefined" ? undefined2 : Int16Array,
-      "%Int32Array%": typeof Int32Array === "undefined" ? undefined2 : Int32Array,
-      "%isFinite%": isFinite,
-      "%isNaN%": isNaN,
-      "%IteratorPrototype%": hasSymbols && getProto ? getProto(getProto([][Symbol.iterator]())) : undefined2,
-      "%JSON%": typeof JSON === "object" ? JSON : undefined2,
-      "%Map%": typeof Map === "undefined" ? undefined2 : Map,
-      "%MapIteratorPrototype%": typeof Map === "undefined" || !hasSymbols || !getProto ? undefined2 : getProto((/* @__PURE__ */ new Map())[Symbol.iterator]()),
-      "%Math%": Math,
-      "%Number%": Number,
-      "%Object%": $Object,
-      "%Object.getOwnPropertyDescriptor%": $gOPD,
-      "%parseFloat%": parseFloat,
-      "%parseInt%": parseInt,
-      "%Promise%": typeof Promise === "undefined" ? undefined2 : Promise,
-      "%Proxy%": typeof Proxy === "undefined" ? undefined2 : Proxy,
-      "%RangeError%": $RangeError,
-      "%ReferenceError%": $ReferenceError,
-      "%Reflect%": typeof Reflect === "undefined" ? undefined2 : Reflect,
-      "%RegExp%": RegExp,
-      "%Set%": typeof Set === "undefined" ? undefined2 : Set,
-      "%SetIteratorPrototype%": typeof Set === "undefined" || !hasSymbols || !getProto ? undefined2 : getProto((/* @__PURE__ */ new Set())[Symbol.iterator]()),
-      "%SharedArrayBuffer%": typeof SharedArrayBuffer === "undefined" ? undefined2 : SharedArrayBuffer,
-      "%String%": String,
-      "%StringIteratorPrototype%": hasSymbols && getProto ? getProto(""[Symbol.iterator]()) : undefined2,
-      "%Symbol%": hasSymbols ? Symbol : undefined2,
-      "%SyntaxError%": $SyntaxError,
-      "%ThrowTypeError%": ThrowTypeError,
-      "%TypedArray%": TypedArray,
-      "%TypeError%": $TypeError,
-      "%Uint8Array%": typeof Uint8Array === "undefined" ? undefined2 : Uint8Array,
-      "%Uint8ClampedArray%": typeof Uint8ClampedArray === "undefined" ? undefined2 : Uint8ClampedArray,
-      "%Uint16Array%": typeof Uint16Array === "undefined" ? undefined2 : Uint16Array,
-      "%Uint32Array%": typeof Uint32Array === "undefined" ? undefined2 : Uint32Array,
-      "%URIError%": $URIError,
-      "%WeakMap%": typeof WeakMap === "undefined" ? undefined2 : WeakMap,
-      "%WeakRef%": typeof WeakRef === "undefined" ? undefined2 : WeakRef,
-      "%WeakSet%": typeof WeakSet === "undefined" ? undefined2 : WeakSet,
-      "%Function.prototype.call%": $call,
-      "%Function.prototype.apply%": $apply,
-      "%Object.defineProperty%": $defineProperty,
-      "%Object.getPrototypeOf%": $ObjectGPO,
-      "%Math.abs%": abs,
-      "%Math.floor%": floor,
-      "%Math.max%": max,
-      "%Math.min%": min,
-      "%Math.pow%": pow,
-      "%Math.round%": round,
-      "%Math.sign%": sign,
-      "%Reflect.getPrototypeOf%": $ReflectGPO
-    };
-    if (getProto) {
-      try {
-        null.error;
-      } catch (e) {
-        errorProto = getProto(getProto(e));
-        INTRINSICS["%Error.prototype%"] = errorProto;
-      }
-    }
-    var errorProto;
-    var doEval = function doEval2(name) {
-      var value;
-      if (name === "%AsyncFunction%") {
-        value = getEvalledConstructor("async function () {}");
-      } else if (name === "%GeneratorFunction%") {
-        value = getEvalledConstructor("function* () {}");
-      } else if (name === "%AsyncGeneratorFunction%") {
-        value = getEvalledConstructor("async function* () {}");
-      } else if (name === "%AsyncGenerator%") {
-        var fn = doEval2("%AsyncGeneratorFunction%");
-        if (fn) {
-          value = fn.prototype;
-        }
-      } else if (name === "%AsyncIteratorPrototype%") {
-        var gen = doEval2("%AsyncGenerator%");
-        if (gen && getProto) {
-          value = getProto(gen.prototype);
-        }
-      }
-      INTRINSICS[name] = value;
-      return value;
-    };
-    var LEGACY_ALIASES = {
-      __proto__: null,
-      "%ArrayBufferPrototype%": ["ArrayBuffer", "prototype"],
-      "%ArrayPrototype%": ["Array", "prototype"],
-      "%ArrayProto_entries%": ["Array", "prototype", "entries"],
-      "%ArrayProto_forEach%": ["Array", "prototype", "forEach"],
-      "%ArrayProto_keys%": ["Array", "prototype", "keys"],
-      "%ArrayProto_values%": ["Array", "prototype", "values"],
-      "%AsyncFunctionPrototype%": ["AsyncFunction", "prototype"],
-      "%AsyncGenerator%": ["AsyncGeneratorFunction", "prototype"],
-      "%AsyncGeneratorPrototype%": ["AsyncGeneratorFunction", "prototype", "prototype"],
-      "%BooleanPrototype%": ["Boolean", "prototype"],
-      "%DataViewPrototype%": ["DataView", "prototype"],
-      "%DatePrototype%": ["Date", "prototype"],
-      "%ErrorPrototype%": ["Error", "prototype"],
-      "%EvalErrorPrototype%": ["EvalError", "prototype"],
-      "%Float32ArrayPrototype%": ["Float32Array", "prototype"],
-      "%Float64ArrayPrototype%": ["Float64Array", "prototype"],
-      "%FunctionPrototype%": ["Function", "prototype"],
-      "%Generator%": ["GeneratorFunction", "prototype"],
-      "%GeneratorPrototype%": ["GeneratorFunction", "prototype", "prototype"],
-      "%Int8ArrayPrototype%": ["Int8Array", "prototype"],
-      "%Int16ArrayPrototype%": ["Int16Array", "prototype"],
-      "%Int32ArrayPrototype%": ["Int32Array", "prototype"],
-      "%JSONParse%": ["JSON", "parse"],
-      "%JSONStringify%": ["JSON", "stringify"],
-      "%MapPrototype%": ["Map", "prototype"],
-      "%NumberPrototype%": ["Number", "prototype"],
-      "%ObjectPrototype%": ["Object", "prototype"],
-      "%ObjProto_toString%": ["Object", "prototype", "toString"],
-      "%ObjProto_valueOf%": ["Object", "prototype", "valueOf"],
-      "%PromisePrototype%": ["Promise", "prototype"],
-      "%PromiseProto_then%": ["Promise", "prototype", "then"],
-      "%Promise_all%": ["Promise", "all"],
-      "%Promise_reject%": ["Promise", "reject"],
-      "%Promise_resolve%": ["Promise", "resolve"],
-      "%RangeErrorPrototype%": ["RangeError", "prototype"],
-      "%ReferenceErrorPrototype%": ["ReferenceError", "prototype"],
-      "%RegExpPrototype%": ["RegExp", "prototype"],
-      "%SetPrototype%": ["Set", "prototype"],
-      "%SharedArrayBufferPrototype%": ["SharedArrayBuffer", "prototype"],
-      "%StringPrototype%": ["String", "prototype"],
-      "%SymbolPrototype%": ["Symbol", "prototype"],
-      "%SyntaxErrorPrototype%": ["SyntaxError", "prototype"],
-      "%TypedArrayPrototype%": ["TypedArray", "prototype"],
-      "%TypeErrorPrototype%": ["TypeError", "prototype"],
-      "%Uint8ArrayPrototype%": ["Uint8Array", "prototype"],
-      "%Uint8ClampedArrayPrototype%": ["Uint8ClampedArray", "prototype"],
-      "%Uint16ArrayPrototype%": ["Uint16Array", "prototype"],
-      "%Uint32ArrayPrototype%": ["Uint32Array", "prototype"],
-      "%URIErrorPrototype%": ["URIError", "prototype"],
-      "%WeakMapPrototype%": ["WeakMap", "prototype"],
-      "%WeakSetPrototype%": ["WeakSet", "prototype"]
-    };
-    var bind = require_function_bind();
-    var hasOwn = require_hasown();
-    var $concat = bind.call($call, Array.prototype.concat);
-    var $spliceApply = bind.call($apply, Array.prototype.splice);
-    var $replace = bind.call($call, String.prototype.replace);
-    var $strSlice = bind.call($call, String.prototype.slice);
-    var $exec = bind.call($call, RegExp.prototype.exec);
-    var rePropName = /[^%.[\]]+|\[(?:(-?\d+(?:\.\d+)?)|(["'])((?:(?!\2)[^\\]|\\.)*?)\2)\]|(?=(?:\.|\[\])(?:\.|\[\]|%$))/g;
-    var reEscapeChar = /\\(\\)?/g;
-    var stringToPath = function stringToPath2(string) {
-      var first = $strSlice(string, 0, 1);
-      var last = $strSlice(string, -1);
-      if (first === "%" && last !== "%") {
-        throw new $SyntaxError("invalid intrinsic syntax, expected closing `%`");
-      } else if (last === "%" && first !== "%") {
-        throw new $SyntaxError("invalid intrinsic syntax, expected opening `%`");
-      }
-      var result = [];
-      $replace(string, rePropName, function(match, number, quote, subString) {
-        result[result.length] = quote ? $replace(subString, reEscapeChar, "$1") : number || match;
-      });
-      return result;
-    };
-    var getBaseIntrinsic = function getBaseIntrinsic2(name, allowMissing) {
-      var intrinsicName = name;
-      var alias;
-      if (hasOwn(LEGACY_ALIASES, intrinsicName)) {
-        alias = LEGACY_ALIASES[intrinsicName];
-        intrinsicName = "%" + alias[0] + "%";
-      }
-      if (hasOwn(INTRINSICS, intrinsicName)) {
-        var value = INTRINSICS[intrinsicName];
-        if (value === needsEval) {
-          value = doEval(intrinsicName);
-        }
-        if (typeof value === "undefined" && !allowMissing) {
-          throw new $TypeError("intrinsic " + name + " exists, but is not available. Please file an issue!");
-        }
-        return {
-          alias,
-          name: intrinsicName,
-          value
-        };
-      }
-      throw new $SyntaxError("intrinsic " + name + " does not exist!");
-    };
-    module2.exports = function GetIntrinsic(name, allowMissing) {
-      if (typeof name !== "string" || name.length === 0) {
-        throw new $TypeError("intrinsic name must be a non-empty string");
-      }
-      if (arguments.length > 1 && typeof allowMissing !== "boolean") {
-        throw new $TypeError('"allowMissing" argument must be a boolean');
-      }
-      if ($exec(/^%?[^%]*%?$/, name) === null) {
-        throw new $SyntaxError("`%` may not be present anywhere but at the beginning and end of the intrinsic name");
-      }
-      var parts = stringToPath(name);
-      var intrinsicBaseName = parts.length > 0 ? parts[0] : "";
-      var intrinsic = getBaseIntrinsic("%" + intrinsicBaseName + "%", allowMissing);
-      var intrinsicRealName = intrinsic.name;
-      var value = intrinsic.value;
-      var skipFurtherCaching = false;
-      var alias = intrinsic.alias;
-      if (alias) {
-        intrinsicBaseName = alias[0];
-        $spliceApply(parts, $concat([0, 1], alias));
-      }
-      for (var i = 1, isOwn = true; i < parts.length; i += 1) {
-        var part = parts[i];
-        var first = $strSlice(part, 0, 1);
-        var last = $strSlice(part, -1);
-        if ((first === '"' || first === "'" || first === "`" || (last === '"' || last === "'" || last === "`")) && first !== last) {
-          throw new $SyntaxError("property names with quotes must have matching quotes");
-        }
-        if (part === "constructor" || !isOwn) {
-          skipFurtherCaching = true;
-        }
-        intrinsicBaseName += "." + part;
-        intrinsicRealName = "%" + intrinsicBaseName + "%";
-        if (hasOwn(INTRINSICS, intrinsicRealName)) {
-          value = INTRINSICS[intrinsicRealName];
-        } else if (value != null) {
-          if (!(part in value)) {
-            if (!allowMissing) {
-              throw new $TypeError("base intrinsic for " + name + " exists, but the property is not available.");
-            }
-            return void undefined2;
-          }
-          if ($gOPD && i + 1 >= parts.length) {
-            var desc = $gOPD(value, part);
-            isOwn = !!desc;
-            if (isOwn && "get" in desc && !("originalValue" in desc.get)) {
-              value = desc.get;
-            } else {
-              value = value[part];
-            }
-          } else {
-            isOwn = hasOwn(value, part);
-            value = value[part];
-          }
-          if (isOwn && !skipFurtherCaching) {
-            INTRINSICS[intrinsicRealName] = value;
-          }
-        }
-      }
-      return value;
-    };
-  }
-});
-
-// node_modules/has-tostringtag/shams.js
-var require_shams2 = __commonJS({
-  "node_modules/has-tostringtag/shams.js"(exports2, module2) {
-    "use strict";
-    var hasSymbols = require_shams();
-    module2.exports = function hasToStringTagShams() {
-      return hasSymbols() && !!Symbol.toStringTag;
-    };
-  }
-});
-
-// node_modules/es-set-tostringtag/index.js
-var require_es_set_tostringtag = __commonJS({
-  "node_modules/es-set-tostringtag/index.js"(exports2, module2) {
-    "use strict";
-    var GetIntrinsic = require_get_intrinsic();
-    var $defineProperty = GetIntrinsic("%Object.defineProperty%", true);
-    var hasToStringTag = require_shams2()();
-    var hasOwn = require_hasown();
-    var $TypeError = require_type();
-    var toStringTag = hasToStringTag ? Symbol.toStringTag : null;
-    module2.exports = function setToStringTag(object, value) {
-      var overrideIfSet = arguments.length > 2 && !!arguments[2] && arguments[2].force;
-      var nonConfigurable = arguments.length > 2 && !!arguments[2] && arguments[2].nonConfigurable;
-      if (typeof overrideIfSet !== "undefined" && typeof overrideIfSet !== "boolean" || typeof nonConfigurable !== "undefined" && typeof nonConfigurable !== "boolean") {
-        throw new $TypeError("if provided, the `overrideIfSet` and `nonConfigurable` options must be booleans");
-      }
-      if (toStringTag && (overrideIfSet || !hasOwn(object, toStringTag))) {
-        if ($defineProperty) {
-          $defineProperty(object, toStringTag, {
-            configurable: !nonConfigurable,
-            enumerable: false,
-            value,
-            writable: false
-          });
-        } else {
-          object[toStringTag] = value;
-        }
-      }
-    };
-  }
-});
-
-// node_modules/form-data/lib/populate.js
-var require_populate = __commonJS({
-  "node_modules/form-data/lib/populate.js"(exports2, module2) {
-    "use strict";
-    module2.exports = function(dst, src) {
-      Object.keys(src).forEach(function(prop) {
-        dst[prop] = dst[prop] || src[prop];
-      });
-      return dst;
-    };
-  }
-});
-
-// node_modules/form-data/lib/form_data.js
-var require_form_data = __commonJS({
-  "node_modules/form-data/lib/form_data.js"(exports2, module2) {
-    "use strict";
-    var CombinedStream = require_combined_stream();
-    var util = require("util");
-    var path23 = require("path");
-    var http = require("http");
-    var https = require("https");
-    var parseUrl = require("url").parse;
-    var fs22 = require("fs");
-    var Stream = require("stream").Stream;
-    var crypto6 = require("crypto");
-    var mime = require_mime_types();
-    var asynckit = require_asynckit();
-    var setToStringTag = require_es_set_tostringtag();
-    var hasOwn = require_hasown();
-    var populate = require_populate();
-    function escapeHeaderParam(str) {
-      return String(str).replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/"/g, "%22");
-    }
-    function FormData(options) {
-      if (!(this instanceof FormData)) {
-        return new FormData(options);
-      }
-      this._overheadLength = 0;
-      this._valueLength = 0;
-      this._valuesToMeasure = [];
-      CombinedStream.call(this);
-      options = options || {};
-      for (var option in options) {
-        this[option] = options[option];
-      }
-    }
-    util.inherits(FormData, CombinedStream);
-    FormData.LINE_BREAK = "\r\n";
-    FormData.DEFAULT_CONTENT_TYPE = "application/octet-stream";
-    FormData.prototype.append = function(field, value, options) {
-      options = options || {};
-      if (typeof options === "string") {
-        options = { filename: options };
-      }
-      var append = CombinedStream.prototype.append.bind(this);
-      if (typeof value === "number" || value == null) {
-        value = String(value);
-      }
-      if (Array.isArray(value)) {
-        this._error(new Error("Arrays are not supported."));
-        return;
-      }
-      var header = this._multiPartHeader(field, value, options);
-      var footer = this._multiPartFooter();
-      append(header);
-      append(value);
-      append(footer);
-      this._trackLength(header, value, options);
-    };
-    FormData.prototype._trackLength = function(header, value, options) {
-      var valueLength = 0;
-      if (options.knownLength != null) {
-        valueLength += Number(options.knownLength);
-      } else if (Buffer.isBuffer(value)) {
-        valueLength = value.length;
-      } else if (typeof value === "string") {
-        valueLength = Buffer.byteLength(value);
-      }
-      this._valueLength += valueLength;
-      this._overheadLength += Buffer.byteLength(header) + FormData.LINE_BREAK.length;
-      if (!value || !value.path && !(value.readable && hasOwn(value, "httpVersion")) && !(value instanceof Stream)) {
-        return;
-      }
-      if (!options.knownLength) {
-        this._valuesToMeasure.push(value);
-      }
-    };
-    FormData.prototype._lengthRetriever = function(value, callback) {
-      if (hasOwn(value, "fd")) {
-        if (value.end != void 0 && value.end != Infinity && value.start != void 0) {
-          callback(null, value.end + 1 - (value.start ? value.start : 0));
-        } else {
-          fs22.stat(value.path, function(err, stat) {
-            if (err) {
-              callback(err);
-              return;
-            }
-            var fileSize = stat.size - (value.start ? value.start : 0);
-            callback(null, fileSize);
-          });
-        }
-      } else if (hasOwn(value, "httpVersion")) {
-        callback(null, Number(value.headers["content-length"]));
-      } else if (hasOwn(value, "httpModule")) {
-        value.on("response", function(response) {
-          value.pause();
-          callback(null, Number(response.headers["content-length"]));
-        });
-        value.resume();
-      } else {
-        callback("Unknown stream");
-      }
-    };
-    FormData.prototype._multiPartHeader = function(field, value, options) {
-      if (typeof options.header === "string") {
-        return options.header;
-      }
-      var contentDisposition = this._getContentDisposition(value, options);
-      var contentType = this._getContentType(value, options);
-      var contents = "";
-      var headers = {
-        // add custom disposition as third element or keep it two elements if not
-        "Content-Disposition": ["form-data", 'name="' + escapeHeaderParam(field) + '"'].concat(contentDisposition || []),
-        // if no content type. allow it to be empty array
-        "Content-Type": [].concat(contentType || [])
-      };
-      if (typeof options.header === "object") {
-        populate(headers, options.header);
-      }
-      var header;
-      for (var prop in headers) {
-        if (hasOwn(headers, prop)) {
-          header = headers[prop];
-          if (header == null) {
-            continue;
-          }
-          if (!Array.isArray(header)) {
-            header = [header];
-          }
-          if (header.length) {
-            contents += prop + ": " + header.join("; ") + FormData.LINE_BREAK;
-          }
-        }
-      }
-      return "--" + this.getBoundary() + FormData.LINE_BREAK + contents + FormData.LINE_BREAK;
-    };
-    FormData.prototype._getContentDisposition = function(value, options) {
-      var filename;
-      if (typeof options.filepath === "string") {
-        filename = path23.normalize(options.filepath).replace(/\\/g, "/");
-      } else if (options.filename || value && (value.name || value.path)) {
-        filename = path23.basename(options.filename || value && (value.name || value.path));
-      } else if (value && value.readable && hasOwn(value, "httpVersion")) {
-        filename = path23.basename(value.client._httpMessage.path || "");
-      }
-      if (filename) {
-        return 'filename="' + escapeHeaderParam(filename) + '"';
-      }
-    };
-    FormData.prototype._getContentType = function(value, options) {
-      var contentType = options.contentType;
-      if (!contentType && value && value.name) {
-        contentType = mime.lookup(value.name);
-      }
-      if (!contentType && value && value.path) {
-        contentType = mime.lookup(value.path);
-      }
-      if (!contentType && value && value.readable && hasOwn(value, "httpVersion")) {
-        contentType = value.headers["content-type"];
-      }
-      if (!contentType && (options.filepath || options.filename)) {
-        contentType = mime.lookup(options.filepath || options.filename);
-      }
-      if (!contentType && value && typeof value === "object") {
-        contentType = FormData.DEFAULT_CONTENT_TYPE;
-      }
-      return contentType;
-    };
-    FormData.prototype._multiPartFooter = function() {
-      return function(next) {
-        var footer = FormData.LINE_BREAK;
-        var lastPart = this._streams.length === 0;
-        if (lastPart) {
-          footer += this._lastBoundary();
-        }
-        next(footer);
-      }.bind(this);
-    };
-    FormData.prototype._lastBoundary = function() {
-      return "--" + this.getBoundary() + "--" + FormData.LINE_BREAK;
-    };
-    FormData.prototype.getHeaders = function(userHeaders) {
-      var header;
-      var formHeaders = {
-        "content-type": "multipart/form-data; boundary=" + this.getBoundary()
-      };
-      for (header in userHeaders) {
-        if (hasOwn(userHeaders, header)) {
-          formHeaders[header.toLowerCase()] = userHeaders[header];
-        }
-      }
-      return formHeaders;
-    };
-    FormData.prototype.setBoundary = function(boundary) {
-      if (typeof boundary !== "string") {
-        throw new TypeError("FormData boundary must be a string");
-      }
-      this._boundary = boundary;
-    };
-    FormData.prototype.getBoundary = function() {
-      if (!this._boundary) {
-        this._generateBoundary();
-      }
-      return this._boundary;
-    };
-    FormData.prototype.getBuffer = function() {
-      var dataBuffer = new Buffer.alloc(0);
-      var boundary = this.getBoundary();
-      for (var i = 0, len = this._streams.length; i < len; i++) {
-        if (typeof this._streams[i] !== "function") {
-          if (Buffer.isBuffer(this._streams[i])) {
-            dataBuffer = Buffer.concat([dataBuffer, this._streams[i]]);
-          } else {
-            dataBuffer = Buffer.concat([dataBuffer, Buffer.from(this._streams[i])]);
-          }
-          if (typeof this._streams[i] !== "string" || this._streams[i].substring(2, boundary.length + 2) !== boundary) {
-            dataBuffer = Buffer.concat([dataBuffer, Buffer.from(FormData.LINE_BREAK)]);
-          }
-        }
-      }
-      return Buffer.concat([dataBuffer, Buffer.from(this._lastBoundary())]);
-    };
-    FormData.prototype._generateBoundary = function() {
-      this._boundary = "--------------------------" + crypto6.randomBytes(12).toString("hex");
-    };
-    FormData.prototype.getLengthSync = function() {
-      var knownLength = this._overheadLength + this._valueLength;
-      if (this._streams.length) {
-        knownLength += this._lastBoundary().length;
-      }
-      if (!this.hasKnownLength()) {
-        this._error(new Error("Cannot calculate proper length in synchronous way."));
-      }
-      return knownLength;
-    };
-    FormData.prototype.hasKnownLength = function() {
-      var hasKnownLength = true;
-      if (this._valuesToMeasure.length) {
-        hasKnownLength = false;
-      }
-      return hasKnownLength;
-    };
-    FormData.prototype.getLength = function(cb) {
-      var knownLength = this._overheadLength + this._valueLength;
-      if (this._streams.length) {
-        knownLength += this._lastBoundary().length;
-      }
-      if (!this._valuesToMeasure.length) {
-        process.nextTick(cb.bind(this, null, knownLength));
-        return;
-      }
-      asynckit.parallel(this._valuesToMeasure, this._lengthRetriever, function(err, values) {
-        if (err) {
-          cb(err);
-          return;
-        }
-        values.forEach(function(length) {
-          knownLength += length;
-        });
-        cb(null, knownLength);
-      });
-    };
-    FormData.prototype.submit = function(params, cb) {
-      var request;
-      var options;
-      var defaults = { method: "post" };
-      if (typeof params === "string") {
-        params = parseUrl(params);
-        options = populate({
-          port: params.port,
-          path: params.pathname,
-          host: params.hostname,
-          protocol: params.protocol
-        }, defaults);
-      } else {
-        options = populate(params, defaults);
-        if (!options.port) {
-          options.port = options.protocol === "https:" ? 443 : 80;
-        }
-      }
-      options.headers = this.getHeaders(params.headers);
-      if (options.protocol === "https:") {
-        request = https.request(options);
-      } else {
-        request = http.request(options);
-      }
-      this.getLength(function(err, length) {
-        if (err && err !== "Unknown stream") {
-          this._error(err);
-          return;
-        }
-        if (length) {
-          request.setHeader("Content-Length", length);
-        }
-        this.pipe(request);
-        if (cb) {
-          var onResponse;
-          var callback = function(error, responce) {
-            request.removeListener("error", callback);
-            request.removeListener("response", onResponse);
-            return cb.call(this, error, responce);
-          };
-          onResponse = callback.bind(this, null);
-          request.on("error", callback);
-          request.on("response", onResponse);
-        }
-      }.bind(this));
-      return request;
-    };
-    FormData.prototype._error = function(err) {
-      if (!this.error) {
-        this.error = err;
-        this.pause();
-        this.emit("error", err);
-      }
-    };
-    FormData.prototype.toString = function() {
-      return "[object FormData]";
-    };
-    setToStringTag(FormData.prototype, "FormData");
-    module2.exports = FormData;
   }
 });
 
@@ -24882,10 +21678,10 @@ var require_xlsx = __commonJS({
       function parse_StrRun(data) {
         return { ich: data.read_shift(2), ifnt: data.read_shift(2) };
       }
-      function write_StrRun(run, o) {
+      function write_StrRun(run2, o) {
         if (!o) o = new_buf(4);
-        o.write_shift(2, run.ich || 0);
-        o.write_shift(2, run.ifnt || 0);
+        o.write_shift(2, run2.ich || 0);
+        o.write_shift(2, run2.ifnt || 0);
         return o;
       }
       function parse_RichStr(data, length) {
@@ -49999,6 +46795,20472 @@ var require_xlsx = __commonJS({
   }
 });
 
+// node_modules/cfb/cfb.js
+var require_cfb = __commonJS({
+  "node_modules/cfb/cfb.js"(exports2, module2) {
+    var Base64_map = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
+    function Base64_encode(input) {
+      var o = "";
+      var c1 = 0, c2 = 0, c3 = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0;
+      for (var i = 0; i < input.length; ) {
+        c1 = input.charCodeAt(i++);
+        e1 = c1 >> 2;
+        c2 = input.charCodeAt(i++);
+        e2 = (c1 & 3) << 4 | c2 >> 4;
+        c3 = input.charCodeAt(i++);
+        e3 = (c2 & 15) << 2 | c3 >> 6;
+        e4 = c3 & 63;
+        if (isNaN(c2)) e3 = e4 = 64;
+        else if (isNaN(c3)) e4 = 64;
+        o += Base64_map.charAt(e1) + Base64_map.charAt(e2) + Base64_map.charAt(e3) + Base64_map.charAt(e4);
+      }
+      return o;
+    }
+    function Base64_decode(input) {
+      var o = "";
+      var c1 = 0, c2 = 0, c3 = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0;
+      input = input.replace(/[^\w\+\/\=]/g, "");
+      for (var i = 0; i < input.length; ) {
+        e1 = Base64_map.indexOf(input.charAt(i++));
+        e2 = Base64_map.indexOf(input.charAt(i++));
+        c1 = e1 << 2 | e2 >> 4;
+        o += String.fromCharCode(c1);
+        e3 = Base64_map.indexOf(input.charAt(i++));
+        c2 = (e2 & 15) << 4 | e3 >> 2;
+        if (e3 !== 64) o += String.fromCharCode(c2);
+        e4 = Base64_map.indexOf(input.charAt(i++));
+        c3 = (e3 & 3) << 6 | e4;
+        if (e4 !== 64) o += String.fromCharCode(c3);
+      }
+      return o;
+    }
+    var has_buf = (function() {
+      return typeof Buffer !== "undefined" && typeof process !== "undefined" && typeof process.versions !== "undefined" && !!process.versions.node;
+    })();
+    var Buffer_from = (function() {
+      if (typeof Buffer !== "undefined") {
+        var nbfs = !Buffer.from;
+        if (!nbfs) try {
+          Buffer.from("foo", "utf8");
+        } catch (e) {
+          nbfs = true;
+        }
+        return nbfs ? function(buf, enc) {
+          return enc ? new Buffer(buf, enc) : new Buffer(buf);
+        } : Buffer.from.bind(Buffer);
+      }
+      return function() {
+      };
+    })();
+    function new_raw_buf(len) {
+      if (has_buf) {
+        if (Buffer.alloc) return Buffer.alloc(len);
+        var b = new Buffer(len);
+        b.fill(0);
+        return b;
+      }
+      return typeof Uint8Array != "undefined" ? new Uint8Array(len) : new Array(len);
+    }
+    function new_unsafe_buf(len) {
+      if (has_buf) return Buffer.allocUnsafe ? Buffer.allocUnsafe(len) : new Buffer(len);
+      return typeof Uint8Array != "undefined" ? new Uint8Array(len) : new Array(len);
+    }
+    var s2a = function s2a2(s) {
+      if (has_buf) return Buffer_from(s, "binary");
+      return s.split("").map(function(x) {
+        return x.charCodeAt(0) & 255;
+      });
+    };
+    var chr0 = /\u0000/g;
+    var chr1 = /[\u0001-\u0006]/g;
+    var __toBuffer = function(bufs) {
+      var x = [];
+      for (var i = 0; i < bufs[0].length; ++i) {
+        x.push.apply(x, bufs[0][i]);
+      }
+      return x;
+    };
+    var ___toBuffer = __toBuffer;
+    var __utf16le = function(b, s, e) {
+      var ss = [];
+      for (var i = s; i < e; i += 2) ss.push(String.fromCharCode(__readUInt16LE(b, i)));
+      return ss.join("").replace(chr0, "");
+    };
+    var ___utf16le = __utf16le;
+    var __hexlify = function(b, s, l) {
+      var ss = [];
+      for (var i = s; i < s + l; ++i) ss.push(("0" + b[i].toString(16)).slice(-2));
+      return ss.join("");
+    };
+    var ___hexlify = __hexlify;
+    var __bconcat = function(bufs) {
+      if (Array.isArray(bufs[0])) return [].concat.apply([], bufs);
+      var maxlen = 0, i = 0;
+      for (i = 0; i < bufs.length; ++i) maxlen += bufs[i].length;
+      var o = new Uint8Array(maxlen);
+      for (i = 0, maxlen = 0; i < bufs.length; maxlen += bufs[i].length, ++i) o.set(bufs[i], maxlen);
+      return o;
+    };
+    var bconcat = __bconcat;
+    if (has_buf) {
+      __utf16le = function(b, s, e) {
+        if (!Buffer.isBuffer(b)) return ___utf16le(b, s, e);
+        return b.toString("utf16le", s, e).replace(chr0, "");
+      };
+      __hexlify = function(b, s, l) {
+        return Buffer.isBuffer(b) ? b.toString("hex", s, s + l) : ___hexlify(b, s, l);
+      };
+      __toBuffer = function(bufs) {
+        return bufs[0].length > 0 && Buffer.isBuffer(bufs[0][0]) ? Buffer.concat(bufs[0]) : ___toBuffer(bufs);
+      };
+      s2a = function(s) {
+        return Buffer_from(s, "binary");
+      };
+      bconcat = function(bufs) {
+        return Buffer.isBuffer(bufs[0]) ? Buffer.concat(bufs) : __bconcat(bufs);
+      };
+    }
+    var __readUInt8 = function(b, idx) {
+      return b[idx];
+    };
+    var __readUInt16LE = function(b, idx) {
+      return b[idx + 1] * (1 << 8) + b[idx];
+    };
+    var __readInt16LE = function(b, idx) {
+      var u = b[idx + 1] * (1 << 8) + b[idx];
+      return u < 32768 ? u : (65535 - u + 1) * -1;
+    };
+    var __readUInt32LE = function(b, idx) {
+      return b[idx + 3] * (1 << 24) + (b[idx + 2] << 16) + (b[idx + 1] << 8) + b[idx];
+    };
+    var __readInt32LE = function(b, idx) {
+      return (b[idx + 3] << 24) + (b[idx + 2] << 16) + (b[idx + 1] << 8) + b[idx];
+    };
+    function ReadShift(size, t) {
+      var oI, oS, type = 0;
+      switch (size) {
+        case 1:
+          oI = __readUInt8(this, this.l);
+          break;
+        case 2:
+          oI = (t !== "i" ? __readUInt16LE : __readInt16LE)(this, this.l);
+          break;
+        case 4:
+          oI = __readInt32LE(this, this.l);
+          break;
+        case 16:
+          type = 2;
+          oS = __hexlify(this, this.l, size);
+      }
+      this.l += size;
+      if (type === 0) return oI;
+      return oS;
+    }
+    var __writeUInt32LE = function(b, val, idx) {
+      b[idx] = val & 255;
+      b[idx + 1] = val >>> 8 & 255;
+      b[idx + 2] = val >>> 16 & 255;
+      b[idx + 3] = val >>> 24 & 255;
+    };
+    var __writeInt32LE = function(b, val, idx) {
+      b[idx] = val & 255;
+      b[idx + 1] = val >> 8 & 255;
+      b[idx + 2] = val >> 16 & 255;
+      b[idx + 3] = val >> 24 & 255;
+    };
+    function WriteShift(t, val, f) {
+      var size = 0, i = 0;
+      switch (f) {
+        case "hex":
+          for (; i < t; ++i) {
+            this[this.l++] = parseInt(val.slice(2 * i, 2 * i + 2), 16) || 0;
+          }
+          return this;
+        case "utf16le":
+          var end = this.l + t;
+          for (i = 0; i < Math.min(val.length, t); ++i) {
+            var cc = val.charCodeAt(i);
+            this[this.l++] = cc & 255;
+            this[this.l++] = cc >> 8;
+          }
+          while (this.l < end) this[this.l++] = 0;
+          return this;
+      }
+      switch (t) {
+        case 1:
+          size = 1;
+          this[this.l] = val & 255;
+          break;
+        case 2:
+          size = 2;
+          this[this.l] = val & 255;
+          val >>>= 8;
+          this[this.l + 1] = val & 255;
+          break;
+        case 4:
+          size = 4;
+          __writeUInt32LE(this, val, this.l);
+          break;
+        case -4:
+          size = 4;
+          __writeInt32LE(this, val, this.l);
+          break;
+      }
+      this.l += size;
+      return this;
+    }
+    function CheckField(hexstr, fld) {
+      var m = __hexlify(this, this.l, hexstr.length >> 1);
+      if (m !== hexstr) throw new Error(fld + "Expected " + hexstr + " saw " + m);
+      this.l += hexstr.length >> 1;
+    }
+    function prep_blob(blob, pos) {
+      blob.l = pos;
+      blob.read_shift = ReadShift;
+      blob.chk = CheckField;
+      blob.write_shift = WriteShift;
+    }
+    function new_buf(sz) {
+      var o = new_raw_buf(sz);
+      prep_blob(o, 0);
+      return o;
+    }
+    /*! crc32.js (C) 2014-present SheetJS -- http://sheetjs.com */
+    var CRC32 = (function() {
+      var CRC322 = {};
+      CRC322.version = "1.2.1";
+      function signed_crc_table() {
+        var c = 0, table = new Array(256);
+        for (var n = 0; n != 256; ++n) {
+          c = n;
+          c = c & 1 ? -306674912 ^ c >>> 1 : c >>> 1;
+          c = c & 1 ? -306674912 ^ c >>> 1 : c >>> 1;
+          c = c & 1 ? -306674912 ^ c >>> 1 : c >>> 1;
+          c = c & 1 ? -306674912 ^ c >>> 1 : c >>> 1;
+          c = c & 1 ? -306674912 ^ c >>> 1 : c >>> 1;
+          c = c & 1 ? -306674912 ^ c >>> 1 : c >>> 1;
+          c = c & 1 ? -306674912 ^ c >>> 1 : c >>> 1;
+          c = c & 1 ? -306674912 ^ c >>> 1 : c >>> 1;
+          table[n] = c;
+        }
+        return typeof Int32Array !== "undefined" ? new Int32Array(table) : table;
+      }
+      var T0 = signed_crc_table();
+      function slice_by_16_tables(T) {
+        var c = 0, v = 0, n = 0, table = typeof Int32Array !== "undefined" ? new Int32Array(4096) : new Array(4096);
+        for (n = 0; n != 256; ++n) table[n] = T[n];
+        for (n = 0; n != 256; ++n) {
+          v = T[n];
+          for (c = 256 + n; c < 4096; c += 256) v = table[c] = v >>> 8 ^ T[v & 255];
+        }
+        var out = [];
+        for (n = 1; n != 16; ++n) out[n - 1] = typeof Int32Array !== "undefined" ? table.subarray(n * 256, n * 256 + 256) : table.slice(n * 256, n * 256 + 256);
+        return out;
+      }
+      var TT = slice_by_16_tables(T0);
+      var T1 = TT[0], T2 = TT[1], T3 = TT[2], T4 = TT[3], T5 = TT[4];
+      var T6 = TT[5], T7 = TT[6], T8 = TT[7], T9 = TT[8], Ta = TT[9];
+      var Tb = TT[10], Tc = TT[11], Td = TT[12], Te = TT[13], Tf = TT[14];
+      function crc32_bstr(bstr, seed) {
+        var C = seed ^ -1;
+        for (var i = 0, L = bstr.length; i < L; ) C = C >>> 8 ^ T0[(C ^ bstr.charCodeAt(i++)) & 255];
+        return ~C;
+      }
+      function crc32_buf(B, seed) {
+        var C = seed ^ -1, L = B.length - 15, i = 0;
+        for (; i < L; ) C = Tf[B[i++] ^ C & 255] ^ Te[B[i++] ^ C >> 8 & 255] ^ Td[B[i++] ^ C >> 16 & 255] ^ Tc[B[i++] ^ C >>> 24] ^ Tb[B[i++]] ^ Ta[B[i++]] ^ T9[B[i++]] ^ T8[B[i++]] ^ T7[B[i++]] ^ T6[B[i++]] ^ T5[B[i++]] ^ T4[B[i++]] ^ T3[B[i++]] ^ T2[B[i++]] ^ T1[B[i++]] ^ T0[B[i++]];
+        L += 15;
+        while (i < L) C = C >>> 8 ^ T0[(C ^ B[i++]) & 255];
+        return ~C;
+      }
+      function crc32_str(str, seed) {
+        var C = seed ^ -1;
+        for (var i = 0, L = str.length, c = 0, d = 0; i < L; ) {
+          c = str.charCodeAt(i++);
+          if (c < 128) {
+            C = C >>> 8 ^ T0[(C ^ c) & 255];
+          } else if (c < 2048) {
+            C = C >>> 8 ^ T0[(C ^ (192 | c >> 6 & 31)) & 255];
+            C = C >>> 8 ^ T0[(C ^ (128 | c & 63)) & 255];
+          } else if (c >= 55296 && c < 57344) {
+            c = (c & 1023) + 64;
+            d = str.charCodeAt(i++) & 1023;
+            C = C >>> 8 ^ T0[(C ^ (240 | c >> 8 & 7)) & 255];
+            C = C >>> 8 ^ T0[(C ^ (128 | c >> 2 & 63)) & 255];
+            C = C >>> 8 ^ T0[(C ^ (128 | d >> 6 & 15 | (c & 3) << 4)) & 255];
+            C = C >>> 8 ^ T0[(C ^ (128 | d & 63)) & 255];
+          } else {
+            C = C >>> 8 ^ T0[(C ^ (224 | c >> 12 & 15)) & 255];
+            C = C >>> 8 ^ T0[(C ^ (128 | c >> 6 & 63)) & 255];
+            C = C >>> 8 ^ T0[(C ^ (128 | c & 63)) & 255];
+          }
+        }
+        return ~C;
+      }
+      CRC322.table = T0;
+      CRC322.bstr = crc32_bstr;
+      CRC322.buf = crc32_buf;
+      CRC322.str = crc32_str;
+      return CRC322;
+    })();
+    var CFB = (function _CFB() {
+      var exports3 = {};
+      exports3.version = "1.2.2";
+      function namecmp(l, r) {
+        var L = l.split("/"), R = r.split("/");
+        for (var i2 = 0, c = 0, Z = Math.min(L.length, R.length); i2 < Z; ++i2) {
+          if (c = L[i2].length - R[i2].length) return c;
+          if (L[i2] != R[i2]) return L[i2] < R[i2] ? -1 : 1;
+        }
+        return L.length - R.length;
+      }
+      function dirname(p) {
+        if (p.charAt(p.length - 1) == "/") return p.slice(0, -1).indexOf("/") === -1 ? p : dirname(p.slice(0, -1));
+        var c = p.lastIndexOf("/");
+        return c === -1 ? p : p.slice(0, c + 1);
+      }
+      function filename(p) {
+        if (p.charAt(p.length - 1) == "/") return filename(p.slice(0, -1));
+        var c = p.lastIndexOf("/");
+        return c === -1 ? p : p.slice(c + 1);
+      }
+      function write_dos_date(buf, date) {
+        if (typeof date === "string") date = new Date(date);
+        var hms = date.getHours();
+        hms = hms << 6 | date.getMinutes();
+        hms = hms << 5 | date.getSeconds() >>> 1;
+        buf.write_shift(2, hms);
+        var ymd = date.getFullYear() - 1980;
+        ymd = ymd << 4 | date.getMonth() + 1;
+        ymd = ymd << 5 | date.getDate();
+        buf.write_shift(2, ymd);
+      }
+      function parse_dos_date(buf) {
+        var hms = buf.read_shift(2) & 65535;
+        var ymd = buf.read_shift(2) & 65535;
+        var val = /* @__PURE__ */ new Date();
+        var d = ymd & 31;
+        ymd >>>= 5;
+        var m = ymd & 15;
+        ymd >>>= 4;
+        val.setMilliseconds(0);
+        val.setFullYear(ymd + 1980);
+        val.setMonth(m - 1);
+        val.setDate(d);
+        var S = hms & 31;
+        hms >>>= 5;
+        var M = hms & 63;
+        hms >>>= 6;
+        val.setHours(hms);
+        val.setMinutes(M);
+        val.setSeconds(S << 1);
+        return val;
+      }
+      function parse_extra_field(blob) {
+        prep_blob(blob, 0);
+        var o = {};
+        var flags = 0;
+        while (blob.l <= blob.length - 4) {
+          var type = blob.read_shift(2);
+          var sz = blob.read_shift(2), tgt = blob.l + sz;
+          var p = {};
+          switch (type) {
+            /* UNIX-style Timestamps */
+            case 21589:
+              {
+                flags = blob.read_shift(1);
+                if (flags & 1) p.mtime = blob.read_shift(4);
+                if (sz > 5) {
+                  if (flags & 2) p.atime = blob.read_shift(4);
+                  if (flags & 4) p.ctime = blob.read_shift(4);
+                }
+                if (p.mtime) p.mt = new Date(p.mtime * 1e3);
+              }
+              break;
+          }
+          blob.l = tgt;
+          o[type] = p;
+        }
+        return o;
+      }
+      var fs22;
+      function get_fs() {
+        return fs22 || (fs22 = require("fs"));
+      }
+      function parse(file, options) {
+        if (file[0] == 80 && file[1] == 75) return parse_zip(file, options);
+        if ((file[0] | 32) == 109 && (file[1] | 32) == 105) return parse_mad(file, options);
+        if (file.length < 512) throw new Error("CFB file size " + file.length + " < 512");
+        var mver = 3;
+        var ssz = 512;
+        var nmfs = 0;
+        var difat_sec_cnt = 0;
+        var dir_start = 0;
+        var minifat_start = 0;
+        var difat_start = 0;
+        var fat_addrs = [];
+        var blob = file.slice(0, 512);
+        prep_blob(blob, 0);
+        var mv = check_get_mver(blob);
+        mver = mv[0];
+        switch (mver) {
+          case 3:
+            ssz = 512;
+            break;
+          case 4:
+            ssz = 4096;
+            break;
+          case 0:
+            if (mv[1] == 0) return parse_zip(file, options);
+          /* falls through */
+          default:
+            throw new Error("Major Version: Expected 3 or 4 saw " + mver);
+        }
+        if (ssz !== 512) {
+          blob = file.slice(0, ssz);
+          prep_blob(
+            blob,
+            28
+            /* blob.l */
+          );
+        }
+        var header = file.slice(0, ssz);
+        check_shifts(blob, mver);
+        var dir_cnt = blob.read_shift(4, "i");
+        if (mver === 3 && dir_cnt !== 0) throw new Error("# Directory Sectors: Expected 0 saw " + dir_cnt);
+        blob.l += 4;
+        dir_start = blob.read_shift(4, "i");
+        blob.l += 4;
+        blob.chk("00100000", "Mini Stream Cutoff Size: ");
+        minifat_start = blob.read_shift(4, "i");
+        nmfs = blob.read_shift(4, "i");
+        difat_start = blob.read_shift(4, "i");
+        difat_sec_cnt = blob.read_shift(4, "i");
+        for (var q2 = -1, j = 0; j < 109; ++j) {
+          q2 = blob.read_shift(4, "i");
+          if (q2 < 0) break;
+          fat_addrs[j] = q2;
+        }
+        var sectors = sectorify(file, ssz);
+        sleuth_fat(difat_start, difat_sec_cnt, sectors, ssz, fat_addrs);
+        var sector_list = make_sector_list(sectors, dir_start, fat_addrs, ssz);
+        sector_list[dir_start].name = "!Directory";
+        if (nmfs > 0 && minifat_start !== ENDOFCHAIN) sector_list[minifat_start].name = "!MiniFAT";
+        sector_list[fat_addrs[0]].name = "!FAT";
+        sector_list.fat_addrs = fat_addrs;
+        sector_list.ssz = ssz;
+        var files = {}, Paths = [], FileIndex = [], FullPaths = [];
+        read_directory(dir_start, sector_list, sectors, Paths, nmfs, files, FileIndex, minifat_start);
+        build_full_paths(FileIndex, FullPaths, Paths);
+        Paths.shift();
+        var o = {
+          FileIndex,
+          FullPaths
+        };
+        if (options && options.raw) o.raw = { header, sectors };
+        return o;
+      }
+      function check_get_mver(blob) {
+        if (blob[blob.l] == 80 && blob[blob.l + 1] == 75) return [0, 0];
+        blob.chk(HEADER_SIGNATURE, "Header Signature: ");
+        blob.l += 16;
+        var mver = blob.read_shift(2, "u");
+        return [blob.read_shift(2, "u"), mver];
+      }
+      function check_shifts(blob, mver) {
+        var shift = 9;
+        blob.l += 2;
+        switch (shift = blob.read_shift(2)) {
+          case 9:
+            if (mver != 3) throw new Error("Sector Shift: Expected 9 saw " + shift);
+            break;
+          case 12:
+            if (mver != 4) throw new Error("Sector Shift: Expected 12 saw " + shift);
+            break;
+          default:
+            throw new Error("Sector Shift: Expected 9 or 12 saw " + shift);
+        }
+        blob.chk("0600", "Mini Sector Shift: ");
+        blob.chk("000000000000", "Reserved: ");
+      }
+      function sectorify(file, ssz) {
+        var nsectors = Math.ceil(file.length / ssz) - 1;
+        var sectors = [];
+        for (var i2 = 1; i2 < nsectors; ++i2) sectors[i2 - 1] = file.slice(i2 * ssz, (i2 + 1) * ssz);
+        sectors[nsectors - 1] = file.slice(nsectors * ssz);
+        return sectors;
+      }
+      function build_full_paths(FI, FP, Paths) {
+        var i2 = 0, L = 0, R = 0, C = 0, j = 0, pl = Paths.length;
+        var dad = [], q2 = [];
+        for (; i2 < pl; ++i2) {
+          dad[i2] = q2[i2] = i2;
+          FP[i2] = Paths[i2];
+        }
+        for (; j < q2.length; ++j) {
+          i2 = q2[j];
+          L = FI[i2].L;
+          R = FI[i2].R;
+          C = FI[i2].C;
+          if (dad[i2] === i2) {
+            if (L !== -1 && dad[L] !== L) dad[i2] = dad[L];
+            if (R !== -1 && dad[R] !== R) dad[i2] = dad[R];
+          }
+          if (C !== -1) dad[C] = i2;
+          if (L !== -1 && i2 != dad[i2]) {
+            dad[L] = dad[i2];
+            if (q2.lastIndexOf(L) < j) q2.push(L);
+          }
+          if (R !== -1 && i2 != dad[i2]) {
+            dad[R] = dad[i2];
+            if (q2.lastIndexOf(R) < j) q2.push(R);
+          }
+        }
+        for (i2 = 1; i2 < pl; ++i2) if (dad[i2] === i2) {
+          if (R !== -1 && dad[R] !== R) dad[i2] = dad[R];
+          else if (L !== -1 && dad[L] !== L) dad[i2] = dad[L];
+        }
+        for (i2 = 1; i2 < pl; ++i2) {
+          if (FI[i2].type === 0) continue;
+          j = i2;
+          if (j != dad[j]) do {
+            j = dad[j];
+            FP[i2] = FP[j] + "/" + FP[i2];
+          } while (j !== 0 && -1 !== dad[j] && j != dad[j]);
+          dad[i2] = -1;
+        }
+        FP[0] += "/";
+        for (i2 = 1; i2 < pl; ++i2) {
+          if (FI[i2].type !== 2) FP[i2] += "/";
+        }
+      }
+      function get_mfat_entry(entry, payload, mini) {
+        var start = entry.start, size = entry.size;
+        var o = [];
+        var idx = start;
+        while (mini && size > 0 && idx >= 0) {
+          o.push(payload.slice(idx * MSSZ, idx * MSSZ + MSSZ));
+          size -= MSSZ;
+          idx = __readInt32LE(mini, idx * 4);
+        }
+        if (o.length === 0) return new_buf(0);
+        return bconcat(o).slice(0, entry.size);
+      }
+      function sleuth_fat(idx, cnt, sectors, ssz, fat_addrs) {
+        var q2 = ENDOFCHAIN;
+        if (idx === ENDOFCHAIN) {
+          if (cnt !== 0) throw new Error("DIFAT chain shorter than expected");
+        } else if (idx !== -1) {
+          var sector = sectors[idx], m = (ssz >>> 2) - 1;
+          if (!sector) return;
+          for (var i2 = 0; i2 < m; ++i2) {
+            if ((q2 = __readInt32LE(sector, i2 * 4)) === ENDOFCHAIN) break;
+            fat_addrs.push(q2);
+          }
+          if (cnt >= 1) sleuth_fat(__readInt32LE(sector, ssz - 4), cnt - 1, sectors, ssz, fat_addrs);
+        }
+      }
+      function get_sector_list(sectors, start, fat_addrs, ssz, chkd) {
+        var buf = [], buf_chain = [];
+        if (!chkd) chkd = [];
+        var modulus = ssz - 1, j = 0, jj = 0;
+        for (j = start; j >= 0; ) {
+          chkd[j] = true;
+          buf[buf.length] = j;
+          buf_chain.push(sectors[j]);
+          var addr = fat_addrs[Math.floor(j * 4 / ssz)];
+          jj = j * 4 & modulus;
+          if (ssz < 4 + jj) throw new Error("FAT boundary crossed: " + j + " 4 " + ssz);
+          if (!sectors[addr]) break;
+          j = __readInt32LE(sectors[addr], jj);
+        }
+        return { nodes: buf, data: __toBuffer([buf_chain]) };
+      }
+      function make_sector_list(sectors, dir_start, fat_addrs, ssz) {
+        var sl = sectors.length, sector_list = [];
+        var chkd = [], buf = [], buf_chain = [];
+        var modulus = ssz - 1, i2 = 0, j = 0, k = 0, jj = 0;
+        for (i2 = 0; i2 < sl; ++i2) {
+          buf = [];
+          k = i2 + dir_start;
+          if (k >= sl) k -= sl;
+          if (chkd[k]) continue;
+          buf_chain = [];
+          var seen = [];
+          for (j = k; j >= 0; ) {
+            seen[j] = true;
+            chkd[j] = true;
+            buf[buf.length] = j;
+            buf_chain.push(sectors[j]);
+            var addr = fat_addrs[Math.floor(j * 4 / ssz)];
+            jj = j * 4 & modulus;
+            if (ssz < 4 + jj) throw new Error("FAT boundary crossed: " + j + " 4 " + ssz);
+            if (!sectors[addr]) break;
+            j = __readInt32LE(sectors[addr], jj);
+            if (seen[j]) break;
+          }
+          sector_list[k] = { nodes: buf, data: __toBuffer([buf_chain]) };
+        }
+        return sector_list;
+      }
+      function read_directory(dir_start, sector_list, sectors, Paths, nmfs, files, FileIndex, mini) {
+        var minifat_store = 0, pl = Paths.length ? 2 : 0;
+        var sector = sector_list[dir_start].data;
+        var i2 = 0, namelen = 0, name;
+        for (; i2 < sector.length; i2 += 128) {
+          var blob = sector.slice(i2, i2 + 128);
+          prep_blob(blob, 64);
+          namelen = blob.read_shift(2);
+          name = __utf16le(blob, 0, namelen - pl);
+          Paths.push(name);
+          var o = {
+            name,
+            type: blob.read_shift(1),
+            color: blob.read_shift(1),
+            L: blob.read_shift(4, "i"),
+            R: blob.read_shift(4, "i"),
+            C: blob.read_shift(4, "i"),
+            clsid: blob.read_shift(16),
+            state: blob.read_shift(4, "i"),
+            start: 0,
+            size: 0
+          };
+          var ctime = blob.read_shift(2) + blob.read_shift(2) + blob.read_shift(2) + blob.read_shift(2);
+          if (ctime !== 0) o.ct = read_date(blob, blob.l - 8);
+          var mtime = blob.read_shift(2) + blob.read_shift(2) + blob.read_shift(2) + blob.read_shift(2);
+          if (mtime !== 0) o.mt = read_date(blob, blob.l - 8);
+          o.start = blob.read_shift(4, "i");
+          o.size = blob.read_shift(4, "i");
+          if (o.size < 0 && o.start < 0) {
+            o.size = o.type = 0;
+            o.start = ENDOFCHAIN;
+            o.name = "";
+          }
+          if (o.type === 5) {
+            minifat_store = o.start;
+            if (nmfs > 0 && minifat_store !== ENDOFCHAIN) sector_list[minifat_store].name = "!StreamData";
+          } else if (o.size >= 4096) {
+            o.storage = "fat";
+            if (sector_list[o.start] === void 0) sector_list[o.start] = get_sector_list(sectors, o.start, sector_list.fat_addrs, sector_list.ssz);
+            sector_list[o.start].name = o.name;
+            o.content = sector_list[o.start].data.slice(0, o.size);
+          } else {
+            o.storage = "minifat";
+            if (o.size < 0) o.size = 0;
+            else if (minifat_store !== ENDOFCHAIN && o.start !== ENDOFCHAIN && sector_list[minifat_store]) {
+              o.content = get_mfat_entry(o, sector_list[minifat_store].data, (sector_list[mini] || {}).data);
+            }
+          }
+          if (o.content) prep_blob(o.content, 0);
+          files[name] = o;
+          FileIndex.push(o);
+        }
+      }
+      function read_date(blob, offset) {
+        return new Date((__readUInt32LE(blob, offset + 4) / 1e7 * Math.pow(2, 32) + __readUInt32LE(blob, offset) / 1e7 - 11644473600) * 1e3);
+      }
+      function read_file(filename2, options) {
+        get_fs();
+        return parse(fs22.readFileSync(filename2), options);
+      }
+      function read(blob, options) {
+        var type = options && options.type;
+        if (!type) {
+          if (has_buf && Buffer.isBuffer(blob)) type = "buffer";
+        }
+        switch (type || "base64") {
+          case "file":
+            return read_file(blob, options);
+          case "base64":
+            return parse(s2a(Base64_decode(blob)), options);
+          case "binary":
+            return parse(s2a(blob), options);
+        }
+        return parse(blob, options);
+      }
+      function init_cfb(cfb, opts) {
+        var o = opts || {}, root = o.root || "Root Entry";
+        if (!cfb.FullPaths) cfb.FullPaths = [];
+        if (!cfb.FileIndex) cfb.FileIndex = [];
+        if (cfb.FullPaths.length !== cfb.FileIndex.length) throw new Error("inconsistent CFB structure");
+        if (cfb.FullPaths.length === 0) {
+          cfb.FullPaths[0] = root + "/";
+          cfb.FileIndex[0] = { name: root, type: 5 };
+        }
+        if (o.CLSID) cfb.FileIndex[0].clsid = o.CLSID;
+        seed_cfb(cfb);
+      }
+      function seed_cfb(cfb) {
+        var nm = "Sh33tJ5";
+        if (CFB.find(cfb, "/" + nm)) return;
+        var p = new_buf(4);
+        p[0] = 55;
+        p[1] = p[3] = 50;
+        p[2] = 54;
+        cfb.FileIndex.push({ name: nm, type: 2, content: p, size: 4, L: 69, R: 69, C: 69 });
+        cfb.FullPaths.push(cfb.FullPaths[0] + nm);
+        rebuild_cfb(cfb);
+      }
+      function rebuild_cfb(cfb, f) {
+        init_cfb(cfb);
+        var gc = false, s = false;
+        for (var i2 = cfb.FullPaths.length - 1; i2 >= 0; --i2) {
+          var _file = cfb.FileIndex[i2];
+          switch (_file.type) {
+            case 0:
+              if (s) gc = true;
+              else {
+                cfb.FileIndex.pop();
+                cfb.FullPaths.pop();
+              }
+              break;
+            case 1:
+            case 2:
+            case 5:
+              s = true;
+              if (isNaN(_file.R * _file.L * _file.C)) gc = true;
+              if (_file.R > -1 && _file.L > -1 && _file.R == _file.L) gc = true;
+              break;
+            default:
+              gc = true;
+              break;
+          }
+        }
+        if (!gc && !f) return;
+        var now = new Date(1987, 1, 19), j = 0;
+        var fullPaths = Object.create ? /* @__PURE__ */ Object.create(null) : {};
+        var data = [];
+        for (i2 = 0; i2 < cfb.FullPaths.length; ++i2) {
+          fullPaths[cfb.FullPaths[i2]] = true;
+          if (cfb.FileIndex[i2].type === 0) continue;
+          data.push([cfb.FullPaths[i2], cfb.FileIndex[i2]]);
+        }
+        for (i2 = 0; i2 < data.length; ++i2) {
+          var dad = dirname(data[i2][0]);
+          s = fullPaths[dad];
+          while (!s) {
+            while (dirname(dad) && !fullPaths[dirname(dad)]) dad = dirname(dad);
+            data.push([dad, {
+              name: filename(dad).replace("/", ""),
+              type: 1,
+              clsid: HEADER_CLSID,
+              ct: now,
+              mt: now,
+              content: null
+            }]);
+            fullPaths[dad] = true;
+            dad = dirname(data[i2][0]);
+            s = fullPaths[dad];
+          }
+        }
+        data.sort(function(x, y) {
+          return namecmp(x[0], y[0]);
+        });
+        cfb.FullPaths = [];
+        cfb.FileIndex = [];
+        for (i2 = 0; i2 < data.length; ++i2) {
+          cfb.FullPaths[i2] = data[i2][0];
+          cfb.FileIndex[i2] = data[i2][1];
+        }
+        for (i2 = 0; i2 < data.length; ++i2) {
+          var elt = cfb.FileIndex[i2];
+          var nm = cfb.FullPaths[i2];
+          elt.name = filename(nm).replace("/", "");
+          elt.L = elt.R = elt.C = -(elt.color = 1);
+          elt.size = elt.content ? elt.content.length : 0;
+          elt.start = 0;
+          elt.clsid = elt.clsid || HEADER_CLSID;
+          if (i2 === 0) {
+            elt.C = data.length > 1 ? 1 : -1;
+            elt.size = 0;
+            elt.type = 5;
+          } else if (nm.slice(-1) == "/") {
+            for (j = i2 + 1; j < data.length; ++j) if (dirname(cfb.FullPaths[j]) == nm) break;
+            elt.C = j >= data.length ? -1 : j;
+            for (j = i2 + 1; j < data.length; ++j) if (dirname(cfb.FullPaths[j]) == dirname(nm)) break;
+            elt.R = j >= data.length ? -1 : j;
+            elt.type = 1;
+          } else {
+            if (dirname(cfb.FullPaths[i2 + 1] || "") == dirname(nm)) elt.R = i2 + 1;
+            elt.type = 2;
+          }
+        }
+      }
+      function _write(cfb, options) {
+        var _opts = options || {};
+        if (_opts.fileType == "mad") return write_mad(cfb, _opts);
+        rebuild_cfb(cfb);
+        switch (_opts.fileType) {
+          case "zip":
+            return write_zip(cfb, _opts);
+        }
+        var L = (function(cfb2) {
+          var mini_size = 0, fat_size = 0;
+          for (var i3 = 0; i3 < cfb2.FileIndex.length; ++i3) {
+            var file2 = cfb2.FileIndex[i3];
+            if (!file2.content) continue;
+            var flen2 = file2.content.length;
+            if (flen2 > 0) {
+              if (flen2 < 4096) mini_size += flen2 + 63 >> 6;
+              else fat_size += flen2 + 511 >> 9;
+            }
+          }
+          var dir_cnt = cfb2.FullPaths.length + 3 >> 2;
+          var mini_cnt = mini_size + 7 >> 3;
+          var mfat_cnt = mini_size + 127 >> 7;
+          var fat_base = mini_cnt + fat_size + dir_cnt + mfat_cnt;
+          var fat_cnt = fat_base + 127 >> 7;
+          var difat_cnt = fat_cnt <= 109 ? 0 : Math.ceil((fat_cnt - 109) / 127);
+          while (fat_base + fat_cnt + difat_cnt + 127 >> 7 > fat_cnt) difat_cnt = ++fat_cnt <= 109 ? 0 : Math.ceil((fat_cnt - 109) / 127);
+          var L2 = [1, difat_cnt, fat_cnt, mfat_cnt, dir_cnt, fat_size, mini_size, 0];
+          cfb2.FileIndex[0].size = mini_size << 6;
+          L2[7] = (cfb2.FileIndex[0].start = L2[0] + L2[1] + L2[2] + L2[3] + L2[4] + L2[5]) + (L2[6] + 7 >> 3);
+          return L2;
+        })(cfb);
+        var o = new_buf(L[7] << 9);
+        var i2 = 0, T = 0;
+        {
+          for (i2 = 0; i2 < 8; ++i2) o.write_shift(1, HEADER_SIG[i2]);
+          for (i2 = 0; i2 < 8; ++i2) o.write_shift(2, 0);
+          o.write_shift(2, 62);
+          o.write_shift(2, 3);
+          o.write_shift(2, 65534);
+          o.write_shift(2, 9);
+          o.write_shift(2, 6);
+          for (i2 = 0; i2 < 3; ++i2) o.write_shift(2, 0);
+          o.write_shift(4, 0);
+          o.write_shift(4, L[2]);
+          o.write_shift(4, L[0] + L[1] + L[2] + L[3] - 1);
+          o.write_shift(4, 0);
+          o.write_shift(4, 1 << 12);
+          o.write_shift(4, L[3] ? L[0] + L[1] + L[2] - 1 : ENDOFCHAIN);
+          o.write_shift(4, L[3]);
+          o.write_shift(-4, L[1] ? L[0] - 1 : ENDOFCHAIN);
+          o.write_shift(4, L[1]);
+          for (i2 = 0; i2 < 109; ++i2) o.write_shift(-4, i2 < L[2] ? L[1] + i2 : -1);
+        }
+        if (L[1]) {
+          for (T = 0; T < L[1]; ++T) {
+            for (; i2 < 236 + T * 127; ++i2) o.write_shift(-4, i2 < L[2] ? L[1] + i2 : -1);
+            o.write_shift(-4, T === L[1] - 1 ? ENDOFCHAIN : T + 1);
+          }
+        }
+        var chainit = function(w) {
+          for (T += w; i2 < T - 1; ++i2) o.write_shift(-4, i2 + 1);
+          if (w) {
+            ++i2;
+            o.write_shift(-4, ENDOFCHAIN);
+          }
+        };
+        T = i2 = 0;
+        for (T += L[1]; i2 < T; ++i2) o.write_shift(-4, consts.DIFSECT);
+        for (T += L[2]; i2 < T; ++i2) o.write_shift(-4, consts.FATSECT);
+        chainit(L[3]);
+        chainit(L[4]);
+        var j = 0, flen = 0;
+        var file = cfb.FileIndex[0];
+        for (; j < cfb.FileIndex.length; ++j) {
+          file = cfb.FileIndex[j];
+          if (!file.content) continue;
+          flen = file.content.length;
+          if (flen < 4096) continue;
+          file.start = T;
+          chainit(flen + 511 >> 9);
+        }
+        chainit(L[6] + 7 >> 3);
+        while (o.l & 511) o.write_shift(-4, consts.ENDOFCHAIN);
+        T = i2 = 0;
+        for (j = 0; j < cfb.FileIndex.length; ++j) {
+          file = cfb.FileIndex[j];
+          if (!file.content) continue;
+          flen = file.content.length;
+          if (!flen || flen >= 4096) continue;
+          file.start = T;
+          chainit(flen + 63 >> 6);
+        }
+        while (o.l & 511) o.write_shift(-4, consts.ENDOFCHAIN);
+        for (i2 = 0; i2 < L[4] << 2; ++i2) {
+          var nm = cfb.FullPaths[i2];
+          if (!nm || nm.length === 0) {
+            for (j = 0; j < 17; ++j) o.write_shift(4, 0);
+            for (j = 0; j < 3; ++j) o.write_shift(4, -1);
+            for (j = 0; j < 12; ++j) o.write_shift(4, 0);
+            continue;
+          }
+          file = cfb.FileIndex[i2];
+          if (i2 === 0) file.start = file.size ? file.start - 1 : ENDOFCHAIN;
+          var _nm = i2 === 0 && _opts.root || file.name;
+          if (_nm.length > 32) {
+            console.error("Name " + _nm + " will be truncated to " + _nm.slice(0, 32));
+            _nm = _nm.slice(0, 32);
+          }
+          flen = 2 * (_nm.length + 1);
+          o.write_shift(64, _nm, "utf16le");
+          o.write_shift(2, flen);
+          o.write_shift(1, file.type);
+          o.write_shift(1, file.color);
+          o.write_shift(-4, file.L);
+          o.write_shift(-4, file.R);
+          o.write_shift(-4, file.C);
+          if (!file.clsid) for (j = 0; j < 4; ++j) o.write_shift(4, 0);
+          else o.write_shift(16, file.clsid, "hex");
+          o.write_shift(4, file.state || 0);
+          o.write_shift(4, 0);
+          o.write_shift(4, 0);
+          o.write_shift(4, 0);
+          o.write_shift(4, 0);
+          o.write_shift(4, file.start);
+          o.write_shift(4, file.size);
+          o.write_shift(4, 0);
+        }
+        for (i2 = 1; i2 < cfb.FileIndex.length; ++i2) {
+          file = cfb.FileIndex[i2];
+          if (file.size >= 4096) {
+            o.l = file.start + 1 << 9;
+            if (has_buf && Buffer.isBuffer(file.content)) {
+              file.content.copy(o, o.l, 0, file.size);
+              o.l += file.size + 511 & -512;
+            } else {
+              for (j = 0; j < file.size; ++j) o.write_shift(1, file.content[j]);
+              for (; j & 511; ++j) o.write_shift(1, 0);
+            }
+          }
+        }
+        for (i2 = 1; i2 < cfb.FileIndex.length; ++i2) {
+          file = cfb.FileIndex[i2];
+          if (file.size > 0 && file.size < 4096) {
+            if (has_buf && Buffer.isBuffer(file.content)) {
+              file.content.copy(o, o.l, 0, file.size);
+              o.l += file.size + 63 & -64;
+            } else {
+              for (j = 0; j < file.size; ++j) o.write_shift(1, file.content[j]);
+              for (; j & 63; ++j) o.write_shift(1, 0);
+            }
+          }
+        }
+        if (has_buf) {
+          o.l = o.length;
+        } else {
+          while (o.l < o.length) o.write_shift(1, 0);
+        }
+        return o;
+      }
+      function find(cfb, path23) {
+        var UCFullPaths = cfb.FullPaths.map(function(x) {
+          return x.toUpperCase();
+        });
+        var UCPaths = UCFullPaths.map(function(x) {
+          var y = x.split("/");
+          return y[y.length - (x.slice(-1) == "/" ? 2 : 1)];
+        });
+        var k = false;
+        if (path23.charCodeAt(0) === 47) {
+          k = true;
+          path23 = UCFullPaths[0].slice(0, -1) + path23;
+        } else k = path23.indexOf("/") !== -1;
+        var UCPath = path23.toUpperCase();
+        var w = k === true ? UCFullPaths.indexOf(UCPath) : UCPaths.indexOf(UCPath);
+        if (w !== -1) return cfb.FileIndex[w];
+        var m = !UCPath.match(chr1);
+        UCPath = UCPath.replace(chr0, "");
+        if (m) UCPath = UCPath.replace(chr1, "!");
+        for (w = 0; w < UCFullPaths.length; ++w) {
+          if ((m ? UCFullPaths[w].replace(chr1, "!") : UCFullPaths[w]).replace(chr0, "") == UCPath) return cfb.FileIndex[w];
+          if ((m ? UCPaths[w].replace(chr1, "!") : UCPaths[w]).replace(chr0, "") == UCPath) return cfb.FileIndex[w];
+        }
+        return null;
+      }
+      var MSSZ = 64;
+      var ENDOFCHAIN = -2;
+      var HEADER_SIGNATURE = "d0cf11e0a1b11ae1";
+      var HEADER_SIG = [208, 207, 17, 224, 161, 177, 26, 225];
+      var HEADER_CLSID = "00000000000000000000000000000000";
+      var consts = {
+        /* 2.1 Compund File Sector Numbers and Types */
+        MAXREGSECT: -6,
+        DIFSECT: -4,
+        FATSECT: -3,
+        ENDOFCHAIN,
+        FREESECT: -1,
+        /* 2.2 Compound File Header */
+        HEADER_SIGNATURE,
+        HEADER_MINOR_VERSION: "3e00",
+        MAXREGSID: -6,
+        NOSTREAM: -1,
+        HEADER_CLSID,
+        /* 2.6.1 Compound File Directory Entry */
+        EntryTypes: ["unknown", "storage", "stream", "lockbytes", "property", "root"]
+      };
+      function write_file(cfb, filename2, options) {
+        get_fs();
+        var o = _write(cfb, options);
+        fs22.writeFileSync(filename2, o);
+      }
+      function a2s(o) {
+        var out = new Array(o.length);
+        for (var i2 = 0; i2 < o.length; ++i2) out[i2] = String.fromCharCode(o[i2]);
+        return out.join("");
+      }
+      function write(cfb, options) {
+        var o = _write(cfb, options);
+        switch (options && options.type || "buffer") {
+          case "file":
+            get_fs();
+            fs22.writeFileSync(options.filename, o);
+            return o;
+          case "binary":
+            return typeof o == "string" ? o : a2s(o);
+          case "base64":
+            return Base64_encode(typeof o == "string" ? o : a2s(o));
+          case "buffer":
+            if (has_buf) return Buffer.isBuffer(o) ? o : Buffer_from(o);
+          /* falls through */
+          case "array":
+            return typeof o == "string" ? s2a(o) : o;
+        }
+        return o;
+      }
+      var _zlib;
+      function use_zlib(zlib2) {
+        try {
+          var InflateRaw = zlib2.InflateRaw;
+          var InflRaw = new InflateRaw();
+          InflRaw._processChunk(new Uint8Array([3, 0]), InflRaw._finishFlushFlag);
+          if (InflRaw.bytesRead) _zlib = zlib2;
+          else throw new Error("zlib does not expose bytesRead");
+        } catch (e) {
+          console.error("cannot use native zlib: " + (e.message || e));
+        }
+      }
+      function _inflateRawSync(payload, usz) {
+        if (!_zlib) return _inflate(payload, usz);
+        var InflateRaw = _zlib.InflateRaw;
+        var InflRaw = new InflateRaw();
+        var out = InflRaw._processChunk(payload.slice(payload.l), InflRaw._finishFlushFlag);
+        payload.l += InflRaw.bytesRead;
+        return out;
+      }
+      function _deflateRawSync(payload) {
+        return _zlib ? _zlib.deflateRawSync(payload) : _deflate(payload);
+      }
+      var CLEN_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+      var LEN_LN = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+      var DST_LN = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+      function bit_swap_8(n) {
+        var t = (n << 1 | n << 11) & 139536 | (n << 5 | n << 15) & 558144;
+        return (t >> 16 | t >> 8 | t) & 255;
+      }
+      var use_typed_arrays = typeof Uint8Array !== "undefined";
+      var bitswap8 = use_typed_arrays ? new Uint8Array(1 << 8) : [];
+      for (var q = 0; q < 1 << 8; ++q) bitswap8[q] = bit_swap_8(q);
+      function bit_swap_n(n, b) {
+        var rev = bitswap8[n & 255];
+        if (b <= 8) return rev >>> 8 - b;
+        rev = rev << 8 | bitswap8[n >> 8 & 255];
+        if (b <= 16) return rev >>> 16 - b;
+        rev = rev << 8 | bitswap8[n >> 16 & 255];
+        return rev >>> 24 - b;
+      }
+      function read_bits_2(buf, bl) {
+        var w = bl & 7, h = bl >>> 3;
+        return (buf[h] | (w <= 6 ? 0 : buf[h + 1] << 8)) >>> w & 3;
+      }
+      function read_bits_3(buf, bl) {
+        var w = bl & 7, h = bl >>> 3;
+        return (buf[h] | (w <= 5 ? 0 : buf[h + 1] << 8)) >>> w & 7;
+      }
+      function read_bits_4(buf, bl) {
+        var w = bl & 7, h = bl >>> 3;
+        return (buf[h] | (w <= 4 ? 0 : buf[h + 1] << 8)) >>> w & 15;
+      }
+      function read_bits_5(buf, bl) {
+        var w = bl & 7, h = bl >>> 3;
+        return (buf[h] | (w <= 3 ? 0 : buf[h + 1] << 8)) >>> w & 31;
+      }
+      function read_bits_7(buf, bl) {
+        var w = bl & 7, h = bl >>> 3;
+        return (buf[h] | (w <= 1 ? 0 : buf[h + 1] << 8)) >>> w & 127;
+      }
+      function read_bits_n(buf, bl, n) {
+        var w = bl & 7, h = bl >>> 3, f = (1 << n) - 1;
+        var v = buf[h] >>> w;
+        if (n < 8 - w) return v & f;
+        v |= buf[h + 1] << 8 - w;
+        if (n < 16 - w) return v & f;
+        v |= buf[h + 2] << 16 - w;
+        if (n < 24 - w) return v & f;
+        v |= buf[h + 3] << 24 - w;
+        return v & f;
+      }
+      function write_bits_3(buf, bl, v) {
+        var w = bl & 7, h = bl >>> 3;
+        if (w <= 5) buf[h] |= (v & 7) << w;
+        else {
+          buf[h] |= v << w & 255;
+          buf[h + 1] = (v & 7) >> 8 - w;
+        }
+        return bl + 3;
+      }
+      function write_bits_1(buf, bl, v) {
+        var w = bl & 7, h = bl >>> 3;
+        v = (v & 1) << w;
+        buf[h] |= v;
+        return bl + 1;
+      }
+      function write_bits_8(buf, bl, v) {
+        var w = bl & 7, h = bl >>> 3;
+        v <<= w;
+        buf[h] |= v & 255;
+        v >>>= 8;
+        buf[h + 1] = v;
+        return bl + 8;
+      }
+      function write_bits_16(buf, bl, v) {
+        var w = bl & 7, h = bl >>> 3;
+        v <<= w;
+        buf[h] |= v & 255;
+        v >>>= 8;
+        buf[h + 1] = v & 255;
+        buf[h + 2] = v >>> 8;
+        return bl + 16;
+      }
+      function realloc(b, sz) {
+        var L = b.length, M = 2 * L > sz ? 2 * L : sz + 5, i2 = 0;
+        if (L >= sz) return b;
+        if (has_buf) {
+          var o = new_unsafe_buf(M);
+          if (b.copy) b.copy(o);
+          else for (; i2 < b.length; ++i2) o[i2] = b[i2];
+          return o;
+        } else if (use_typed_arrays) {
+          var a = new Uint8Array(M);
+          if (a.set) a.set(b);
+          else for (; i2 < L; ++i2) a[i2] = b[i2];
+          return a;
+        }
+        b.length = M;
+        return b;
+      }
+      function zero_fill_array(n) {
+        var o = new Array(n);
+        for (var i2 = 0; i2 < n; ++i2) o[i2] = 0;
+        return o;
+      }
+      function build_tree(clens, cmap, MAX) {
+        var maxlen = 1, w = 0, i2 = 0, j = 0, ccode = 0, L = clens.length;
+        var bl_count = use_typed_arrays ? new Uint16Array(32) : zero_fill_array(32);
+        for (i2 = 0; i2 < 32; ++i2) bl_count[i2] = 0;
+        for (i2 = L; i2 < MAX; ++i2) clens[i2] = 0;
+        L = clens.length;
+        var ctree = use_typed_arrays ? new Uint16Array(L) : zero_fill_array(L);
+        for (i2 = 0; i2 < L; ++i2) {
+          bl_count[w = clens[i2]]++;
+          if (maxlen < w) maxlen = w;
+          ctree[i2] = 0;
+        }
+        bl_count[0] = 0;
+        for (i2 = 1; i2 <= maxlen; ++i2) bl_count[i2 + 16] = ccode = ccode + bl_count[i2 - 1] << 1;
+        for (i2 = 0; i2 < L; ++i2) {
+          ccode = clens[i2];
+          if (ccode != 0) ctree[i2] = bl_count[ccode + 16]++;
+        }
+        var cleni = 0;
+        for (i2 = 0; i2 < L; ++i2) {
+          cleni = clens[i2];
+          if (cleni != 0) {
+            ccode = bit_swap_n(ctree[i2], maxlen) >> maxlen - cleni;
+            for (j = (1 << maxlen + 4 - cleni) - 1; j >= 0; --j)
+              cmap[ccode | j << cleni] = cleni & 15 | i2 << 4;
+          }
+        }
+        return maxlen;
+      }
+      var fix_lmap = use_typed_arrays ? new Uint16Array(512) : zero_fill_array(512);
+      var fix_dmap = use_typed_arrays ? new Uint16Array(32) : zero_fill_array(32);
+      if (!use_typed_arrays) {
+        for (var i = 0; i < 512; ++i) fix_lmap[i] = 0;
+        for (i = 0; i < 32; ++i) fix_dmap[i] = 0;
+      }
+      (function() {
+        var dlens = [];
+        var i2 = 0;
+        for (; i2 < 32; i2++) dlens.push(5);
+        build_tree(dlens, fix_dmap, 32);
+        var clens = [];
+        i2 = 0;
+        for (; i2 <= 143; i2++) clens.push(8);
+        for (; i2 <= 255; i2++) clens.push(9);
+        for (; i2 <= 279; i2++) clens.push(7);
+        for (; i2 <= 287; i2++) clens.push(8);
+        build_tree(clens, fix_lmap, 288);
+      })();
+      var _deflateRaw = (function _deflateRawIIFE() {
+        var DST_LN_RE = use_typed_arrays ? new Uint8Array(32768) : [];
+        var j = 0, k = 0;
+        for (; j < DST_LN.length - 1; ++j) {
+          for (; k < DST_LN[j + 1]; ++k) DST_LN_RE[k] = j;
+        }
+        for (; k < 32768; ++k) DST_LN_RE[k] = 29;
+        var LEN_LN_RE = use_typed_arrays ? new Uint8Array(259) : [];
+        for (j = 0, k = 0; j < LEN_LN.length - 1; ++j) {
+          for (; k < LEN_LN[j + 1]; ++k) LEN_LN_RE[k] = j;
+        }
+        function write_stored(data, out) {
+          var boff = 0;
+          while (boff < data.length) {
+            var L = Math.min(65535, data.length - boff);
+            var h = boff + L == data.length;
+            out.write_shift(1, +h);
+            out.write_shift(2, L);
+            out.write_shift(2, ~L & 65535);
+            while (L-- > 0) out[out.l++] = data[boff++];
+          }
+          return out.l;
+        }
+        function write_huff_fixed(data, out) {
+          var bl = 0;
+          var boff = 0;
+          var addrs = use_typed_arrays ? new Uint16Array(32768) : [];
+          while (boff < data.length) {
+            var L = (
+              /* data.length - boff; */
+              Math.min(65535, data.length - boff)
+            );
+            if (L < 10) {
+              bl = write_bits_3(out, bl, +!!(boff + L == data.length));
+              if (bl & 7) bl += 8 - (bl & 7);
+              out.l = bl / 8 | 0;
+              out.write_shift(2, L);
+              out.write_shift(2, ~L & 65535);
+              while (L-- > 0) out[out.l++] = data[boff++];
+              bl = out.l * 8;
+              continue;
+            }
+            bl = write_bits_3(out, bl, +!!(boff + L == data.length) + 2);
+            var hash = 0;
+            while (L-- > 0) {
+              var d = data[boff];
+              hash = (hash << 5 ^ d) & 32767;
+              var match = -1, mlen = 0;
+              if (match = addrs[hash]) {
+                match |= boff & ~32767;
+                if (match > boff) match -= 32768;
+                if (match < boff) while (data[match + mlen] == data[boff + mlen] && mlen < 250) ++mlen;
+              }
+              if (mlen > 2) {
+                d = LEN_LN_RE[mlen];
+                if (d <= 22) bl = write_bits_8(out, bl, bitswap8[d + 1] >> 1) - 1;
+                else {
+                  write_bits_8(out, bl, 3);
+                  bl += 5;
+                  write_bits_8(out, bl, bitswap8[d - 23] >> 5);
+                  bl += 3;
+                }
+                var len_eb = d < 8 ? 0 : d - 4 >> 2;
+                if (len_eb > 0) {
+                  write_bits_16(out, bl, mlen - LEN_LN[d]);
+                  bl += len_eb;
+                }
+                d = DST_LN_RE[boff - match];
+                bl = write_bits_8(out, bl, bitswap8[d] >> 3);
+                bl -= 3;
+                var dst_eb = d < 4 ? 0 : d - 2 >> 1;
+                if (dst_eb > 0) {
+                  write_bits_16(out, bl, boff - match - DST_LN[d]);
+                  bl += dst_eb;
+                }
+                for (var q2 = 0; q2 < mlen; ++q2) {
+                  addrs[hash] = boff & 32767;
+                  hash = (hash << 5 ^ data[boff]) & 32767;
+                  ++boff;
+                }
+                L -= mlen - 1;
+              } else {
+                if (d <= 143) d = d + 48;
+                else bl = write_bits_1(out, bl, 1);
+                bl = write_bits_8(out, bl, bitswap8[d]);
+                addrs[hash] = boff & 32767;
+                ++boff;
+              }
+            }
+            bl = write_bits_8(out, bl, 0) - 1;
+          }
+          out.l = (bl + 7) / 8 | 0;
+          return out.l;
+        }
+        return function _deflateRaw2(data, out) {
+          if (data.length < 8) return write_stored(data, out);
+          return write_huff_fixed(data, out);
+        };
+      })();
+      function _deflate(data) {
+        var buf = new_buf(50 + Math.floor(data.length * 1.1));
+        var off = _deflateRaw(data, buf);
+        return buf.slice(0, off);
+      }
+      var dyn_lmap = use_typed_arrays ? new Uint16Array(32768) : zero_fill_array(32768);
+      var dyn_dmap = use_typed_arrays ? new Uint16Array(32768) : zero_fill_array(32768);
+      var dyn_cmap = use_typed_arrays ? new Uint16Array(128) : zero_fill_array(128);
+      var dyn_len_1 = 1, dyn_len_2 = 1;
+      function dyn(data, boff) {
+        var _HLIT = read_bits_5(data, boff) + 257;
+        boff += 5;
+        var _HDIST = read_bits_5(data, boff) + 1;
+        boff += 5;
+        var _HCLEN = read_bits_4(data, boff) + 4;
+        boff += 4;
+        var w = 0;
+        var clens = use_typed_arrays ? new Uint8Array(19) : zero_fill_array(19);
+        var ctree = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        var maxlen = 1;
+        var bl_count = use_typed_arrays ? new Uint8Array(8) : zero_fill_array(8);
+        var next_code = use_typed_arrays ? new Uint8Array(8) : zero_fill_array(8);
+        var L = clens.length;
+        for (var i2 = 0; i2 < _HCLEN; ++i2) {
+          clens[CLEN_ORDER[i2]] = w = read_bits_3(data, boff);
+          if (maxlen < w) maxlen = w;
+          bl_count[w]++;
+          boff += 3;
+        }
+        var ccode = 0;
+        bl_count[0] = 0;
+        for (i2 = 1; i2 <= maxlen; ++i2) next_code[i2] = ccode = ccode + bl_count[i2 - 1] << 1;
+        for (i2 = 0; i2 < L; ++i2) if ((ccode = clens[i2]) != 0) ctree[i2] = next_code[ccode]++;
+        var cleni = 0;
+        for (i2 = 0; i2 < L; ++i2) {
+          cleni = clens[i2];
+          if (cleni != 0) {
+            ccode = bitswap8[ctree[i2]] >> 8 - cleni;
+            for (var j = (1 << 7 - cleni) - 1; j >= 0; --j) dyn_cmap[ccode | j << cleni] = cleni & 7 | i2 << 3;
+          }
+        }
+        var hcodes = [];
+        maxlen = 1;
+        for (; hcodes.length < _HLIT + _HDIST; ) {
+          ccode = dyn_cmap[read_bits_7(data, boff)];
+          boff += ccode & 7;
+          switch (ccode >>>= 3) {
+            case 16:
+              w = 3 + read_bits_2(data, boff);
+              boff += 2;
+              ccode = hcodes[hcodes.length - 1];
+              while (w-- > 0) hcodes.push(ccode);
+              break;
+            case 17:
+              w = 3 + read_bits_3(data, boff);
+              boff += 3;
+              while (w-- > 0) hcodes.push(0);
+              break;
+            case 18:
+              w = 11 + read_bits_7(data, boff);
+              boff += 7;
+              while (w-- > 0) hcodes.push(0);
+              break;
+            default:
+              hcodes.push(ccode);
+              if (maxlen < ccode) maxlen = ccode;
+              break;
+          }
+        }
+        var h1 = hcodes.slice(0, _HLIT), h2 = hcodes.slice(_HLIT);
+        for (i2 = _HLIT; i2 < 286; ++i2) h1[i2] = 0;
+        for (i2 = _HDIST; i2 < 30; ++i2) h2[i2] = 0;
+        dyn_len_1 = build_tree(h1, dyn_lmap, 286);
+        dyn_len_2 = build_tree(h2, dyn_dmap, 30);
+        return boff;
+      }
+      function inflate(data, usz) {
+        if (data[0] == 3 && !(data[1] & 3)) {
+          return [new_raw_buf(usz), 2];
+        }
+        var boff = 0;
+        var header = 0;
+        var outbuf = new_unsafe_buf(usz ? usz : 1 << 18);
+        var woff = 0;
+        var OL = outbuf.length >>> 0;
+        var max_len_1 = 0, max_len_2 = 0;
+        while ((header & 1) == 0) {
+          header = read_bits_3(data, boff);
+          boff += 3;
+          if (header >>> 1 == 0) {
+            if (boff & 7) boff += 8 - (boff & 7);
+            var sz = data[boff >>> 3] | data[(boff >>> 3) + 1] << 8;
+            boff += 32;
+            if (sz > 0) {
+              if (!usz && OL < woff + sz) {
+                outbuf = realloc(outbuf, woff + sz);
+                OL = outbuf.length;
+              }
+              while (sz-- > 0) {
+                outbuf[woff++] = data[boff >>> 3];
+                boff += 8;
+              }
+            }
+            continue;
+          } else if (header >> 1 == 1) {
+            max_len_1 = 9;
+            max_len_2 = 5;
+          } else {
+            boff = dyn(data, boff);
+            max_len_1 = dyn_len_1;
+            max_len_2 = dyn_len_2;
+          }
+          for (; ; ) {
+            if (!usz && OL < woff + 32767) {
+              outbuf = realloc(outbuf, woff + 32767);
+              OL = outbuf.length;
+            }
+            var bits = read_bits_n(data, boff, max_len_1);
+            var code = header >>> 1 == 1 ? fix_lmap[bits] : dyn_lmap[bits];
+            boff += code & 15;
+            code >>>= 4;
+            if ((code >>> 8 & 255) === 0) outbuf[woff++] = code;
+            else if (code == 256) break;
+            else {
+              code -= 257;
+              var len_eb = code < 8 ? 0 : code - 4 >> 2;
+              if (len_eb > 5) len_eb = 0;
+              var tgt = woff + LEN_LN[code];
+              if (len_eb > 0) {
+                tgt += read_bits_n(data, boff, len_eb);
+                boff += len_eb;
+              }
+              bits = read_bits_n(data, boff, max_len_2);
+              code = header >>> 1 == 1 ? fix_dmap[bits] : dyn_dmap[bits];
+              boff += code & 15;
+              code >>>= 4;
+              var dst_eb = code < 4 ? 0 : code - 2 >> 1;
+              var dst = DST_LN[code];
+              if (dst_eb > 0) {
+                dst += read_bits_n(data, boff, dst_eb);
+                boff += dst_eb;
+              }
+              if (!usz && OL < tgt) {
+                outbuf = realloc(outbuf, tgt + 100);
+                OL = outbuf.length;
+              }
+              while (woff < tgt) {
+                outbuf[woff] = outbuf[woff - dst];
+                ++woff;
+              }
+            }
+          }
+        }
+        if (usz) return [outbuf, boff + 7 >>> 3];
+        return [outbuf.slice(0, woff), boff + 7 >>> 3];
+      }
+      function _inflate(payload, usz) {
+        var data = payload.slice(payload.l || 0);
+        var out = inflate(data, usz);
+        payload.l += out[1];
+        return out[0];
+      }
+      function warn_or_throw(wrn, msg) {
+        if (wrn) {
+          if (typeof console !== "undefined") console.error(msg);
+        } else throw new Error(msg);
+      }
+      function parse_zip(file, options) {
+        var blob = file;
+        prep_blob(blob, 0);
+        var FileIndex = [], FullPaths = [];
+        var o = {
+          FileIndex,
+          FullPaths
+        };
+        init_cfb(o, { root: options.root });
+        var i2 = blob.length - 4;
+        while ((blob[i2] != 80 || blob[i2 + 1] != 75 || blob[i2 + 2] != 5 || blob[i2 + 3] != 6) && i2 >= 0) --i2;
+        blob.l = i2 + 4;
+        blob.l += 4;
+        var fcnt = blob.read_shift(2);
+        blob.l += 6;
+        var start_cd = blob.read_shift(4);
+        blob.l = start_cd;
+        for (i2 = 0; i2 < fcnt; ++i2) {
+          blob.l += 20;
+          var csz = blob.read_shift(4);
+          var usz = blob.read_shift(4);
+          var namelen = blob.read_shift(2);
+          var efsz = blob.read_shift(2);
+          var fcsz = blob.read_shift(2);
+          blob.l += 8;
+          var offset = blob.read_shift(4);
+          var EF = parse_extra_field(blob.slice(blob.l + namelen, blob.l + namelen + efsz));
+          blob.l += namelen + efsz + fcsz;
+          var L = blob.l;
+          blob.l = offset + 4;
+          parse_local_file(blob, csz, usz, o, EF);
+          blob.l = L;
+        }
+        return o;
+      }
+      function parse_local_file(blob, csz, usz, o, EF) {
+        blob.l += 2;
+        var flags = blob.read_shift(2);
+        var meth = blob.read_shift(2);
+        var date = parse_dos_date(blob);
+        if (flags & 8257) throw new Error("Unsupported ZIP encryption");
+        var crc32 = blob.read_shift(4);
+        var _csz = blob.read_shift(4);
+        var _usz = blob.read_shift(4);
+        var namelen = blob.read_shift(2);
+        var efsz = blob.read_shift(2);
+        var name = "";
+        for (var i2 = 0; i2 < namelen; ++i2) name += String.fromCharCode(blob[blob.l++]);
+        if (efsz) {
+          var ef = parse_extra_field(blob.slice(blob.l, blob.l + efsz));
+          if ((ef[21589] || {}).mt) date = ef[21589].mt;
+          if (((EF || {})[21589] || {}).mt) date = EF[21589].mt;
+        }
+        blob.l += efsz;
+        var data = blob.slice(blob.l, blob.l + _csz);
+        switch (meth) {
+          case 8:
+            data = _inflateRawSync(blob, _usz);
+            break;
+          case 0:
+            break;
+          // TODO: scan for magic number
+          default:
+            throw new Error("Unsupported ZIP Compression method " + meth);
+        }
+        var wrn = false;
+        if (flags & 8) {
+          crc32 = blob.read_shift(4);
+          if (crc32 == 134695760) {
+            crc32 = blob.read_shift(4);
+            wrn = true;
+          }
+          _csz = blob.read_shift(4);
+          _usz = blob.read_shift(4);
+        }
+        if (_csz != csz) warn_or_throw(wrn, "Bad compressed size: " + csz + " != " + _csz);
+        if (_usz != usz) warn_or_throw(wrn, "Bad uncompressed size: " + usz + " != " + _usz);
+        var _crc32 = CRC32.buf(data, 0);
+        if (crc32 >> 0 != _crc32 >> 0) warn_or_throw(wrn, "Bad CRC32 checksum: " + crc32 + " != " + _crc32);
+        cfb_add(o, name, data, { unsafe: true, mt: date });
+      }
+      function write_zip(cfb, options) {
+        var _opts = options || {};
+        var out = [], cdirs = [];
+        var o = new_buf(1);
+        var method = _opts.compression ? 8 : 0, flags = 0;
+        var desc = false;
+        if (desc) flags |= 8;
+        var i2 = 0, j = 0;
+        var start_cd = 0, fcnt = 0;
+        var root = cfb.FullPaths[0], fp = root, fi = cfb.FileIndex[0];
+        var crcs = [];
+        var sz_cd = 0;
+        for (i2 = 1; i2 < cfb.FullPaths.length; ++i2) {
+          fp = cfb.FullPaths[i2].slice(root.length);
+          fi = cfb.FileIndex[i2];
+          if (!fi.size || !fi.content || fp == "Sh33tJ5") continue;
+          var start = start_cd;
+          var namebuf = new_buf(fp.length);
+          for (j = 0; j < fp.length; ++j) namebuf.write_shift(1, fp.charCodeAt(j) & 127);
+          namebuf = namebuf.slice(0, namebuf.l);
+          crcs[fcnt] = CRC32.buf(fi.content, 0);
+          var outbuf = fi.content;
+          if (method == 8) outbuf = _deflateRawSync(outbuf);
+          o = new_buf(30);
+          o.write_shift(4, 67324752);
+          o.write_shift(2, 20);
+          o.write_shift(2, flags);
+          o.write_shift(2, method);
+          if (fi.mt) write_dos_date(o, fi.mt);
+          else o.write_shift(4, 0);
+          o.write_shift(-4, flags & 8 ? 0 : crcs[fcnt]);
+          o.write_shift(4, flags & 8 ? 0 : outbuf.length);
+          o.write_shift(4, flags & 8 ? 0 : fi.content.length);
+          o.write_shift(2, namebuf.length);
+          o.write_shift(2, 0);
+          start_cd += o.length;
+          out.push(o);
+          start_cd += namebuf.length;
+          out.push(namebuf);
+          start_cd += outbuf.length;
+          out.push(outbuf);
+          if (flags & 8) {
+            o = new_buf(12);
+            o.write_shift(-4, crcs[fcnt]);
+            o.write_shift(4, outbuf.length);
+            o.write_shift(4, fi.content.length);
+            start_cd += o.l;
+            out.push(o);
+          }
+          o = new_buf(46);
+          o.write_shift(4, 33639248);
+          o.write_shift(2, 0);
+          o.write_shift(2, 20);
+          o.write_shift(2, flags);
+          o.write_shift(2, method);
+          o.write_shift(4, 0);
+          o.write_shift(-4, crcs[fcnt]);
+          o.write_shift(4, outbuf.length);
+          o.write_shift(4, fi.content.length);
+          o.write_shift(2, namebuf.length);
+          o.write_shift(2, 0);
+          o.write_shift(2, 0);
+          o.write_shift(2, 0);
+          o.write_shift(2, 0);
+          o.write_shift(4, 0);
+          o.write_shift(4, start);
+          sz_cd += o.l;
+          cdirs.push(o);
+          sz_cd += namebuf.length;
+          cdirs.push(namebuf);
+          ++fcnt;
+        }
+        o = new_buf(22);
+        o.write_shift(4, 101010256);
+        o.write_shift(2, 0);
+        o.write_shift(2, 0);
+        o.write_shift(2, fcnt);
+        o.write_shift(2, fcnt);
+        o.write_shift(4, sz_cd);
+        o.write_shift(4, start_cd);
+        o.write_shift(2, 0);
+        return bconcat([bconcat(out), bconcat(cdirs), o]);
+      }
+      var ContentTypeMap = {
+        "htm": "text/html",
+        "xml": "text/xml",
+        "gif": "image/gif",
+        "jpg": "image/jpeg",
+        "png": "image/png",
+        "mso": "application/x-mso",
+        "thmx": "application/vnd.ms-officetheme",
+        "sh33tj5": "application/octet-stream"
+      };
+      function get_content_type(fi, fp) {
+        if (fi.ctype) return fi.ctype;
+        var ext = fi.name || "", m = ext.match(/\.([^\.]+)$/);
+        if (m && ContentTypeMap[m[1]]) return ContentTypeMap[m[1]];
+        if (fp) {
+          m = (ext = fp).match(/[\.\\]([^\.\\])+$/);
+          if (m && ContentTypeMap[m[1]]) return ContentTypeMap[m[1]];
+        }
+        return "application/octet-stream";
+      }
+      function write_base64_76(bstr) {
+        var data = Base64_encode(bstr);
+        var o = [];
+        for (var i2 = 0; i2 < data.length; i2 += 76) o.push(data.slice(i2, i2 + 76));
+        return o.join("\r\n") + "\r\n";
+      }
+      function write_quoted_printable(text) {
+        var encoded = text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7E-\xFF=]/g, function(c) {
+          var w = c.charCodeAt(0).toString(16).toUpperCase();
+          return "=" + (w.length == 1 ? "0" + w : w);
+        });
+        encoded = encoded.replace(/ $/mg, "=20").replace(/\t$/mg, "=09");
+        if (encoded.charAt(0) == "\n") encoded = "=0D" + encoded.slice(1);
+        encoded = encoded.replace(/\r(?!\n)/mg, "=0D").replace(/\n\n/mg, "\n=0A").replace(/([^\r\n])\n/mg, "$1=0A");
+        var o = [], split = encoded.split("\r\n");
+        for (var si = 0; si < split.length; ++si) {
+          var str = split[si];
+          if (str.length == 0) {
+            o.push("");
+            continue;
+          }
+          for (var i2 = 0; i2 < str.length; ) {
+            var end = 76;
+            var tmp = str.slice(i2, i2 + end);
+            if (tmp.charAt(end - 1) == "=") end--;
+            else if (tmp.charAt(end - 2) == "=") end -= 2;
+            else if (tmp.charAt(end - 3) == "=") end -= 3;
+            tmp = str.slice(i2, i2 + end);
+            i2 += end;
+            if (i2 < str.length) tmp += "=";
+            o.push(tmp);
+          }
+        }
+        return o.join("\r\n");
+      }
+      function parse_quoted_printable(data) {
+        var o = [];
+        for (var di = 0; di < data.length; ++di) {
+          var line = data[di];
+          while (di <= data.length && line.charAt(line.length - 1) == "=") line = line.slice(0, line.length - 1) + data[++di];
+          o.push(line);
+        }
+        for (var oi = 0; oi < o.length; ++oi) o[oi] = o[oi].replace(/[=][0-9A-Fa-f]{2}/g, function($$) {
+          return String.fromCharCode(parseInt($$.slice(1), 16));
+        });
+        return s2a(o.join("\r\n"));
+      }
+      function parse_mime(cfb, data, root) {
+        var fname = "", cte = "", ctype = "", fdata;
+        var di = 0;
+        for (; di < 10; ++di) {
+          var line = data[di];
+          if (!line || line.match(/^\s*$/)) break;
+          var m = line.match(/^(.*?):\s*([^\s].*)$/);
+          if (m) switch (m[1].toLowerCase()) {
+            case "content-location":
+              fname = m[2].trim();
+              break;
+            case "content-type":
+              ctype = m[2].trim();
+              break;
+            case "content-transfer-encoding":
+              cte = m[2].trim();
+              break;
+          }
+        }
+        ++di;
+        switch (cte.toLowerCase()) {
+          case "base64":
+            fdata = s2a(Base64_decode(data.slice(di).join("")));
+            break;
+          case "quoted-printable":
+            fdata = parse_quoted_printable(data.slice(di));
+            break;
+          default:
+            throw new Error("Unsupported Content-Transfer-Encoding " + cte);
+        }
+        var file = cfb_add(cfb, fname.slice(root.length), fdata, { unsafe: true });
+        if (ctype) file.ctype = ctype;
+      }
+      function parse_mad(file, options) {
+        if (a2s(file.slice(0, 13)).toLowerCase() != "mime-version:") throw new Error("Unsupported MAD header");
+        var root = options && options.root || "";
+        var data = (has_buf && Buffer.isBuffer(file) ? file.toString("binary") : a2s(file)).split("\r\n");
+        var di = 0, row = "";
+        for (di = 0; di < data.length; ++di) {
+          row = data[di];
+          if (!/^Content-Location:/i.test(row)) continue;
+          row = row.slice(row.indexOf("file"));
+          if (!root) root = row.slice(0, row.lastIndexOf("/") + 1);
+          if (row.slice(0, root.length) == root) continue;
+          while (root.length > 0) {
+            root = root.slice(0, root.length - 1);
+            root = root.slice(0, root.lastIndexOf("/") + 1);
+            if (row.slice(0, root.length) == root) break;
+          }
+        }
+        var mboundary = (data[1] || "").match(/boundary="(.*?)"/);
+        if (!mboundary) throw new Error("MAD cannot find boundary");
+        var boundary = "--" + (mboundary[1] || "");
+        var FileIndex = [], FullPaths = [];
+        var o = {
+          FileIndex,
+          FullPaths
+        };
+        init_cfb(o);
+        var start_di, fcnt = 0;
+        for (di = 0; di < data.length; ++di) {
+          var line = data[di];
+          if (line !== boundary && line !== boundary + "--") continue;
+          if (fcnt++) parse_mime(o, data.slice(start_di, di), root);
+          start_di = di;
+        }
+        return o;
+      }
+      function write_mad(cfb, options) {
+        var opts = options || {};
+        var boundary = opts.boundary || "SheetJS";
+        boundary = "------=" + boundary;
+        var out = [
+          "MIME-Version: 1.0",
+          'Content-Type: multipart/related; boundary="' + boundary.slice(2) + '"',
+          "",
+          "",
+          ""
+        ];
+        var root = cfb.FullPaths[0], fp = root, fi = cfb.FileIndex[0];
+        for (var i2 = 1; i2 < cfb.FullPaths.length; ++i2) {
+          fp = cfb.FullPaths[i2].slice(root.length);
+          fi = cfb.FileIndex[i2];
+          if (!fi.size || !fi.content || fp == "Sh33tJ5") continue;
+          fp = fp.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7E-\xFF]/g, function(c) {
+            return "_x" + c.charCodeAt(0).toString(16) + "_";
+          }).replace(/[\u0080-\uFFFF]/g, function(u) {
+            return "_u" + u.charCodeAt(0).toString(16) + "_";
+          });
+          var ca = fi.content;
+          var cstr = has_buf && Buffer.isBuffer(ca) ? ca.toString("binary") : a2s(ca);
+          var dispcnt = 0, L = Math.min(1024, cstr.length), cc = 0;
+          for (var csl = 0; csl <= L; ++csl) if ((cc = cstr.charCodeAt(csl)) >= 32 && cc < 128) ++dispcnt;
+          var qp = dispcnt >= L * 4 / 5;
+          out.push(boundary);
+          out.push("Content-Location: " + (opts.root || "file:///C:/SheetJS/") + fp);
+          out.push("Content-Transfer-Encoding: " + (qp ? "quoted-printable" : "base64"));
+          out.push("Content-Type: " + get_content_type(fi, fp));
+          out.push("");
+          out.push(qp ? write_quoted_printable(cstr) : write_base64_76(cstr));
+        }
+        out.push(boundary + "--\r\n");
+        return out.join("\r\n");
+      }
+      function cfb_new(opts) {
+        var o = {};
+        init_cfb(o, opts);
+        return o;
+      }
+      function cfb_add(cfb, name, content, opts) {
+        var unsafe = opts && opts.unsafe;
+        if (!unsafe) init_cfb(cfb);
+        var file = !unsafe && CFB.find(cfb, name);
+        if (!file) {
+          var fpath = cfb.FullPaths[0];
+          if (name.slice(0, fpath.length) == fpath) fpath = name;
+          else {
+            if (fpath.slice(-1) != "/") fpath += "/";
+            fpath = (fpath + name).replace("//", "/");
+          }
+          file = { name: filename(name), type: 2 };
+          cfb.FileIndex.push(file);
+          cfb.FullPaths.push(fpath);
+          if (!unsafe) CFB.utils.cfb_gc(cfb);
+        }
+        file.content = content;
+        file.size = content ? content.length : 0;
+        if (opts) {
+          if (opts.CLSID) file.clsid = opts.CLSID;
+          if (opts.mt) file.mt = opts.mt;
+          if (opts.ct) file.ct = opts.ct;
+        }
+        return file;
+      }
+      function cfb_del(cfb, name) {
+        init_cfb(cfb);
+        var file = CFB.find(cfb, name);
+        if (file) {
+          for (var j = 0; j < cfb.FileIndex.length; ++j) if (cfb.FileIndex[j] == file) {
+            cfb.FileIndex.splice(j, 1);
+            cfb.FullPaths.splice(j, 1);
+            return true;
+          }
+        }
+        return false;
+      }
+      function cfb_mov(cfb, old_name, new_name) {
+        init_cfb(cfb);
+        var file = CFB.find(cfb, old_name);
+        if (file) {
+          for (var j = 0; j < cfb.FileIndex.length; ++j) if (cfb.FileIndex[j] == file) {
+            cfb.FileIndex[j].name = filename(new_name);
+            cfb.FullPaths[j] = new_name;
+            return true;
+          }
+        }
+        return false;
+      }
+      function cfb_gc(cfb) {
+        rebuild_cfb(cfb, true);
+      }
+      exports3.find = find;
+      exports3.read = read;
+      exports3.parse = parse;
+      exports3.write = write;
+      exports3.writeFile = write_file;
+      exports3.utils = {
+        cfb_new,
+        cfb_add,
+        cfb_del,
+        cfb_mov,
+        cfb_gc,
+        ReadShift,
+        CheckField,
+        prep_blob,
+        bconcat,
+        use_zlib,
+        _deflateRaw: _deflate,
+        _inflateRaw: _inflate,
+        consts
+      };
+      return exports3;
+    })();
+    if (typeof require !== "undefined" && typeof module2 !== "undefined" && typeof DO_NOT_EXPORT_CFB === "undefined") {
+      module2.exports = CFB;
+    }
+  }
+});
+
+// node_modules/officecrypto-tool/src/util/common.js
+var require_common = __commonJS({
+  "node_modules/officecrypto-tool/src/util/common.js"(exports2) {
+    "use strict";
+    exports2.parseEncryptionInfo = function parseEncryptionInfo(blob) {
+      const version = parseCryptoVersion(blob);
+      switch (version.Minor) {
+        case 2:
+          return parseEncInfoStandard(blob, version);
+        case 3:
+          return parseEncInfoExtensible(blob, version);
+        case 4:
+          return parseEncInfoAgile(blob, version);
+      }
+      throw new Error("ECMA-376 Encrypted file unrecognized Version: " + version.Minor);
+    };
+    function parseCryptoVersion(blob, length) {
+      const o = {};
+      o.Major = blob.read_shift(2);
+      o.Minor = blob.read_shift(2);
+      if (length >= 4) blob.l += length - 4;
+      return o;
+    }
+    function parseEncInfoStandard(blob) {
+      const flags = blob.read_shift(4);
+      if ((flags & 63) != 36) throw new Error("EncryptionInfo mismatch");
+      const sz = blob.read_shift(4);
+      const hdr = parseEncryptionHeader(blob, sz);
+      const verifier = parseEncryptionVerifier(blob, blob.length - blob.l);
+      return { type: "standard", h: hdr, v: verifier };
+    }
+    function parseEncryptionHeader(blob, length) {
+      const tgt = blob.l + length;
+      const o = {};
+      o.Flags = blob.read_shift(4) & 63;
+      blob.l += 4;
+      o.AlgID = blob.read_shift(4);
+      let valid = false;
+      switch (o.AlgID) {
+        case 26126:
+        case 26127:
+        case 26128:
+          valid = o.Flags == 36;
+          break;
+        case 26625:
+          valid = o.Flags == 4;
+          break;
+        case 0:
+          valid = o.Flags == 16 || o.Flags == 4 || o.Flags == 36;
+          break;
+        default:
+          throw new Error("Unrecognized encryption algorithm: " + o.AlgID);
+      }
+      if (!valid) throw new Error("Encryption Flags/AlgID mismatch");
+      o.AlgIDHash = blob.read_shift(4);
+      o.KeySize = blob.read_shift(4);
+      o.ProviderType = blob.read_shift(4);
+      blob.l += 8;
+      o.CSPName = blob.read_shift(tgt - blob.l >> 1, "utf16le");
+      blob.l = tgt;
+      return o;
+    }
+    function parseEncryptionVerifier(blob, length) {
+      const o = {};
+      const tgt = blob.l + length;
+      blob.l += 4;
+      o.Salt = blob.slice(blob.l, blob.l + 16);
+      blob.l += 16;
+      o.Verifier = blob.slice(blob.l, blob.l + 16);
+      blob.l += 16;
+      blob.read_shift(4);
+      o.VerifierHash = blob.slice(blob.l, tgt);
+      blob.l = tgt;
+      return o;
+    }
+    function parseEncInfoAgile(blob, length) {
+      return { type: "agile" };
+    }
+    function parseEncInfoExtensible(blob, length) {
+      return { type: "extensible" };
+    }
+  }
+});
+
+// node_modules/officecrypto-tool/src/crypto/ecma376_standard.js
+var require_ecma376_standard = __commonJS({
+  "node_modules/officecrypto-tool/src/crypto/ecma376_standard.js"(exports2) {
+    "use strict";
+    var crypto6 = require("crypto");
+    var cfb = require_cfb();
+    var convertPasswordToKey = exports2.convertPasswordToKey = function convertPasswordToKey2(password, algId, algIdHash, providerType, keySize, saltSize, salt) {
+      const ITER_COUNT = 5e4;
+      const cbRequiredKeyLength = keySize / 8;
+      const passwordBuf = Buffer.from(password, "utf16le");
+      let saltedPasswordHash = crypto6.createHash("sha1").update(salt).update(passwordBuf).digest();
+      for (let i = 0; i < ITER_COUNT; i++) {
+        const ibytes = Buffer.alloc(4);
+        ibytes.writeUInt32LE(i, 0);
+        saltedPasswordHash = crypto6.createHash("sha1").update(ibytes).update(saltedPasswordHash).digest();
+      }
+      const block = Buffer.alloc(4);
+      const hfinal = crypto6.createHash("sha1").update(saltedPasswordHash).update(block).digest();
+      const cbHash = 20;
+      let buf1 = Buffer.alloc(64, 54);
+      buf1 = Buffer.concat([xorBytes(hfinal, buf1.slice(0, cbHash)), buf1.slice(cbHash)]);
+      const x1 = crypto6.createHash("sha1").update(buf1).digest();
+      let buf2 = Buffer.alloc(64, 92);
+      buf2 = Buffer.concat([xorBytes(hfinal, buf2.slice(0, cbHash)), buf2.slice(cbHash)]);
+      const x2 = crypto6.createHash("sha1").update(buf2).digest();
+      const x3 = Buffer.concat([x1, x2]);
+      const keyDerived = x3.slice(0, cbRequiredKeyLength);
+      return keyDerived;
+    };
+    function xorBytes(a, b) {
+      const result = [];
+      for (let i = 0; i < a.length; i++) {
+        result.push(a[i] ^ b[i]);
+      }
+      return Buffer.from(result);
+    }
+    exports2.verifyKey = function verifyKey(key, encryptedVerifier, encryptedVerifierHash) {
+      if (!Buffer.isBuffer(encryptedVerifier)) encryptedVerifier = Buffer.from(encryptedVerifier);
+      if (!Buffer.isBuffer(encryptedVerifierHash)) encryptedVerifierHash = Buffer.from(encryptedVerifierHash);
+      const aes = crypto6.createDecipheriv("aes-128-ecb", key, Buffer.alloc(0));
+      aes.setAutoPadding(false);
+      let verifier = aes.update(encryptedVerifier);
+      verifier = Buffer.concat([verifier, aes.final()]);
+      const expectedHash = crypto6.createHash("sha1").update(verifier).digest();
+      const decryptor = crypto6.createDecipheriv("aes-128-ecb", key, Buffer.alloc(0));
+      decryptor.setAutoPadding(false);
+      let verifierHash = decryptor.update(encryptedVerifierHash);
+      verifierHash = Buffer.concat([verifierHash, decryptor.final()]).slice(0, 20);
+      return expectedHash.equals(verifierHash);
+    };
+    exports2.decrypt = function decrypt(key, input) {
+      const outputChunks = [];
+      const offset = 8;
+      const blockSize = 16;
+      if (!Buffer.isBuffer(input)) input = Buffer.from(input);
+      let start = 0;
+      let end = 0;
+      while (end < input.length) {
+        start = end;
+        end = start + 4096;
+        if (end > input.length) end = input.length;
+        let inputChunk = input.slice(start + offset, end + offset);
+        const remainder = inputChunk.length % blockSize;
+        if (remainder) inputChunk = Buffer.concat([inputChunk, Buffer.alloc(blockSize - remainder)]);
+        const cipher = crypto6.createDecipheriv("aes-128-ecb", key, "");
+        cipher.setAutoPadding(false);
+        const outputChunk = Buffer.concat([cipher.update(inputChunk), cipher.final()]);
+        outputChunks.push(outputChunk);
+      }
+      let output = Buffer.concat(outputChunks);
+      const length = input.readUInt32LE(0);
+      output = output.slice(0, length);
+      return output;
+    };
+    var encrypt = exports2.encrypt = function encrypt2(key, input) {
+      const outputChunks = [];
+      const offset = 0;
+      const PACKAGE_OFFSET = 8;
+      const blockSize = 16;
+      let start = 0;
+      let end = 0;
+      while (end < input.length) {
+        start = end;
+        end = start + 4096;
+        if (end > input.length) end = input.length;
+        let inputChunk = input.slice(start + offset, end + offset);
+        const remainder = inputChunk.length % blockSize;
+        if (remainder) inputChunk = Buffer.concat([inputChunk, Buffer.alloc(blockSize - remainder)]);
+        const cipher = crypto6.createCipheriv("aes-128-ecb", key, "");
+        cipher.setAutoPadding(false);
+        const outputChunk = Buffer.concat([cipher.update(inputChunk), cipher.final()]);
+        outputChunks.push(outputChunk);
+      }
+      let output = Buffer.concat(outputChunks);
+      output = Buffer.concat([createUInt32LEBuffer(input.length, PACKAGE_OFFSET), output]);
+      return output;
+    };
+    function createUInt32LEBuffer(value, bufferSize = 4) {
+      const buffer = Buffer.alloc(bufferSize);
+      buffer.writeUInt32LE(value, 0);
+      return buffer;
+    }
+    function genVerifier(key) {
+      const verifierHashInput = crypto6.randomBytes(16);
+      const aes = crypto6.createCipheriv("aes-128-ecb", key, Buffer.alloc(0));
+      aes.setAutoPadding(false);
+      const verifierHashInputValue = Buffer.concat([aes.update(verifierHashInput), aes.final()]);
+      let verifierHashInputKey = crypto6.createHash("sha1").update(verifierHashInput).digest();
+      const blockSize = 16;
+      const remainder = verifierHashInputKey.length % blockSize;
+      if (remainder) verifierHashInputKey = Buffer.concat([verifierHashInputKey, Buffer.alloc(blockSize - remainder)]);
+      const aes2 = crypto6.createCipheriv("aes-128-ecb", key, Buffer.alloc(0));
+      aes2.setAutoPadding(false);
+      const verifierHashInputKeyValue = Buffer.concat([aes2.update(verifierHashInputKey), aes2.final()]);
+      return { encryptedVerifier: verifierHashInputValue, encryptedVerifierHash: verifierHashInputKeyValue };
+    }
+    function buildEncryptionInfo(key, keyDataSaltValue) {
+      const blob = Buffer.alloc(224);
+      cfb.utils.prep_blob(blob, 0);
+      blob.write_shift(2, 4);
+      blob.write_shift(2, 2);
+      blob.write_shift(4, 36);
+      blob.write_shift(4, 140);
+      blob.write_shift(4, 36);
+      blob.write_shift(4, 0);
+      blob.write_shift(4, 26126);
+      blob.write_shift(4, 32772);
+      blob.write_shift(4, 128);
+      blob.write_shift(4, 24);
+      blob.write_shift(4, 0);
+      blob.write_shift(4, 0);
+      const providerName = "Microsoft Enhanced RSA and AES Cryptographic Provider (Prototype)";
+      blob.write_shift(54, providerName, "utf16le");
+      blob.write_shift(4, 16);
+      const { encryptedVerifier, encryptedVerifierHash } = genVerifier(key);
+      blob.write_shift(16, keyDataSaltValue.toString("hex"), "hex");
+      blob.write_shift(16, encryptedVerifier.toString("hex"), "hex");
+      blob.write_shift(4, 20);
+      blob.write_shift(32, encryptedVerifierHash.toString("hex"), "hex");
+      return blob;
+    }
+    function buildEncryptionPackage(key, input) {
+      const output = encrypt(key, input);
+      return output;
+    }
+    exports2.encryptStandard = function encryptStandard(input, password) {
+      let output = cfb.utils.cfb_new();
+      const KeySize = 128;
+      const AlgID = 26126;
+      const AlgIDHash = 32772;
+      const ProviderType = 24;
+      const saltSize = 16;
+      const keyDataSaltValue = crypto6.randomBytes(16);
+      const key = convertPasswordToKey(password, AlgID, AlgIDHash, ProviderType, KeySize, saltSize, keyDataSaltValue);
+      const encryptionInfoBuffer = buildEncryptionInfo(key, keyDataSaltValue);
+      const encryptedPackage = buildEncryptionPackage(key, input);
+      cfb.utils.cfb_add(output, "EncryptionInfo", encryptionInfoBuffer);
+      cfb.utils.cfb_add(output, "EncryptedPackage", encryptedPackage);
+      cfb.utils.cfb_del(output, "Sh33tJ5");
+      output = cfb.write(output);
+      if (!Buffer.isBuffer(output)) output = Buffer.from(output);
+      return output;
+    };
+  }
+});
+
+// node_modules/xml2js/lib/defaults.js
+var require_defaults = __commonJS({
+  "node_modules/xml2js/lib/defaults.js"(exports2) {
+    (function() {
+      exports2.defaults = {
+        "0.1": {
+          explicitCharkey: false,
+          trim: true,
+          normalize: true,
+          normalizeTags: false,
+          attrkey: "@",
+          charkey: "#",
+          explicitArray: false,
+          ignoreAttrs: false,
+          mergeAttrs: false,
+          explicitRoot: false,
+          validator: null,
+          xmlns: false,
+          explicitChildren: false,
+          childkey: "@@",
+          charsAsChildren: false,
+          includeWhiteChars: false,
+          async: false,
+          strict: true,
+          attrNameProcessors: null,
+          attrValueProcessors: null,
+          tagNameProcessors: null,
+          valueProcessors: null,
+          emptyTag: ""
+        },
+        "0.2": {
+          explicitCharkey: false,
+          trim: false,
+          normalize: false,
+          normalizeTags: false,
+          attrkey: "$",
+          charkey: "_",
+          explicitArray: true,
+          ignoreAttrs: false,
+          mergeAttrs: false,
+          explicitRoot: true,
+          validator: null,
+          xmlns: false,
+          explicitChildren: false,
+          preserveChildrenOrder: false,
+          childkey: "$$",
+          charsAsChildren: false,
+          includeWhiteChars: false,
+          async: false,
+          strict: true,
+          attrNameProcessors: null,
+          attrValueProcessors: null,
+          tagNameProcessors: null,
+          valueProcessors: null,
+          rootName: "root",
+          xmldec: {
+            "version": "1.0",
+            "encoding": "UTF-8",
+            "standalone": true
+          },
+          doctype: null,
+          renderOpts: {
+            "pretty": true,
+            "indent": "  ",
+            "newline": "\n"
+          },
+          headless: false,
+          chunkSize: 1e4,
+          emptyTag: "",
+          cdata: false
+        }
+      };
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/Utility.js
+var require_Utility = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/Utility.js"(exports2, module2) {
+    (function() {
+      var assign, getValue, isArray, isEmpty, isFunction, isObject, isPlainObject, slice = [].slice, hasProp = {}.hasOwnProperty;
+      assign = function() {
+        var i, key, len, source, sources, target;
+        target = arguments[0], sources = 2 <= arguments.length ? slice.call(arguments, 1) : [];
+        if (isFunction(Object.assign)) {
+          Object.assign.apply(null, arguments);
+        } else {
+          for (i = 0, len = sources.length; i < len; i++) {
+            source = sources[i];
+            if (source != null) {
+              for (key in source) {
+                if (!hasProp.call(source, key)) continue;
+                target[key] = source[key];
+              }
+            }
+          }
+        }
+        return target;
+      };
+      isFunction = function(val) {
+        return !!val && Object.prototype.toString.call(val) === "[object Function]";
+      };
+      isObject = function(val) {
+        var ref;
+        return !!val && ((ref = typeof val) === "function" || ref === "object");
+      };
+      isArray = function(val) {
+        if (isFunction(Array.isArray)) {
+          return Array.isArray(val);
+        } else {
+          return Object.prototype.toString.call(val) === "[object Array]";
+        }
+      };
+      isEmpty = function(val) {
+        var key;
+        if (isArray(val)) {
+          return !val.length;
+        } else {
+          for (key in val) {
+            if (!hasProp.call(val, key)) continue;
+            return false;
+          }
+          return true;
+        }
+      };
+      isPlainObject = function(val) {
+        var ctor, proto;
+        return isObject(val) && (proto = Object.getPrototypeOf(val)) && (ctor = proto.constructor) && typeof ctor === "function" && ctor instanceof ctor && Function.prototype.toString.call(ctor) === Function.prototype.toString.call(Object);
+      };
+      getValue = function(obj) {
+        if (isFunction(obj.valueOf)) {
+          return obj.valueOf();
+        } else {
+          return obj;
+        }
+      };
+      module2.exports.assign = assign;
+      module2.exports.isFunction = isFunction;
+      module2.exports.isObject = isObject;
+      module2.exports.isArray = isArray;
+      module2.exports.isEmpty = isEmpty;
+      module2.exports.isPlainObject = isPlainObject;
+      module2.exports.getValue = getValue;
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDOMImplementation.js
+var require_XMLDOMImplementation = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDOMImplementation.js"(exports2, module2) {
+    (function() {
+      var XMLDOMImplementation;
+      module2.exports = XMLDOMImplementation = (function() {
+        function XMLDOMImplementation2() {
+        }
+        XMLDOMImplementation2.prototype.hasFeature = function(feature, version) {
+          return true;
+        };
+        XMLDOMImplementation2.prototype.createDocumentType = function(qualifiedName, publicId, systemId) {
+          throw new Error("This DOM method is not implemented.");
+        };
+        XMLDOMImplementation2.prototype.createDocument = function(namespaceURI, qualifiedName, doctype) {
+          throw new Error("This DOM method is not implemented.");
+        };
+        XMLDOMImplementation2.prototype.createHTMLDocument = function(title) {
+          throw new Error("This DOM method is not implemented.");
+        };
+        XMLDOMImplementation2.prototype.getFeature = function(feature, version) {
+          throw new Error("This DOM method is not implemented.");
+        };
+        return XMLDOMImplementation2;
+      })();
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDOMErrorHandler.js
+var require_XMLDOMErrorHandler = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDOMErrorHandler.js"(exports2, module2) {
+    (function() {
+      var XMLDOMErrorHandler;
+      module2.exports = XMLDOMErrorHandler = (function() {
+        function XMLDOMErrorHandler2() {
+        }
+        XMLDOMErrorHandler2.prototype.handleError = function(error) {
+          throw new Error(error);
+        };
+        return XMLDOMErrorHandler2;
+      })();
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDOMStringList.js
+var require_XMLDOMStringList = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDOMStringList.js"(exports2, module2) {
+    (function() {
+      var XMLDOMStringList;
+      module2.exports = XMLDOMStringList = (function() {
+        function XMLDOMStringList2(arr) {
+          this.arr = arr || [];
+        }
+        Object.defineProperty(XMLDOMStringList2.prototype, "length", {
+          get: function() {
+            return this.arr.length;
+          }
+        });
+        XMLDOMStringList2.prototype.item = function(index) {
+          return this.arr[index] || null;
+        };
+        XMLDOMStringList2.prototype.contains = function(str) {
+          return this.arr.indexOf(str) !== -1;
+        };
+        return XMLDOMStringList2;
+      })();
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDOMConfiguration.js
+var require_XMLDOMConfiguration = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDOMConfiguration.js"(exports2, module2) {
+    (function() {
+      var XMLDOMConfiguration, XMLDOMErrorHandler, XMLDOMStringList;
+      XMLDOMErrorHandler = require_XMLDOMErrorHandler();
+      XMLDOMStringList = require_XMLDOMStringList();
+      module2.exports = XMLDOMConfiguration = (function() {
+        function XMLDOMConfiguration2() {
+          var clonedSelf;
+          this.defaultParams = {
+            "canonical-form": false,
+            "cdata-sections": false,
+            "comments": false,
+            "datatype-normalization": false,
+            "element-content-whitespace": true,
+            "entities": true,
+            "error-handler": new XMLDOMErrorHandler(),
+            "infoset": true,
+            "validate-if-schema": false,
+            "namespaces": true,
+            "namespace-declarations": true,
+            "normalize-characters": false,
+            "schema-location": "",
+            "schema-type": "",
+            "split-cdata-sections": true,
+            "validate": false,
+            "well-formed": true
+          };
+          this.params = clonedSelf = Object.create(this.defaultParams);
+        }
+        Object.defineProperty(XMLDOMConfiguration2.prototype, "parameterNames", {
+          get: function() {
+            return new XMLDOMStringList(Object.keys(this.defaultParams));
+          }
+        });
+        XMLDOMConfiguration2.prototype.getParameter = function(name) {
+          if (this.params.hasOwnProperty(name)) {
+            return this.params[name];
+          } else {
+            return null;
+          }
+        };
+        XMLDOMConfiguration2.prototype.canSetParameter = function(name, value) {
+          return true;
+        };
+        XMLDOMConfiguration2.prototype.setParameter = function(name, value) {
+          if (value != null) {
+            return this.params[name] = value;
+          } else {
+            return delete this.params[name];
+          }
+        };
+        return XMLDOMConfiguration2;
+      })();
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/NodeType.js
+var require_NodeType = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/NodeType.js"(exports2, module2) {
+    (function() {
+      module2.exports = {
+        Element: 1,
+        Attribute: 2,
+        Text: 3,
+        CData: 4,
+        EntityReference: 5,
+        EntityDeclaration: 6,
+        ProcessingInstruction: 7,
+        Comment: 8,
+        Document: 9,
+        DocType: 10,
+        DocumentFragment: 11,
+        NotationDeclaration: 12,
+        Declaration: 201,
+        Raw: 202,
+        AttributeDeclaration: 203,
+        ElementDeclaration: 204,
+        Dummy: 205
+      };
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLAttribute.js
+var require_XMLAttribute = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLAttribute.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLAttribute, XMLNode;
+      NodeType = require_NodeType();
+      XMLNode = require_XMLNode();
+      module2.exports = XMLAttribute = (function() {
+        function XMLAttribute2(parent, name, value) {
+          this.parent = parent;
+          if (this.parent) {
+            this.options = this.parent.options;
+            this.stringify = this.parent.stringify;
+          }
+          if (name == null) {
+            throw new Error("Missing attribute name. " + this.debugInfo(name));
+          }
+          this.name = this.stringify.name(name);
+          this.value = this.stringify.attValue(value);
+          this.type = NodeType.Attribute;
+          this.isId = false;
+          this.schemaTypeInfo = null;
+        }
+        Object.defineProperty(XMLAttribute2.prototype, "nodeType", {
+          get: function() {
+            return this.type;
+          }
+        });
+        Object.defineProperty(XMLAttribute2.prototype, "ownerElement", {
+          get: function() {
+            return this.parent;
+          }
+        });
+        Object.defineProperty(XMLAttribute2.prototype, "textContent", {
+          get: function() {
+            return this.value;
+          },
+          set: function(value) {
+            return this.value = value || "";
+          }
+        });
+        Object.defineProperty(XMLAttribute2.prototype, "namespaceURI", {
+          get: function() {
+            return "";
+          }
+        });
+        Object.defineProperty(XMLAttribute2.prototype, "prefix", {
+          get: function() {
+            return "";
+          }
+        });
+        Object.defineProperty(XMLAttribute2.prototype, "localName", {
+          get: function() {
+            return this.name;
+          }
+        });
+        Object.defineProperty(XMLAttribute2.prototype, "specified", {
+          get: function() {
+            return true;
+          }
+        });
+        XMLAttribute2.prototype.clone = function() {
+          return Object.create(this);
+        };
+        XMLAttribute2.prototype.toString = function(options) {
+          return this.options.writer.attribute(this, this.options.writer.filterOptions(options));
+        };
+        XMLAttribute2.prototype.debugInfo = function(name) {
+          name = name || this.name;
+          if (name == null) {
+            return "parent: <" + this.parent.name + ">";
+          } else {
+            return "attribute: {" + name + "}, parent: <" + this.parent.name + ">";
+          }
+        };
+        XMLAttribute2.prototype.isEqualNode = function(node) {
+          if (node.namespaceURI !== this.namespaceURI) {
+            return false;
+          }
+          if (node.prefix !== this.prefix) {
+            return false;
+          }
+          if (node.localName !== this.localName) {
+            return false;
+          }
+          if (node.value !== this.value) {
+            return false;
+          }
+          return true;
+        };
+        return XMLAttribute2;
+      })();
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLNamedNodeMap.js
+var require_XMLNamedNodeMap = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLNamedNodeMap.js"(exports2, module2) {
+    (function() {
+      var XMLNamedNodeMap;
+      module2.exports = XMLNamedNodeMap = (function() {
+        function XMLNamedNodeMap2(nodes) {
+          this.nodes = nodes;
+        }
+        Object.defineProperty(XMLNamedNodeMap2.prototype, "length", {
+          get: function() {
+            return Object.keys(this.nodes).length || 0;
+          }
+        });
+        XMLNamedNodeMap2.prototype.clone = function() {
+          return this.nodes = null;
+        };
+        XMLNamedNodeMap2.prototype.getNamedItem = function(name) {
+          return this.nodes[name];
+        };
+        XMLNamedNodeMap2.prototype.setNamedItem = function(node) {
+          var oldNode;
+          oldNode = this.nodes[node.nodeName];
+          this.nodes[node.nodeName] = node;
+          return oldNode || null;
+        };
+        XMLNamedNodeMap2.prototype.removeNamedItem = function(name) {
+          var oldNode;
+          oldNode = this.nodes[name];
+          delete this.nodes[name];
+          return oldNode || null;
+        };
+        XMLNamedNodeMap2.prototype.item = function(index) {
+          return this.nodes[Object.keys(this.nodes)[index]] || null;
+        };
+        XMLNamedNodeMap2.prototype.getNamedItemNS = function(namespaceURI, localName) {
+          throw new Error("This DOM method is not implemented.");
+        };
+        XMLNamedNodeMap2.prototype.setNamedItemNS = function(node) {
+          throw new Error("This DOM method is not implemented.");
+        };
+        XMLNamedNodeMap2.prototype.removeNamedItemNS = function(namespaceURI, localName) {
+          throw new Error("This DOM method is not implemented.");
+        };
+        return XMLNamedNodeMap2;
+      })();
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLElement.js
+var require_XMLElement = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLElement.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLAttribute, XMLElement, XMLNamedNodeMap, XMLNode, getValue, isFunction, isObject, ref, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      ref = require_Utility(), isObject = ref.isObject, isFunction = ref.isFunction, getValue = ref.getValue;
+      XMLNode = require_XMLNode();
+      NodeType = require_NodeType();
+      XMLAttribute = require_XMLAttribute();
+      XMLNamedNodeMap = require_XMLNamedNodeMap();
+      module2.exports = XMLElement = (function(superClass) {
+        extend(XMLElement2, superClass);
+        function XMLElement2(parent, name, attributes) {
+          var child, j, len, ref1;
+          XMLElement2.__super__.constructor.call(this, parent);
+          if (name == null) {
+            throw new Error("Missing element name. " + this.debugInfo());
+          }
+          this.name = this.stringify.name(name);
+          this.type = NodeType.Element;
+          this.attribs = {};
+          this.schemaTypeInfo = null;
+          if (attributes != null) {
+            this.attribute(attributes);
+          }
+          if (parent.type === NodeType.Document) {
+            this.isRoot = true;
+            this.documentObject = parent;
+            parent.rootObject = this;
+            if (parent.children) {
+              ref1 = parent.children;
+              for (j = 0, len = ref1.length; j < len; j++) {
+                child = ref1[j];
+                if (child.type === NodeType.DocType) {
+                  child.name = this.name;
+                  break;
+                }
+              }
+            }
+          }
+        }
+        Object.defineProperty(XMLElement2.prototype, "tagName", {
+          get: function() {
+            return this.name;
+          }
+        });
+        Object.defineProperty(XMLElement2.prototype, "namespaceURI", {
+          get: function() {
+            return "";
+          }
+        });
+        Object.defineProperty(XMLElement2.prototype, "prefix", {
+          get: function() {
+            return "";
+          }
+        });
+        Object.defineProperty(XMLElement2.prototype, "localName", {
+          get: function() {
+            return this.name;
+          }
+        });
+        Object.defineProperty(XMLElement2.prototype, "id", {
+          get: function() {
+            throw new Error("This DOM method is not implemented." + this.debugInfo());
+          }
+        });
+        Object.defineProperty(XMLElement2.prototype, "className", {
+          get: function() {
+            throw new Error("This DOM method is not implemented." + this.debugInfo());
+          }
+        });
+        Object.defineProperty(XMLElement2.prototype, "classList", {
+          get: function() {
+            throw new Error("This DOM method is not implemented." + this.debugInfo());
+          }
+        });
+        Object.defineProperty(XMLElement2.prototype, "attributes", {
+          get: function() {
+            if (!this.attributeMap || !this.attributeMap.nodes) {
+              this.attributeMap = new XMLNamedNodeMap(this.attribs);
+            }
+            return this.attributeMap;
+          }
+        });
+        XMLElement2.prototype.clone = function() {
+          var att, attName, clonedSelf, ref1;
+          clonedSelf = Object.create(this);
+          if (clonedSelf.isRoot) {
+            clonedSelf.documentObject = null;
+          }
+          clonedSelf.attribs = {};
+          ref1 = this.attribs;
+          for (attName in ref1) {
+            if (!hasProp.call(ref1, attName)) continue;
+            att = ref1[attName];
+            clonedSelf.attribs[attName] = att.clone();
+          }
+          clonedSelf.children = [];
+          this.children.forEach(function(child) {
+            var clonedChild;
+            clonedChild = child.clone();
+            clonedChild.parent = clonedSelf;
+            return clonedSelf.children.push(clonedChild);
+          });
+          return clonedSelf;
+        };
+        XMLElement2.prototype.attribute = function(name, value) {
+          var attName, attValue;
+          if (name != null) {
+            name = getValue(name);
+          }
+          if (isObject(name)) {
+            for (attName in name) {
+              if (!hasProp.call(name, attName)) continue;
+              attValue = name[attName];
+              this.attribute(attName, attValue);
+            }
+          } else {
+            if (isFunction(value)) {
+              value = value.apply();
+            }
+            if (this.options.keepNullAttributes && value == null) {
+              this.attribs[name] = new XMLAttribute(this, name, "");
+            } else if (value != null) {
+              this.attribs[name] = new XMLAttribute(this, name, value);
+            }
+          }
+          return this;
+        };
+        XMLElement2.prototype.removeAttribute = function(name) {
+          var attName, j, len;
+          if (name == null) {
+            throw new Error("Missing attribute name. " + this.debugInfo());
+          }
+          name = getValue(name);
+          if (Array.isArray(name)) {
+            for (j = 0, len = name.length; j < len; j++) {
+              attName = name[j];
+              delete this.attribs[attName];
+            }
+          } else {
+            delete this.attribs[name];
+          }
+          return this;
+        };
+        XMLElement2.prototype.toString = function(options) {
+          return this.options.writer.element(this, this.options.writer.filterOptions(options));
+        };
+        XMLElement2.prototype.att = function(name, value) {
+          return this.attribute(name, value);
+        };
+        XMLElement2.prototype.a = function(name, value) {
+          return this.attribute(name, value);
+        };
+        XMLElement2.prototype.getAttribute = function(name) {
+          if (this.attribs.hasOwnProperty(name)) {
+            return this.attribs[name].value;
+          } else {
+            return null;
+          }
+        };
+        XMLElement2.prototype.setAttribute = function(name, value) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.getAttributeNode = function(name) {
+          if (this.attribs.hasOwnProperty(name)) {
+            return this.attribs[name];
+          } else {
+            return null;
+          }
+        };
+        XMLElement2.prototype.setAttributeNode = function(newAttr) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.removeAttributeNode = function(oldAttr) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.getElementsByTagName = function(name) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.getAttributeNS = function(namespaceURI, localName) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.setAttributeNS = function(namespaceURI, qualifiedName, value) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.removeAttributeNS = function(namespaceURI, localName) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.getAttributeNodeNS = function(namespaceURI, localName) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.setAttributeNodeNS = function(newAttr) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.getElementsByTagNameNS = function(namespaceURI, localName) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.hasAttribute = function(name) {
+          return this.attribs.hasOwnProperty(name);
+        };
+        XMLElement2.prototype.hasAttributeNS = function(namespaceURI, localName) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.setIdAttribute = function(name, isId) {
+          if (this.attribs.hasOwnProperty(name)) {
+            return this.attribs[name].isId;
+          } else {
+            return isId;
+          }
+        };
+        XMLElement2.prototype.setIdAttributeNS = function(namespaceURI, localName, isId) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.setIdAttributeNode = function(idAttr, isId) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.getElementsByTagName = function(tagname) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.getElementsByTagNameNS = function(namespaceURI, localName) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.getElementsByClassName = function(classNames) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLElement2.prototype.isEqualNode = function(node) {
+          var i, j, ref1;
+          if (!XMLElement2.__super__.isEqualNode.apply(this, arguments).isEqualNode(node)) {
+            return false;
+          }
+          if (node.namespaceURI !== this.namespaceURI) {
+            return false;
+          }
+          if (node.prefix !== this.prefix) {
+            return false;
+          }
+          if (node.localName !== this.localName) {
+            return false;
+          }
+          if (node.attribs.length !== this.attribs.length) {
+            return false;
+          }
+          for (i = j = 0, ref1 = this.attribs.length - 1; 0 <= ref1 ? j <= ref1 : j >= ref1; i = 0 <= ref1 ? ++j : --j) {
+            if (!this.attribs[i].isEqualNode(node.attribs[i])) {
+              return false;
+            }
+          }
+          return true;
+        };
+        return XMLElement2;
+      })(XMLNode);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLCharacterData.js
+var require_XMLCharacterData = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLCharacterData.js"(exports2, module2) {
+    (function() {
+      var XMLCharacterData, XMLNode, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      XMLNode = require_XMLNode();
+      module2.exports = XMLCharacterData = (function(superClass) {
+        extend(XMLCharacterData2, superClass);
+        function XMLCharacterData2(parent) {
+          XMLCharacterData2.__super__.constructor.call(this, parent);
+          this.value = "";
+        }
+        Object.defineProperty(XMLCharacterData2.prototype, "data", {
+          get: function() {
+            return this.value;
+          },
+          set: function(value) {
+            return this.value = value || "";
+          }
+        });
+        Object.defineProperty(XMLCharacterData2.prototype, "length", {
+          get: function() {
+            return this.value.length;
+          }
+        });
+        Object.defineProperty(XMLCharacterData2.prototype, "textContent", {
+          get: function() {
+            return this.value;
+          },
+          set: function(value) {
+            return this.value = value || "";
+          }
+        });
+        XMLCharacterData2.prototype.clone = function() {
+          return Object.create(this);
+        };
+        XMLCharacterData2.prototype.substringData = function(offset, count) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLCharacterData2.prototype.appendData = function(arg) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLCharacterData2.prototype.insertData = function(offset, arg) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLCharacterData2.prototype.deleteData = function(offset, count) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLCharacterData2.prototype.replaceData = function(offset, count, arg) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLCharacterData2.prototype.isEqualNode = function(node) {
+          if (!XMLCharacterData2.__super__.isEqualNode.apply(this, arguments).isEqualNode(node)) {
+            return false;
+          }
+          if (node.data !== this.data) {
+            return false;
+          }
+          return true;
+        };
+        return XMLCharacterData2;
+      })(XMLNode);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLCData.js
+var require_XMLCData = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLCData.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLCData, XMLCharacterData, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      NodeType = require_NodeType();
+      XMLCharacterData = require_XMLCharacterData();
+      module2.exports = XMLCData = (function(superClass) {
+        extend(XMLCData2, superClass);
+        function XMLCData2(parent, text) {
+          XMLCData2.__super__.constructor.call(this, parent);
+          if (text == null) {
+            throw new Error("Missing CDATA text. " + this.debugInfo());
+          }
+          this.name = "#cdata-section";
+          this.type = NodeType.CData;
+          this.value = this.stringify.cdata(text);
+        }
+        XMLCData2.prototype.clone = function() {
+          return Object.create(this);
+        };
+        XMLCData2.prototype.toString = function(options) {
+          return this.options.writer.cdata(this, this.options.writer.filterOptions(options));
+        };
+        return XMLCData2;
+      })(XMLCharacterData);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLComment.js
+var require_XMLComment = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLComment.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLCharacterData, XMLComment, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      NodeType = require_NodeType();
+      XMLCharacterData = require_XMLCharacterData();
+      module2.exports = XMLComment = (function(superClass) {
+        extend(XMLComment2, superClass);
+        function XMLComment2(parent, text) {
+          XMLComment2.__super__.constructor.call(this, parent);
+          if (text == null) {
+            throw new Error("Missing comment text. " + this.debugInfo());
+          }
+          this.name = "#comment";
+          this.type = NodeType.Comment;
+          this.value = this.stringify.comment(text);
+        }
+        XMLComment2.prototype.clone = function() {
+          return Object.create(this);
+        };
+        XMLComment2.prototype.toString = function(options) {
+          return this.options.writer.comment(this, this.options.writer.filterOptions(options));
+        };
+        return XMLComment2;
+      })(XMLCharacterData);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDeclaration.js
+var require_XMLDeclaration = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDeclaration.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLDeclaration, XMLNode, isObject, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      isObject = require_Utility().isObject;
+      XMLNode = require_XMLNode();
+      NodeType = require_NodeType();
+      module2.exports = XMLDeclaration = (function(superClass) {
+        extend(XMLDeclaration2, superClass);
+        function XMLDeclaration2(parent, version, encoding, standalone) {
+          var ref;
+          XMLDeclaration2.__super__.constructor.call(this, parent);
+          if (isObject(version)) {
+            ref = version, version = ref.version, encoding = ref.encoding, standalone = ref.standalone;
+          }
+          if (!version) {
+            version = "1.0";
+          }
+          this.type = NodeType.Declaration;
+          this.version = this.stringify.xmlVersion(version);
+          if (encoding != null) {
+            this.encoding = this.stringify.xmlEncoding(encoding);
+          }
+          if (standalone != null) {
+            this.standalone = this.stringify.xmlStandalone(standalone);
+          }
+        }
+        XMLDeclaration2.prototype.toString = function(options) {
+          return this.options.writer.declaration(this, this.options.writer.filterOptions(options));
+        };
+        return XMLDeclaration2;
+      })(XMLNode);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDTDAttList.js
+var require_XMLDTDAttList = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDTDAttList.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLDTDAttList, XMLNode, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      XMLNode = require_XMLNode();
+      NodeType = require_NodeType();
+      module2.exports = XMLDTDAttList = (function(superClass) {
+        extend(XMLDTDAttList2, superClass);
+        function XMLDTDAttList2(parent, elementName, attributeName, attributeType, defaultValueType, defaultValue) {
+          XMLDTDAttList2.__super__.constructor.call(this, parent);
+          if (elementName == null) {
+            throw new Error("Missing DTD element name. " + this.debugInfo());
+          }
+          if (attributeName == null) {
+            throw new Error("Missing DTD attribute name. " + this.debugInfo(elementName));
+          }
+          if (!attributeType) {
+            throw new Error("Missing DTD attribute type. " + this.debugInfo(elementName));
+          }
+          if (!defaultValueType) {
+            throw new Error("Missing DTD attribute default. " + this.debugInfo(elementName));
+          }
+          if (defaultValueType.indexOf("#") !== 0) {
+            defaultValueType = "#" + defaultValueType;
+          }
+          if (!defaultValueType.match(/^(#REQUIRED|#IMPLIED|#FIXED|#DEFAULT)$/)) {
+            throw new Error("Invalid default value type; expected: #REQUIRED, #IMPLIED, #FIXED or #DEFAULT. " + this.debugInfo(elementName));
+          }
+          if (defaultValue && !defaultValueType.match(/^(#FIXED|#DEFAULT)$/)) {
+            throw new Error("Default value only applies to #FIXED or #DEFAULT. " + this.debugInfo(elementName));
+          }
+          this.elementName = this.stringify.name(elementName);
+          this.type = NodeType.AttributeDeclaration;
+          this.attributeName = this.stringify.name(attributeName);
+          this.attributeType = this.stringify.dtdAttType(attributeType);
+          if (defaultValue) {
+            this.defaultValue = this.stringify.dtdAttDefault(defaultValue);
+          }
+          this.defaultValueType = defaultValueType;
+        }
+        XMLDTDAttList2.prototype.toString = function(options) {
+          return this.options.writer.dtdAttList(this, this.options.writer.filterOptions(options));
+        };
+        return XMLDTDAttList2;
+      })(XMLNode);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDTDEntity.js
+var require_XMLDTDEntity = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDTDEntity.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLDTDEntity, XMLNode, isObject, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      isObject = require_Utility().isObject;
+      XMLNode = require_XMLNode();
+      NodeType = require_NodeType();
+      module2.exports = XMLDTDEntity = (function(superClass) {
+        extend(XMLDTDEntity2, superClass);
+        function XMLDTDEntity2(parent, pe, name, value) {
+          XMLDTDEntity2.__super__.constructor.call(this, parent);
+          if (name == null) {
+            throw new Error("Missing DTD entity name. " + this.debugInfo(name));
+          }
+          if (value == null) {
+            throw new Error("Missing DTD entity value. " + this.debugInfo(name));
+          }
+          this.pe = !!pe;
+          this.name = this.stringify.name(name);
+          this.type = NodeType.EntityDeclaration;
+          if (!isObject(value)) {
+            this.value = this.stringify.dtdEntityValue(value);
+            this.internal = true;
+          } else {
+            if (!value.pubID && !value.sysID) {
+              throw new Error("Public and/or system identifiers are required for an external entity. " + this.debugInfo(name));
+            }
+            if (value.pubID && !value.sysID) {
+              throw new Error("System identifier is required for a public external entity. " + this.debugInfo(name));
+            }
+            this.internal = false;
+            if (value.pubID != null) {
+              this.pubID = this.stringify.dtdPubID(value.pubID);
+            }
+            if (value.sysID != null) {
+              this.sysID = this.stringify.dtdSysID(value.sysID);
+            }
+            if (value.nData != null) {
+              this.nData = this.stringify.dtdNData(value.nData);
+            }
+            if (this.pe && this.nData) {
+              throw new Error("Notation declaration is not allowed in a parameter entity. " + this.debugInfo(name));
+            }
+          }
+        }
+        Object.defineProperty(XMLDTDEntity2.prototype, "publicId", {
+          get: function() {
+            return this.pubID;
+          }
+        });
+        Object.defineProperty(XMLDTDEntity2.prototype, "systemId", {
+          get: function() {
+            return this.sysID;
+          }
+        });
+        Object.defineProperty(XMLDTDEntity2.prototype, "notationName", {
+          get: function() {
+            return this.nData || null;
+          }
+        });
+        Object.defineProperty(XMLDTDEntity2.prototype, "inputEncoding", {
+          get: function() {
+            return null;
+          }
+        });
+        Object.defineProperty(XMLDTDEntity2.prototype, "xmlEncoding", {
+          get: function() {
+            return null;
+          }
+        });
+        Object.defineProperty(XMLDTDEntity2.prototype, "xmlVersion", {
+          get: function() {
+            return null;
+          }
+        });
+        XMLDTDEntity2.prototype.toString = function(options) {
+          return this.options.writer.dtdEntity(this, this.options.writer.filterOptions(options));
+        };
+        return XMLDTDEntity2;
+      })(XMLNode);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDTDElement.js
+var require_XMLDTDElement = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDTDElement.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLDTDElement, XMLNode, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      XMLNode = require_XMLNode();
+      NodeType = require_NodeType();
+      module2.exports = XMLDTDElement = (function(superClass) {
+        extend(XMLDTDElement2, superClass);
+        function XMLDTDElement2(parent, name, value) {
+          XMLDTDElement2.__super__.constructor.call(this, parent);
+          if (name == null) {
+            throw new Error("Missing DTD element name. " + this.debugInfo());
+          }
+          if (!value) {
+            value = "(#PCDATA)";
+          }
+          if (Array.isArray(value)) {
+            value = "(" + value.join(",") + ")";
+          }
+          this.name = this.stringify.name(name);
+          this.type = NodeType.ElementDeclaration;
+          this.value = this.stringify.dtdElementValue(value);
+        }
+        XMLDTDElement2.prototype.toString = function(options) {
+          return this.options.writer.dtdElement(this, this.options.writer.filterOptions(options));
+        };
+        return XMLDTDElement2;
+      })(XMLNode);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDTDNotation.js
+var require_XMLDTDNotation = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDTDNotation.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLDTDNotation, XMLNode, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      XMLNode = require_XMLNode();
+      NodeType = require_NodeType();
+      module2.exports = XMLDTDNotation = (function(superClass) {
+        extend(XMLDTDNotation2, superClass);
+        function XMLDTDNotation2(parent, name, value) {
+          XMLDTDNotation2.__super__.constructor.call(this, parent);
+          if (name == null) {
+            throw new Error("Missing DTD notation name. " + this.debugInfo(name));
+          }
+          if (!value.pubID && !value.sysID) {
+            throw new Error("Public or system identifiers are required for an external entity. " + this.debugInfo(name));
+          }
+          this.name = this.stringify.name(name);
+          this.type = NodeType.NotationDeclaration;
+          if (value.pubID != null) {
+            this.pubID = this.stringify.dtdPubID(value.pubID);
+          }
+          if (value.sysID != null) {
+            this.sysID = this.stringify.dtdSysID(value.sysID);
+          }
+        }
+        Object.defineProperty(XMLDTDNotation2.prototype, "publicId", {
+          get: function() {
+            return this.pubID;
+          }
+        });
+        Object.defineProperty(XMLDTDNotation2.prototype, "systemId", {
+          get: function() {
+            return this.sysID;
+          }
+        });
+        XMLDTDNotation2.prototype.toString = function(options) {
+          return this.options.writer.dtdNotation(this, this.options.writer.filterOptions(options));
+        };
+        return XMLDTDNotation2;
+      })(XMLNode);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDocType.js
+var require_XMLDocType = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDocType.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLDTDAttList, XMLDTDElement, XMLDTDEntity, XMLDTDNotation, XMLDocType, XMLNamedNodeMap, XMLNode, isObject, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      isObject = require_Utility().isObject;
+      XMLNode = require_XMLNode();
+      NodeType = require_NodeType();
+      XMLDTDAttList = require_XMLDTDAttList();
+      XMLDTDEntity = require_XMLDTDEntity();
+      XMLDTDElement = require_XMLDTDElement();
+      XMLDTDNotation = require_XMLDTDNotation();
+      XMLNamedNodeMap = require_XMLNamedNodeMap();
+      module2.exports = XMLDocType = (function(superClass) {
+        extend(XMLDocType2, superClass);
+        function XMLDocType2(parent, pubID, sysID) {
+          var child, i, len, ref, ref1, ref2;
+          XMLDocType2.__super__.constructor.call(this, parent);
+          this.type = NodeType.DocType;
+          if (parent.children) {
+            ref = parent.children;
+            for (i = 0, len = ref.length; i < len; i++) {
+              child = ref[i];
+              if (child.type === NodeType.Element) {
+                this.name = child.name;
+                break;
+              }
+            }
+          }
+          this.documentObject = parent;
+          if (isObject(pubID)) {
+            ref1 = pubID, pubID = ref1.pubID, sysID = ref1.sysID;
+          }
+          if (sysID == null) {
+            ref2 = [pubID, sysID], sysID = ref2[0], pubID = ref2[1];
+          }
+          if (pubID != null) {
+            this.pubID = this.stringify.dtdPubID(pubID);
+          }
+          if (sysID != null) {
+            this.sysID = this.stringify.dtdSysID(sysID);
+          }
+        }
+        Object.defineProperty(XMLDocType2.prototype, "entities", {
+          get: function() {
+            var child, i, len, nodes, ref;
+            nodes = {};
+            ref = this.children;
+            for (i = 0, len = ref.length; i < len; i++) {
+              child = ref[i];
+              if (child.type === NodeType.EntityDeclaration && !child.pe) {
+                nodes[child.name] = child;
+              }
+            }
+            return new XMLNamedNodeMap(nodes);
+          }
+        });
+        Object.defineProperty(XMLDocType2.prototype, "notations", {
+          get: function() {
+            var child, i, len, nodes, ref;
+            nodes = {};
+            ref = this.children;
+            for (i = 0, len = ref.length; i < len; i++) {
+              child = ref[i];
+              if (child.type === NodeType.NotationDeclaration) {
+                nodes[child.name] = child;
+              }
+            }
+            return new XMLNamedNodeMap(nodes);
+          }
+        });
+        Object.defineProperty(XMLDocType2.prototype, "publicId", {
+          get: function() {
+            return this.pubID;
+          }
+        });
+        Object.defineProperty(XMLDocType2.prototype, "systemId", {
+          get: function() {
+            return this.sysID;
+          }
+        });
+        Object.defineProperty(XMLDocType2.prototype, "internalSubset", {
+          get: function() {
+            throw new Error("This DOM method is not implemented." + this.debugInfo());
+          }
+        });
+        XMLDocType2.prototype.element = function(name, value) {
+          var child;
+          child = new XMLDTDElement(this, name, value);
+          this.children.push(child);
+          return this;
+        };
+        XMLDocType2.prototype.attList = function(elementName, attributeName, attributeType, defaultValueType, defaultValue) {
+          var child;
+          child = new XMLDTDAttList(this, elementName, attributeName, attributeType, defaultValueType, defaultValue);
+          this.children.push(child);
+          return this;
+        };
+        XMLDocType2.prototype.entity = function(name, value) {
+          var child;
+          child = new XMLDTDEntity(this, false, name, value);
+          this.children.push(child);
+          return this;
+        };
+        XMLDocType2.prototype.pEntity = function(name, value) {
+          var child;
+          child = new XMLDTDEntity(this, true, name, value);
+          this.children.push(child);
+          return this;
+        };
+        XMLDocType2.prototype.notation = function(name, value) {
+          var child;
+          child = new XMLDTDNotation(this, name, value);
+          this.children.push(child);
+          return this;
+        };
+        XMLDocType2.prototype.toString = function(options) {
+          return this.options.writer.docType(this, this.options.writer.filterOptions(options));
+        };
+        XMLDocType2.prototype.ele = function(name, value) {
+          return this.element(name, value);
+        };
+        XMLDocType2.prototype.att = function(elementName, attributeName, attributeType, defaultValueType, defaultValue) {
+          return this.attList(elementName, attributeName, attributeType, defaultValueType, defaultValue);
+        };
+        XMLDocType2.prototype.ent = function(name, value) {
+          return this.entity(name, value);
+        };
+        XMLDocType2.prototype.pent = function(name, value) {
+          return this.pEntity(name, value);
+        };
+        XMLDocType2.prototype.not = function(name, value) {
+          return this.notation(name, value);
+        };
+        XMLDocType2.prototype.up = function() {
+          return this.root() || this.documentObject;
+        };
+        XMLDocType2.prototype.isEqualNode = function(node) {
+          if (!XMLDocType2.__super__.isEqualNode.apply(this, arguments).isEqualNode(node)) {
+            return false;
+          }
+          if (node.name !== this.name) {
+            return false;
+          }
+          if (node.publicId !== this.publicId) {
+            return false;
+          }
+          if (node.systemId !== this.systemId) {
+            return false;
+          }
+          return true;
+        };
+        return XMLDocType2;
+      })(XMLNode);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLRaw.js
+var require_XMLRaw = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLRaw.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLNode, XMLRaw, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      NodeType = require_NodeType();
+      XMLNode = require_XMLNode();
+      module2.exports = XMLRaw = (function(superClass) {
+        extend(XMLRaw2, superClass);
+        function XMLRaw2(parent, text) {
+          XMLRaw2.__super__.constructor.call(this, parent);
+          if (text == null) {
+            throw new Error("Missing raw text. " + this.debugInfo());
+          }
+          this.type = NodeType.Raw;
+          this.value = this.stringify.raw(text);
+        }
+        XMLRaw2.prototype.clone = function() {
+          return Object.create(this);
+        };
+        XMLRaw2.prototype.toString = function(options) {
+          return this.options.writer.raw(this, this.options.writer.filterOptions(options));
+        };
+        return XMLRaw2;
+      })(XMLNode);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLText.js
+var require_XMLText = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLText.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLCharacterData, XMLText, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      NodeType = require_NodeType();
+      XMLCharacterData = require_XMLCharacterData();
+      module2.exports = XMLText = (function(superClass) {
+        extend(XMLText2, superClass);
+        function XMLText2(parent, text) {
+          XMLText2.__super__.constructor.call(this, parent);
+          if (text == null) {
+            throw new Error("Missing element text. " + this.debugInfo());
+          }
+          this.name = "#text";
+          this.type = NodeType.Text;
+          this.value = this.stringify.text(text);
+        }
+        Object.defineProperty(XMLText2.prototype, "isElementContentWhitespace", {
+          get: function() {
+            throw new Error("This DOM method is not implemented." + this.debugInfo());
+          }
+        });
+        Object.defineProperty(XMLText2.prototype, "wholeText", {
+          get: function() {
+            var next, prev, str;
+            str = "";
+            prev = this.previousSibling;
+            while (prev) {
+              str = prev.data + str;
+              prev = prev.previousSibling;
+            }
+            str += this.data;
+            next = this.nextSibling;
+            while (next) {
+              str = str + next.data;
+              next = next.nextSibling;
+            }
+            return str;
+          }
+        });
+        XMLText2.prototype.clone = function() {
+          return Object.create(this);
+        };
+        XMLText2.prototype.toString = function(options) {
+          return this.options.writer.text(this, this.options.writer.filterOptions(options));
+        };
+        XMLText2.prototype.splitText = function(offset) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLText2.prototype.replaceWholeText = function(content) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        return XMLText2;
+      })(XMLCharacterData);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLProcessingInstruction.js
+var require_XMLProcessingInstruction = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLProcessingInstruction.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLCharacterData, XMLProcessingInstruction, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      NodeType = require_NodeType();
+      XMLCharacterData = require_XMLCharacterData();
+      module2.exports = XMLProcessingInstruction = (function(superClass) {
+        extend(XMLProcessingInstruction2, superClass);
+        function XMLProcessingInstruction2(parent, target, value) {
+          XMLProcessingInstruction2.__super__.constructor.call(this, parent);
+          if (target == null) {
+            throw new Error("Missing instruction target. " + this.debugInfo());
+          }
+          this.type = NodeType.ProcessingInstruction;
+          this.target = this.stringify.insTarget(target);
+          this.name = this.target;
+          if (value) {
+            this.value = this.stringify.insValue(value);
+          }
+        }
+        XMLProcessingInstruction2.prototype.clone = function() {
+          return Object.create(this);
+        };
+        XMLProcessingInstruction2.prototype.toString = function(options) {
+          return this.options.writer.processingInstruction(this, this.options.writer.filterOptions(options));
+        };
+        XMLProcessingInstruction2.prototype.isEqualNode = function(node) {
+          if (!XMLProcessingInstruction2.__super__.isEqualNode.apply(this, arguments).isEqualNode(node)) {
+            return false;
+          }
+          if (node.target !== this.target) {
+            return false;
+          }
+          return true;
+        };
+        return XMLProcessingInstruction2;
+      })(XMLCharacterData);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDummy.js
+var require_XMLDummy = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDummy.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLDummy, XMLNode, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      XMLNode = require_XMLNode();
+      NodeType = require_NodeType();
+      module2.exports = XMLDummy = (function(superClass) {
+        extend(XMLDummy2, superClass);
+        function XMLDummy2(parent) {
+          XMLDummy2.__super__.constructor.call(this, parent);
+          this.type = NodeType.Dummy;
+        }
+        XMLDummy2.prototype.clone = function() {
+          return Object.create(this);
+        };
+        XMLDummy2.prototype.toString = function(options) {
+          return "";
+        };
+        return XMLDummy2;
+      })(XMLNode);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLNodeList.js
+var require_XMLNodeList = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLNodeList.js"(exports2, module2) {
+    (function() {
+      var XMLNodeList;
+      module2.exports = XMLNodeList = (function() {
+        function XMLNodeList2(nodes) {
+          this.nodes = nodes;
+        }
+        Object.defineProperty(XMLNodeList2.prototype, "length", {
+          get: function() {
+            return this.nodes.length || 0;
+          }
+        });
+        XMLNodeList2.prototype.clone = function() {
+          return this.nodes = null;
+        };
+        XMLNodeList2.prototype.item = function(index) {
+          return this.nodes[index] || null;
+        };
+        return XMLNodeList2;
+      })();
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/DocumentPosition.js
+var require_DocumentPosition = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/DocumentPosition.js"(exports2, module2) {
+    (function() {
+      module2.exports = {
+        Disconnected: 1,
+        Preceding: 2,
+        Following: 4,
+        Contains: 8,
+        ContainedBy: 16,
+        ImplementationSpecific: 32
+      };
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLNode.js
+var require_XMLNode = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLNode.js"(exports2, module2) {
+    (function() {
+      var DocumentPosition, NodeType, XMLCData, XMLComment, XMLDeclaration, XMLDocType, XMLDummy, XMLElement, XMLNamedNodeMap, XMLNode, XMLNodeList, XMLProcessingInstruction, XMLRaw, XMLText, getValue, isEmpty, isFunction, isObject, ref1, hasProp = {}.hasOwnProperty;
+      ref1 = require_Utility(), isObject = ref1.isObject, isFunction = ref1.isFunction, isEmpty = ref1.isEmpty, getValue = ref1.getValue;
+      XMLElement = null;
+      XMLCData = null;
+      XMLComment = null;
+      XMLDeclaration = null;
+      XMLDocType = null;
+      XMLRaw = null;
+      XMLText = null;
+      XMLProcessingInstruction = null;
+      XMLDummy = null;
+      NodeType = null;
+      XMLNodeList = null;
+      XMLNamedNodeMap = null;
+      DocumentPosition = null;
+      module2.exports = XMLNode = (function() {
+        function XMLNode2(parent1) {
+          this.parent = parent1;
+          if (this.parent) {
+            this.options = this.parent.options;
+            this.stringify = this.parent.stringify;
+          }
+          this.value = null;
+          this.children = [];
+          this.baseURI = null;
+          if (!XMLElement) {
+            XMLElement = require_XMLElement();
+            XMLCData = require_XMLCData();
+            XMLComment = require_XMLComment();
+            XMLDeclaration = require_XMLDeclaration();
+            XMLDocType = require_XMLDocType();
+            XMLRaw = require_XMLRaw();
+            XMLText = require_XMLText();
+            XMLProcessingInstruction = require_XMLProcessingInstruction();
+            XMLDummy = require_XMLDummy();
+            NodeType = require_NodeType();
+            XMLNodeList = require_XMLNodeList();
+            XMLNamedNodeMap = require_XMLNamedNodeMap();
+            DocumentPosition = require_DocumentPosition();
+          }
+        }
+        Object.defineProperty(XMLNode2.prototype, "nodeName", {
+          get: function() {
+            return this.name;
+          }
+        });
+        Object.defineProperty(XMLNode2.prototype, "nodeType", {
+          get: function() {
+            return this.type;
+          }
+        });
+        Object.defineProperty(XMLNode2.prototype, "nodeValue", {
+          get: function() {
+            return this.value;
+          }
+        });
+        Object.defineProperty(XMLNode2.prototype, "parentNode", {
+          get: function() {
+            return this.parent;
+          }
+        });
+        Object.defineProperty(XMLNode2.prototype, "childNodes", {
+          get: function() {
+            if (!this.childNodeList || !this.childNodeList.nodes) {
+              this.childNodeList = new XMLNodeList(this.children);
+            }
+            return this.childNodeList;
+          }
+        });
+        Object.defineProperty(XMLNode2.prototype, "firstChild", {
+          get: function() {
+            return this.children[0] || null;
+          }
+        });
+        Object.defineProperty(XMLNode2.prototype, "lastChild", {
+          get: function() {
+            return this.children[this.children.length - 1] || null;
+          }
+        });
+        Object.defineProperty(XMLNode2.prototype, "previousSibling", {
+          get: function() {
+            var i;
+            i = this.parent.children.indexOf(this);
+            return this.parent.children[i - 1] || null;
+          }
+        });
+        Object.defineProperty(XMLNode2.prototype, "nextSibling", {
+          get: function() {
+            var i;
+            i = this.parent.children.indexOf(this);
+            return this.parent.children[i + 1] || null;
+          }
+        });
+        Object.defineProperty(XMLNode2.prototype, "ownerDocument", {
+          get: function() {
+            return this.document() || null;
+          }
+        });
+        Object.defineProperty(XMLNode2.prototype, "textContent", {
+          get: function() {
+            var child, j, len, ref2, str;
+            if (this.nodeType === NodeType.Element || this.nodeType === NodeType.DocumentFragment) {
+              str = "";
+              ref2 = this.children;
+              for (j = 0, len = ref2.length; j < len; j++) {
+                child = ref2[j];
+                if (child.textContent) {
+                  str += child.textContent;
+                }
+              }
+              return str;
+            } else {
+              return null;
+            }
+          },
+          set: function(value) {
+            throw new Error("This DOM method is not implemented." + this.debugInfo());
+          }
+        });
+        XMLNode2.prototype.setParent = function(parent) {
+          var child, j, len, ref2, results;
+          this.parent = parent;
+          if (parent) {
+            this.options = parent.options;
+            this.stringify = parent.stringify;
+          }
+          ref2 = this.children;
+          results = [];
+          for (j = 0, len = ref2.length; j < len; j++) {
+            child = ref2[j];
+            results.push(child.setParent(this));
+          }
+          return results;
+        };
+        XMLNode2.prototype.element = function(name, attributes, text) {
+          var childNode, item, j, k, key, lastChild, len, len1, ref2, ref3, val;
+          lastChild = null;
+          if (attributes === null && text == null) {
+            ref2 = [{}, null], attributes = ref2[0], text = ref2[1];
+          }
+          if (attributes == null) {
+            attributes = {};
+          }
+          attributes = getValue(attributes);
+          if (!isObject(attributes)) {
+            ref3 = [attributes, text], text = ref3[0], attributes = ref3[1];
+          }
+          if (name != null) {
+            name = getValue(name);
+          }
+          if (Array.isArray(name)) {
+            for (j = 0, len = name.length; j < len; j++) {
+              item = name[j];
+              lastChild = this.element(item);
+            }
+          } else if (isFunction(name)) {
+            lastChild = this.element(name.apply());
+          } else if (isObject(name)) {
+            for (key in name) {
+              if (!hasProp.call(name, key)) continue;
+              val = name[key];
+              if (isFunction(val)) {
+                val = val.apply();
+              }
+              if (!this.options.ignoreDecorators && this.stringify.convertAttKey && key.indexOf(this.stringify.convertAttKey) === 0) {
+                lastChild = this.attribute(key.substr(this.stringify.convertAttKey.length), val);
+              } else if (!this.options.separateArrayItems && Array.isArray(val) && isEmpty(val)) {
+                lastChild = this.dummy();
+              } else if (isObject(val) && isEmpty(val)) {
+                lastChild = this.element(key);
+              } else if (!this.options.keepNullNodes && val == null) {
+                lastChild = this.dummy();
+              } else if (!this.options.separateArrayItems && Array.isArray(val)) {
+                for (k = 0, len1 = val.length; k < len1; k++) {
+                  item = val[k];
+                  childNode = {};
+                  childNode[key] = item;
+                  lastChild = this.element(childNode);
+                }
+              } else if (isObject(val)) {
+                if (!this.options.ignoreDecorators && this.stringify.convertTextKey && key.indexOf(this.stringify.convertTextKey) === 0) {
+                  lastChild = this.element(val);
+                } else {
+                  lastChild = this.element(key);
+                  lastChild.element(val);
+                }
+              } else {
+                lastChild = this.element(key, val);
+              }
+            }
+          } else if (!this.options.keepNullNodes && text === null) {
+            lastChild = this.dummy();
+          } else {
+            if (!this.options.ignoreDecorators && this.stringify.convertTextKey && name.indexOf(this.stringify.convertTextKey) === 0) {
+              lastChild = this.text(text);
+            } else if (!this.options.ignoreDecorators && this.stringify.convertCDataKey && name.indexOf(this.stringify.convertCDataKey) === 0) {
+              lastChild = this.cdata(text);
+            } else if (!this.options.ignoreDecorators && this.stringify.convertCommentKey && name.indexOf(this.stringify.convertCommentKey) === 0) {
+              lastChild = this.comment(text);
+            } else if (!this.options.ignoreDecorators && this.stringify.convertRawKey && name.indexOf(this.stringify.convertRawKey) === 0) {
+              lastChild = this.raw(text);
+            } else if (!this.options.ignoreDecorators && this.stringify.convertPIKey && name.indexOf(this.stringify.convertPIKey) === 0) {
+              lastChild = this.instruction(name.substr(this.stringify.convertPIKey.length), text);
+            } else {
+              lastChild = this.node(name, attributes, text);
+            }
+          }
+          if (lastChild == null) {
+            throw new Error("Could not create any elements with: " + name + ". " + this.debugInfo());
+          }
+          return lastChild;
+        };
+        XMLNode2.prototype.insertBefore = function(name, attributes, text) {
+          var child, i, newChild, refChild, removed;
+          if (name != null ? name.type : void 0) {
+            newChild = name;
+            refChild = attributes;
+            newChild.setParent(this);
+            if (refChild) {
+              i = children.indexOf(refChild);
+              removed = children.splice(i);
+              children.push(newChild);
+              Array.prototype.push.apply(children, removed);
+            } else {
+              children.push(newChild);
+            }
+            return newChild;
+          } else {
+            if (this.isRoot) {
+              throw new Error("Cannot insert elements at root level. " + this.debugInfo(name));
+            }
+            i = this.parent.children.indexOf(this);
+            removed = this.parent.children.splice(i);
+            child = this.parent.element(name, attributes, text);
+            Array.prototype.push.apply(this.parent.children, removed);
+            return child;
+          }
+        };
+        XMLNode2.prototype.insertAfter = function(name, attributes, text) {
+          var child, i, removed;
+          if (this.isRoot) {
+            throw new Error("Cannot insert elements at root level. " + this.debugInfo(name));
+          }
+          i = this.parent.children.indexOf(this);
+          removed = this.parent.children.splice(i + 1);
+          child = this.parent.element(name, attributes, text);
+          Array.prototype.push.apply(this.parent.children, removed);
+          return child;
+        };
+        XMLNode2.prototype.remove = function() {
+          var i, ref2;
+          if (this.isRoot) {
+            throw new Error("Cannot remove the root element. " + this.debugInfo());
+          }
+          i = this.parent.children.indexOf(this);
+          [].splice.apply(this.parent.children, [i, i - i + 1].concat(ref2 = [])), ref2;
+          return this.parent;
+        };
+        XMLNode2.prototype.node = function(name, attributes, text) {
+          var child, ref2;
+          if (name != null) {
+            name = getValue(name);
+          }
+          attributes || (attributes = {});
+          attributes = getValue(attributes);
+          if (!isObject(attributes)) {
+            ref2 = [attributes, text], text = ref2[0], attributes = ref2[1];
+          }
+          child = new XMLElement(this, name, attributes);
+          if (text != null) {
+            child.text(text);
+          }
+          this.children.push(child);
+          return child;
+        };
+        XMLNode2.prototype.text = function(value) {
+          var child;
+          if (isObject(value)) {
+            this.element(value);
+          }
+          child = new XMLText(this, value);
+          this.children.push(child);
+          return this;
+        };
+        XMLNode2.prototype.cdata = function(value) {
+          var child;
+          child = new XMLCData(this, value);
+          this.children.push(child);
+          return this;
+        };
+        XMLNode2.prototype.comment = function(value) {
+          var child;
+          child = new XMLComment(this, value);
+          this.children.push(child);
+          return this;
+        };
+        XMLNode2.prototype.commentBefore = function(value) {
+          var child, i, removed;
+          i = this.parent.children.indexOf(this);
+          removed = this.parent.children.splice(i);
+          child = this.parent.comment(value);
+          Array.prototype.push.apply(this.parent.children, removed);
+          return this;
+        };
+        XMLNode2.prototype.commentAfter = function(value) {
+          var child, i, removed;
+          i = this.parent.children.indexOf(this);
+          removed = this.parent.children.splice(i + 1);
+          child = this.parent.comment(value);
+          Array.prototype.push.apply(this.parent.children, removed);
+          return this;
+        };
+        XMLNode2.prototype.raw = function(value) {
+          var child;
+          child = new XMLRaw(this, value);
+          this.children.push(child);
+          return this;
+        };
+        XMLNode2.prototype.dummy = function() {
+          var child;
+          child = new XMLDummy(this);
+          return child;
+        };
+        XMLNode2.prototype.instruction = function(target, value) {
+          var insTarget, insValue, instruction, j, len;
+          if (target != null) {
+            target = getValue(target);
+          }
+          if (value != null) {
+            value = getValue(value);
+          }
+          if (Array.isArray(target)) {
+            for (j = 0, len = target.length; j < len; j++) {
+              insTarget = target[j];
+              this.instruction(insTarget);
+            }
+          } else if (isObject(target)) {
+            for (insTarget in target) {
+              if (!hasProp.call(target, insTarget)) continue;
+              insValue = target[insTarget];
+              this.instruction(insTarget, insValue);
+            }
+          } else {
+            if (isFunction(value)) {
+              value = value.apply();
+            }
+            instruction = new XMLProcessingInstruction(this, target, value);
+            this.children.push(instruction);
+          }
+          return this;
+        };
+        XMLNode2.prototype.instructionBefore = function(target, value) {
+          var child, i, removed;
+          i = this.parent.children.indexOf(this);
+          removed = this.parent.children.splice(i);
+          child = this.parent.instruction(target, value);
+          Array.prototype.push.apply(this.parent.children, removed);
+          return this;
+        };
+        XMLNode2.prototype.instructionAfter = function(target, value) {
+          var child, i, removed;
+          i = this.parent.children.indexOf(this);
+          removed = this.parent.children.splice(i + 1);
+          child = this.parent.instruction(target, value);
+          Array.prototype.push.apply(this.parent.children, removed);
+          return this;
+        };
+        XMLNode2.prototype.declaration = function(version, encoding, standalone) {
+          var doc3, xmldec;
+          doc3 = this.document();
+          xmldec = new XMLDeclaration(doc3, version, encoding, standalone);
+          if (doc3.children.length === 0) {
+            doc3.children.unshift(xmldec);
+          } else if (doc3.children[0].type === NodeType.Declaration) {
+            doc3.children[0] = xmldec;
+          } else {
+            doc3.children.unshift(xmldec);
+          }
+          return doc3.root() || doc3;
+        };
+        XMLNode2.prototype.dtd = function(pubID, sysID) {
+          var child, doc3, doctype, i, j, k, len, len1, ref2, ref3;
+          doc3 = this.document();
+          doctype = new XMLDocType(doc3, pubID, sysID);
+          ref2 = doc3.children;
+          for (i = j = 0, len = ref2.length; j < len; i = ++j) {
+            child = ref2[i];
+            if (child.type === NodeType.DocType) {
+              doc3.children[i] = doctype;
+              return doctype;
+            }
+          }
+          ref3 = doc3.children;
+          for (i = k = 0, len1 = ref3.length; k < len1; i = ++k) {
+            child = ref3[i];
+            if (child.isRoot) {
+              doc3.children.splice(i, 0, doctype);
+              return doctype;
+            }
+          }
+          doc3.children.push(doctype);
+          return doctype;
+        };
+        XMLNode2.prototype.up = function() {
+          if (this.isRoot) {
+            throw new Error("The root node has no parent. Use doc() if you need to get the document object.");
+          }
+          return this.parent;
+        };
+        XMLNode2.prototype.root = function() {
+          var node;
+          node = this;
+          while (node) {
+            if (node.type === NodeType.Document) {
+              return node.rootObject;
+            } else if (node.isRoot) {
+              return node;
+            } else {
+              node = node.parent;
+            }
+          }
+        };
+        XMLNode2.prototype.document = function() {
+          var node;
+          node = this;
+          while (node) {
+            if (node.type === NodeType.Document) {
+              return node;
+            } else {
+              node = node.parent;
+            }
+          }
+        };
+        XMLNode2.prototype.end = function(options) {
+          return this.document().end(options);
+        };
+        XMLNode2.prototype.prev = function() {
+          var i;
+          i = this.parent.children.indexOf(this);
+          if (i < 1) {
+            throw new Error("Already at the first node. " + this.debugInfo());
+          }
+          return this.parent.children[i - 1];
+        };
+        XMLNode2.prototype.next = function() {
+          var i;
+          i = this.parent.children.indexOf(this);
+          if (i === -1 || i === this.parent.children.length - 1) {
+            throw new Error("Already at the last node. " + this.debugInfo());
+          }
+          return this.parent.children[i + 1];
+        };
+        XMLNode2.prototype.importDocument = function(doc3) {
+          var clonedRoot;
+          clonedRoot = doc3.root().clone();
+          clonedRoot.parent = this;
+          clonedRoot.isRoot = false;
+          this.children.push(clonedRoot);
+          return this;
+        };
+        XMLNode2.prototype.debugInfo = function(name) {
+          var ref2, ref3;
+          name = name || this.name;
+          if (name == null && !((ref2 = this.parent) != null ? ref2.name : void 0)) {
+            return "";
+          } else if (name == null) {
+            return "parent: <" + this.parent.name + ">";
+          } else if (!((ref3 = this.parent) != null ? ref3.name : void 0)) {
+            return "node: <" + name + ">";
+          } else {
+            return "node: <" + name + ">, parent: <" + this.parent.name + ">";
+          }
+        };
+        XMLNode2.prototype.ele = function(name, attributes, text) {
+          return this.element(name, attributes, text);
+        };
+        XMLNode2.prototype.nod = function(name, attributes, text) {
+          return this.node(name, attributes, text);
+        };
+        XMLNode2.prototype.txt = function(value) {
+          return this.text(value);
+        };
+        XMLNode2.prototype.dat = function(value) {
+          return this.cdata(value);
+        };
+        XMLNode2.prototype.com = function(value) {
+          return this.comment(value);
+        };
+        XMLNode2.prototype.ins = function(target, value) {
+          return this.instruction(target, value);
+        };
+        XMLNode2.prototype.doc = function() {
+          return this.document();
+        };
+        XMLNode2.prototype.dec = function(version, encoding, standalone) {
+          return this.declaration(version, encoding, standalone);
+        };
+        XMLNode2.prototype.e = function(name, attributes, text) {
+          return this.element(name, attributes, text);
+        };
+        XMLNode2.prototype.n = function(name, attributes, text) {
+          return this.node(name, attributes, text);
+        };
+        XMLNode2.prototype.t = function(value) {
+          return this.text(value);
+        };
+        XMLNode2.prototype.d = function(value) {
+          return this.cdata(value);
+        };
+        XMLNode2.prototype.c = function(value) {
+          return this.comment(value);
+        };
+        XMLNode2.prototype.r = function(value) {
+          return this.raw(value);
+        };
+        XMLNode2.prototype.i = function(target, value) {
+          return this.instruction(target, value);
+        };
+        XMLNode2.prototype.u = function() {
+          return this.up();
+        };
+        XMLNode2.prototype.importXMLBuilder = function(doc3) {
+          return this.importDocument(doc3);
+        };
+        XMLNode2.prototype.replaceChild = function(newChild, oldChild) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLNode2.prototype.removeChild = function(oldChild) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLNode2.prototype.appendChild = function(newChild) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLNode2.prototype.hasChildNodes = function() {
+          return this.children.length !== 0;
+        };
+        XMLNode2.prototype.cloneNode = function(deep) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLNode2.prototype.normalize = function() {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLNode2.prototype.isSupported = function(feature, version) {
+          return true;
+        };
+        XMLNode2.prototype.hasAttributes = function() {
+          return this.attribs.length !== 0;
+        };
+        XMLNode2.prototype.compareDocumentPosition = function(other) {
+          var ref, res;
+          ref = this;
+          if (ref === other) {
+            return 0;
+          } else if (this.document() !== other.document()) {
+            res = DocumentPosition.Disconnected | DocumentPosition.ImplementationSpecific;
+            if (Math.random() < 0.5) {
+              res |= DocumentPosition.Preceding;
+            } else {
+              res |= DocumentPosition.Following;
+            }
+            return res;
+          } else if (ref.isAncestor(other)) {
+            return DocumentPosition.Contains | DocumentPosition.Preceding;
+          } else if (ref.isDescendant(other)) {
+            return DocumentPosition.Contains | DocumentPosition.Following;
+          } else if (ref.isPreceding(other)) {
+            return DocumentPosition.Preceding;
+          } else {
+            return DocumentPosition.Following;
+          }
+        };
+        XMLNode2.prototype.isSameNode = function(other) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLNode2.prototype.lookupPrefix = function(namespaceURI) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLNode2.prototype.isDefaultNamespace = function(namespaceURI) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLNode2.prototype.lookupNamespaceURI = function(prefix) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLNode2.prototype.isEqualNode = function(node) {
+          var i, j, ref2;
+          if (node.nodeType !== this.nodeType) {
+            return false;
+          }
+          if (node.children.length !== this.children.length) {
+            return false;
+          }
+          for (i = j = 0, ref2 = this.children.length - 1; 0 <= ref2 ? j <= ref2 : j >= ref2; i = 0 <= ref2 ? ++j : --j) {
+            if (!this.children[i].isEqualNode(node.children[i])) {
+              return false;
+            }
+          }
+          return true;
+        };
+        XMLNode2.prototype.getFeature = function(feature, version) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLNode2.prototype.setUserData = function(key, data, handler) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLNode2.prototype.getUserData = function(key) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLNode2.prototype.contains = function(other) {
+          if (!other) {
+            return false;
+          }
+          return other === this || this.isDescendant(other);
+        };
+        XMLNode2.prototype.isDescendant = function(node) {
+          var child, isDescendantChild, j, len, ref2;
+          ref2 = this.children;
+          for (j = 0, len = ref2.length; j < len; j++) {
+            child = ref2[j];
+            if (node === child) {
+              return true;
+            }
+            isDescendantChild = child.isDescendant(node);
+            if (isDescendantChild) {
+              return true;
+            }
+          }
+          return false;
+        };
+        XMLNode2.prototype.isAncestor = function(node) {
+          return node.isDescendant(this);
+        };
+        XMLNode2.prototype.isPreceding = function(node) {
+          var nodePos, thisPos;
+          nodePos = this.treePosition(node);
+          thisPos = this.treePosition(this);
+          if (nodePos === -1 || thisPos === -1) {
+            return false;
+          } else {
+            return nodePos < thisPos;
+          }
+        };
+        XMLNode2.prototype.isFollowing = function(node) {
+          var nodePos, thisPos;
+          nodePos = this.treePosition(node);
+          thisPos = this.treePosition(this);
+          if (nodePos === -1 || thisPos === -1) {
+            return false;
+          } else {
+            return nodePos > thisPos;
+          }
+        };
+        XMLNode2.prototype.treePosition = function(node) {
+          var found, pos;
+          pos = 0;
+          found = false;
+          this.foreachTreeNode(this.document(), function(childNode) {
+            pos++;
+            if (!found && childNode === node) {
+              return found = true;
+            }
+          });
+          if (found) {
+            return pos;
+          } else {
+            return -1;
+          }
+        };
+        XMLNode2.prototype.foreachTreeNode = function(node, func) {
+          var child, j, len, ref2, res;
+          node || (node = this.document());
+          ref2 = node.children;
+          for (j = 0, len = ref2.length; j < len; j++) {
+            child = ref2[j];
+            if (res = func(child)) {
+              return res;
+            } else {
+              res = this.foreachTreeNode(child, func);
+              if (res) {
+                return res;
+              }
+            }
+          }
+        };
+        return XMLNode2;
+      })();
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLStringifier.js
+var require_XMLStringifier = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLStringifier.js"(exports2, module2) {
+    (function() {
+      var XMLStringifier, bind = function(fn, me) {
+        return function() {
+          return fn.apply(me, arguments);
+        };
+      }, hasProp = {}.hasOwnProperty;
+      module2.exports = XMLStringifier = (function() {
+        function XMLStringifier2(options) {
+          this.assertLegalName = bind(this.assertLegalName, this);
+          this.assertLegalChar = bind(this.assertLegalChar, this);
+          var key, ref, value;
+          options || (options = {});
+          this.options = options;
+          if (!this.options.version) {
+            this.options.version = "1.0";
+          }
+          ref = options.stringify || {};
+          for (key in ref) {
+            if (!hasProp.call(ref, key)) continue;
+            value = ref[key];
+            this[key] = value;
+          }
+        }
+        XMLStringifier2.prototype.name = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          return this.assertLegalName("" + val || "");
+        };
+        XMLStringifier2.prototype.text = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          return this.assertLegalChar(this.textEscape("" + val || ""));
+        };
+        XMLStringifier2.prototype.cdata = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          val = "" + val || "";
+          val = val.replace("]]>", "]]]]><![CDATA[>");
+          return this.assertLegalChar(val);
+        };
+        XMLStringifier2.prototype.comment = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          val = "" + val || "";
+          if (val.match(/--/)) {
+            throw new Error("Comment text cannot contain double-hypen: " + val);
+          }
+          return this.assertLegalChar(val);
+        };
+        XMLStringifier2.prototype.raw = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          return "" + val || "";
+        };
+        XMLStringifier2.prototype.attValue = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          return this.assertLegalChar(this.attEscape(val = "" + val || ""));
+        };
+        XMLStringifier2.prototype.insTarget = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          return this.assertLegalChar("" + val || "");
+        };
+        XMLStringifier2.prototype.insValue = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          val = "" + val || "";
+          if (val.match(/\?>/)) {
+            throw new Error("Invalid processing instruction value: " + val);
+          }
+          return this.assertLegalChar(val);
+        };
+        XMLStringifier2.prototype.xmlVersion = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          val = "" + val || "";
+          if (!val.match(/1\.[0-9]+/)) {
+            throw new Error("Invalid version number: " + val);
+          }
+          return val;
+        };
+        XMLStringifier2.prototype.xmlEncoding = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          val = "" + val || "";
+          if (!val.match(/^[A-Za-z](?:[A-Za-z0-9._-])*$/)) {
+            throw new Error("Invalid encoding: " + val);
+          }
+          return this.assertLegalChar(val);
+        };
+        XMLStringifier2.prototype.xmlStandalone = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          if (val) {
+            return "yes";
+          } else {
+            return "no";
+          }
+        };
+        XMLStringifier2.prototype.dtdPubID = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          return this.assertLegalChar("" + val || "");
+        };
+        XMLStringifier2.prototype.dtdSysID = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          return this.assertLegalChar("" + val || "");
+        };
+        XMLStringifier2.prototype.dtdElementValue = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          return this.assertLegalChar("" + val || "");
+        };
+        XMLStringifier2.prototype.dtdAttType = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          return this.assertLegalChar("" + val || "");
+        };
+        XMLStringifier2.prototype.dtdAttDefault = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          return this.assertLegalChar("" + val || "");
+        };
+        XMLStringifier2.prototype.dtdEntityValue = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          return this.assertLegalChar("" + val || "");
+        };
+        XMLStringifier2.prototype.dtdNData = function(val) {
+          if (this.options.noValidation) {
+            return val;
+          }
+          return this.assertLegalChar("" + val || "");
+        };
+        XMLStringifier2.prototype.convertAttKey = "@";
+        XMLStringifier2.prototype.convertPIKey = "?";
+        XMLStringifier2.prototype.convertTextKey = "#text";
+        XMLStringifier2.prototype.convertCDataKey = "#cdata";
+        XMLStringifier2.prototype.convertCommentKey = "#comment";
+        XMLStringifier2.prototype.convertRawKey = "#raw";
+        XMLStringifier2.prototype.assertLegalChar = function(str) {
+          var regex, res;
+          if (this.options.noValidation) {
+            return str;
+          }
+          regex = "";
+          if (this.options.version === "1.0") {
+            regex = /[\0-\x08\x0B\f\x0E-\x1F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/;
+            if (res = str.match(regex)) {
+              throw new Error("Invalid character in string: " + str + " at index " + res.index);
+            }
+          } else if (this.options.version === "1.1") {
+            regex = /[\0\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/;
+            if (res = str.match(regex)) {
+              throw new Error("Invalid character in string: " + str + " at index " + res.index);
+            }
+          }
+          return str;
+        };
+        XMLStringifier2.prototype.assertLegalName = function(str) {
+          var regex;
+          if (this.options.noValidation) {
+            return str;
+          }
+          this.assertLegalChar(str);
+          regex = /^([:A-Z_a-z\xC0-\xD6\xD8-\xF6\xF8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]|[\uD800-\uDB7F][\uDC00-\uDFFF])([\x2D\.0-:A-Z_a-z\xB7\xC0-\xD6\xD8-\xF6\xF8-\u037D\u037F-\u1FFF\u200C\u200D\u203F\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]|[\uD800-\uDB7F][\uDC00-\uDFFF])*$/;
+          if (!str.match(regex)) {
+            throw new Error("Invalid character in name");
+          }
+          return str;
+        };
+        XMLStringifier2.prototype.textEscape = function(str) {
+          var ampregex;
+          if (this.options.noValidation) {
+            return str;
+          }
+          ampregex = this.options.noDoubleEncoding ? /(?!&\S+;)&/g : /&/g;
+          return str.replace(ampregex, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r/g, "&#xD;");
+        };
+        XMLStringifier2.prototype.attEscape = function(str) {
+          var ampregex;
+          if (this.options.noValidation) {
+            return str;
+          }
+          ampregex = this.options.noDoubleEncoding ? /(?!&\S+;)&/g : /&/g;
+          return str.replace(ampregex, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;").replace(/\t/g, "&#x9;").replace(/\n/g, "&#xA;").replace(/\r/g, "&#xD;");
+        };
+        return XMLStringifier2;
+      })();
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/WriterState.js
+var require_WriterState = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/WriterState.js"(exports2, module2) {
+    (function() {
+      module2.exports = {
+        None: 0,
+        OpenTag: 1,
+        InsideTag: 2,
+        CloseTag: 3
+      };
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLWriterBase.js
+var require_XMLWriterBase = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLWriterBase.js"(exports2, module2) {
+    (function() {
+      var NodeType, WriterState, XMLCData, XMLComment, XMLDTDAttList, XMLDTDElement, XMLDTDEntity, XMLDTDNotation, XMLDeclaration, XMLDocType, XMLDummy, XMLElement, XMLProcessingInstruction, XMLRaw, XMLText, XMLWriterBase, assign, hasProp = {}.hasOwnProperty;
+      assign = require_Utility().assign;
+      NodeType = require_NodeType();
+      XMLDeclaration = require_XMLDeclaration();
+      XMLDocType = require_XMLDocType();
+      XMLCData = require_XMLCData();
+      XMLComment = require_XMLComment();
+      XMLElement = require_XMLElement();
+      XMLRaw = require_XMLRaw();
+      XMLText = require_XMLText();
+      XMLProcessingInstruction = require_XMLProcessingInstruction();
+      XMLDummy = require_XMLDummy();
+      XMLDTDAttList = require_XMLDTDAttList();
+      XMLDTDElement = require_XMLDTDElement();
+      XMLDTDEntity = require_XMLDTDEntity();
+      XMLDTDNotation = require_XMLDTDNotation();
+      WriterState = require_WriterState();
+      module2.exports = XMLWriterBase = (function() {
+        function XMLWriterBase2(options) {
+          var key, ref, value;
+          options || (options = {});
+          this.options = options;
+          ref = options.writer || {};
+          for (key in ref) {
+            if (!hasProp.call(ref, key)) continue;
+            value = ref[key];
+            this["_" + key] = this[key];
+            this[key] = value;
+          }
+        }
+        XMLWriterBase2.prototype.filterOptions = function(options) {
+          var filteredOptions, ref, ref1, ref2, ref3, ref4, ref5, ref6;
+          options || (options = {});
+          options = assign({}, this.options, options);
+          filteredOptions = {
+            writer: this
+          };
+          filteredOptions.pretty = options.pretty || false;
+          filteredOptions.allowEmpty = options.allowEmpty || false;
+          filteredOptions.indent = (ref = options.indent) != null ? ref : "  ";
+          filteredOptions.newline = (ref1 = options.newline) != null ? ref1 : "\n";
+          filteredOptions.offset = (ref2 = options.offset) != null ? ref2 : 0;
+          filteredOptions.dontPrettyTextNodes = (ref3 = (ref4 = options.dontPrettyTextNodes) != null ? ref4 : options.dontprettytextnodes) != null ? ref3 : 0;
+          filteredOptions.spaceBeforeSlash = (ref5 = (ref6 = options.spaceBeforeSlash) != null ? ref6 : options.spacebeforeslash) != null ? ref5 : "";
+          if (filteredOptions.spaceBeforeSlash === true) {
+            filteredOptions.spaceBeforeSlash = " ";
+          }
+          filteredOptions.suppressPrettyCount = 0;
+          filteredOptions.user = {};
+          filteredOptions.state = WriterState.None;
+          return filteredOptions;
+        };
+        XMLWriterBase2.prototype.indent = function(node, options, level) {
+          var indentLevel;
+          if (!options.pretty || options.suppressPrettyCount) {
+            return "";
+          } else if (options.pretty) {
+            indentLevel = (level || 0) + options.offset + 1;
+            if (indentLevel > 0) {
+              return new Array(indentLevel).join(options.indent);
+            }
+          }
+          return "";
+        };
+        XMLWriterBase2.prototype.endline = function(node, options, level) {
+          if (!options.pretty || options.suppressPrettyCount) {
+            return "";
+          } else {
+            return options.newline;
+          }
+        };
+        XMLWriterBase2.prototype.attribute = function(att, options, level) {
+          var r;
+          this.openAttribute(att, options, level);
+          r = " " + att.name + '="' + att.value + '"';
+          this.closeAttribute(att, options, level);
+          return r;
+        };
+        XMLWriterBase2.prototype.cdata = function(node, options, level) {
+          var r;
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          r = this.indent(node, options, level) + "<![CDATA[";
+          options.state = WriterState.InsideTag;
+          r += node.value;
+          options.state = WriterState.CloseTag;
+          r += "]]>" + this.endline(node, options, level);
+          options.state = WriterState.None;
+          this.closeNode(node, options, level);
+          return r;
+        };
+        XMLWriterBase2.prototype.comment = function(node, options, level) {
+          var r;
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          r = this.indent(node, options, level) + "<!-- ";
+          options.state = WriterState.InsideTag;
+          r += node.value;
+          options.state = WriterState.CloseTag;
+          r += " -->" + this.endline(node, options, level);
+          options.state = WriterState.None;
+          this.closeNode(node, options, level);
+          return r;
+        };
+        XMLWriterBase2.prototype.declaration = function(node, options, level) {
+          var r;
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          r = this.indent(node, options, level) + "<?xml";
+          options.state = WriterState.InsideTag;
+          r += ' version="' + node.version + '"';
+          if (node.encoding != null) {
+            r += ' encoding="' + node.encoding + '"';
+          }
+          if (node.standalone != null) {
+            r += ' standalone="' + node.standalone + '"';
+          }
+          options.state = WriterState.CloseTag;
+          r += options.spaceBeforeSlash + "?>";
+          r += this.endline(node, options, level);
+          options.state = WriterState.None;
+          this.closeNode(node, options, level);
+          return r;
+        };
+        XMLWriterBase2.prototype.docType = function(node, options, level) {
+          var child, i, len, r, ref;
+          level || (level = 0);
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          r = this.indent(node, options, level);
+          r += "<!DOCTYPE " + node.root().name;
+          if (node.pubID && node.sysID) {
+            r += ' PUBLIC "' + node.pubID + '" "' + node.sysID + '"';
+          } else if (node.sysID) {
+            r += ' SYSTEM "' + node.sysID + '"';
+          }
+          if (node.children.length > 0) {
+            r += " [";
+            r += this.endline(node, options, level);
+            options.state = WriterState.InsideTag;
+            ref = node.children;
+            for (i = 0, len = ref.length; i < len; i++) {
+              child = ref[i];
+              r += this.writeChildNode(child, options, level + 1);
+            }
+            options.state = WriterState.CloseTag;
+            r += "]";
+          }
+          options.state = WriterState.CloseTag;
+          r += options.spaceBeforeSlash + ">";
+          r += this.endline(node, options, level);
+          options.state = WriterState.None;
+          this.closeNode(node, options, level);
+          return r;
+        };
+        XMLWriterBase2.prototype.element = function(node, options, level) {
+          var att, child, childNodeCount, firstChildNode, i, j, len, len1, name, prettySuppressed, r, ref, ref1, ref2;
+          level || (level = 0);
+          prettySuppressed = false;
+          r = "";
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          r += this.indent(node, options, level) + "<" + node.name;
+          ref = node.attribs;
+          for (name in ref) {
+            if (!hasProp.call(ref, name)) continue;
+            att = ref[name];
+            r += this.attribute(att, options, level);
+          }
+          childNodeCount = node.children.length;
+          firstChildNode = childNodeCount === 0 ? null : node.children[0];
+          if (childNodeCount === 0 || node.children.every(function(e) {
+            return (e.type === NodeType.Text || e.type === NodeType.Raw) && e.value === "";
+          })) {
+            if (options.allowEmpty) {
+              r += ">";
+              options.state = WriterState.CloseTag;
+              r += "</" + node.name + ">" + this.endline(node, options, level);
+            } else {
+              options.state = WriterState.CloseTag;
+              r += options.spaceBeforeSlash + "/>" + this.endline(node, options, level);
+            }
+          } else if (options.pretty && childNodeCount === 1 && (firstChildNode.type === NodeType.Text || firstChildNode.type === NodeType.Raw) && firstChildNode.value != null) {
+            r += ">";
+            options.state = WriterState.InsideTag;
+            options.suppressPrettyCount++;
+            prettySuppressed = true;
+            r += this.writeChildNode(firstChildNode, options, level + 1);
+            options.suppressPrettyCount--;
+            prettySuppressed = false;
+            options.state = WriterState.CloseTag;
+            r += "</" + node.name + ">" + this.endline(node, options, level);
+          } else {
+            if (options.dontPrettyTextNodes) {
+              ref1 = node.children;
+              for (i = 0, len = ref1.length; i < len; i++) {
+                child = ref1[i];
+                if ((child.type === NodeType.Text || child.type === NodeType.Raw) && child.value != null) {
+                  options.suppressPrettyCount++;
+                  prettySuppressed = true;
+                  break;
+                }
+              }
+            }
+            r += ">" + this.endline(node, options, level);
+            options.state = WriterState.InsideTag;
+            ref2 = node.children;
+            for (j = 0, len1 = ref2.length; j < len1; j++) {
+              child = ref2[j];
+              r += this.writeChildNode(child, options, level + 1);
+            }
+            options.state = WriterState.CloseTag;
+            r += this.indent(node, options, level) + "</" + node.name + ">";
+            if (prettySuppressed) {
+              options.suppressPrettyCount--;
+            }
+            r += this.endline(node, options, level);
+            options.state = WriterState.None;
+          }
+          this.closeNode(node, options, level);
+          return r;
+        };
+        XMLWriterBase2.prototype.writeChildNode = function(node, options, level) {
+          switch (node.type) {
+            case NodeType.CData:
+              return this.cdata(node, options, level);
+            case NodeType.Comment:
+              return this.comment(node, options, level);
+            case NodeType.Element:
+              return this.element(node, options, level);
+            case NodeType.Raw:
+              return this.raw(node, options, level);
+            case NodeType.Text:
+              return this.text(node, options, level);
+            case NodeType.ProcessingInstruction:
+              return this.processingInstruction(node, options, level);
+            case NodeType.Dummy:
+              return "";
+            case NodeType.Declaration:
+              return this.declaration(node, options, level);
+            case NodeType.DocType:
+              return this.docType(node, options, level);
+            case NodeType.AttributeDeclaration:
+              return this.dtdAttList(node, options, level);
+            case NodeType.ElementDeclaration:
+              return this.dtdElement(node, options, level);
+            case NodeType.EntityDeclaration:
+              return this.dtdEntity(node, options, level);
+            case NodeType.NotationDeclaration:
+              return this.dtdNotation(node, options, level);
+            default:
+              throw new Error("Unknown XML node type: " + node.constructor.name);
+          }
+        };
+        XMLWriterBase2.prototype.processingInstruction = function(node, options, level) {
+          var r;
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          r = this.indent(node, options, level) + "<?";
+          options.state = WriterState.InsideTag;
+          r += node.target;
+          if (node.value) {
+            r += " " + node.value;
+          }
+          options.state = WriterState.CloseTag;
+          r += options.spaceBeforeSlash + "?>";
+          r += this.endline(node, options, level);
+          options.state = WriterState.None;
+          this.closeNode(node, options, level);
+          return r;
+        };
+        XMLWriterBase2.prototype.raw = function(node, options, level) {
+          var r;
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          r = this.indent(node, options, level);
+          options.state = WriterState.InsideTag;
+          r += node.value;
+          options.state = WriterState.CloseTag;
+          r += this.endline(node, options, level);
+          options.state = WriterState.None;
+          this.closeNode(node, options, level);
+          return r;
+        };
+        XMLWriterBase2.prototype.text = function(node, options, level) {
+          var r;
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          r = this.indent(node, options, level);
+          options.state = WriterState.InsideTag;
+          r += node.value;
+          options.state = WriterState.CloseTag;
+          r += this.endline(node, options, level);
+          options.state = WriterState.None;
+          this.closeNode(node, options, level);
+          return r;
+        };
+        XMLWriterBase2.prototype.dtdAttList = function(node, options, level) {
+          var r;
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          r = this.indent(node, options, level) + "<!ATTLIST";
+          options.state = WriterState.InsideTag;
+          r += " " + node.elementName + " " + node.attributeName + " " + node.attributeType;
+          if (node.defaultValueType !== "#DEFAULT") {
+            r += " " + node.defaultValueType;
+          }
+          if (node.defaultValue) {
+            r += ' "' + node.defaultValue + '"';
+          }
+          options.state = WriterState.CloseTag;
+          r += options.spaceBeforeSlash + ">" + this.endline(node, options, level);
+          options.state = WriterState.None;
+          this.closeNode(node, options, level);
+          return r;
+        };
+        XMLWriterBase2.prototype.dtdElement = function(node, options, level) {
+          var r;
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          r = this.indent(node, options, level) + "<!ELEMENT";
+          options.state = WriterState.InsideTag;
+          r += " " + node.name + " " + node.value;
+          options.state = WriterState.CloseTag;
+          r += options.spaceBeforeSlash + ">" + this.endline(node, options, level);
+          options.state = WriterState.None;
+          this.closeNode(node, options, level);
+          return r;
+        };
+        XMLWriterBase2.prototype.dtdEntity = function(node, options, level) {
+          var r;
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          r = this.indent(node, options, level) + "<!ENTITY";
+          options.state = WriterState.InsideTag;
+          if (node.pe) {
+            r += " %";
+          }
+          r += " " + node.name;
+          if (node.value) {
+            r += ' "' + node.value + '"';
+          } else {
+            if (node.pubID && node.sysID) {
+              r += ' PUBLIC "' + node.pubID + '" "' + node.sysID + '"';
+            } else if (node.sysID) {
+              r += ' SYSTEM "' + node.sysID + '"';
+            }
+            if (node.nData) {
+              r += " NDATA " + node.nData;
+            }
+          }
+          options.state = WriterState.CloseTag;
+          r += options.spaceBeforeSlash + ">" + this.endline(node, options, level);
+          options.state = WriterState.None;
+          this.closeNode(node, options, level);
+          return r;
+        };
+        XMLWriterBase2.prototype.dtdNotation = function(node, options, level) {
+          var r;
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          r = this.indent(node, options, level) + "<!NOTATION";
+          options.state = WriterState.InsideTag;
+          r += " " + node.name;
+          if (node.pubID && node.sysID) {
+            r += ' PUBLIC "' + node.pubID + '" "' + node.sysID + '"';
+          } else if (node.pubID) {
+            r += ' PUBLIC "' + node.pubID + '"';
+          } else if (node.sysID) {
+            r += ' SYSTEM "' + node.sysID + '"';
+          }
+          options.state = WriterState.CloseTag;
+          r += options.spaceBeforeSlash + ">" + this.endline(node, options, level);
+          options.state = WriterState.None;
+          this.closeNode(node, options, level);
+          return r;
+        };
+        XMLWriterBase2.prototype.openNode = function(node, options, level) {
+        };
+        XMLWriterBase2.prototype.closeNode = function(node, options, level) {
+        };
+        XMLWriterBase2.prototype.openAttribute = function(att, options, level) {
+        };
+        XMLWriterBase2.prototype.closeAttribute = function(att, options, level) {
+        };
+        return XMLWriterBase2;
+      })();
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLStringWriter.js
+var require_XMLStringWriter = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLStringWriter.js"(exports2, module2) {
+    (function() {
+      var XMLStringWriter, XMLWriterBase, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      XMLWriterBase = require_XMLWriterBase();
+      module2.exports = XMLStringWriter = (function(superClass) {
+        extend(XMLStringWriter2, superClass);
+        function XMLStringWriter2(options) {
+          XMLStringWriter2.__super__.constructor.call(this, options);
+        }
+        XMLStringWriter2.prototype.document = function(doc3, options) {
+          var child, i, len, r, ref;
+          options = this.filterOptions(options);
+          r = "";
+          ref = doc3.children;
+          for (i = 0, len = ref.length; i < len; i++) {
+            child = ref[i];
+            r += this.writeChildNode(child, options, 0);
+          }
+          if (options.pretty && r.slice(-options.newline.length) === options.newline) {
+            r = r.slice(0, -options.newline.length);
+          }
+          return r;
+        };
+        return XMLStringWriter2;
+      })(XMLWriterBase);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDocument.js
+var require_XMLDocument = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDocument.js"(exports2, module2) {
+    (function() {
+      var NodeType, XMLDOMConfiguration, XMLDOMImplementation, XMLDocument, XMLNode, XMLStringWriter, XMLStringifier, isPlainObject, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      isPlainObject = require_Utility().isPlainObject;
+      XMLDOMImplementation = require_XMLDOMImplementation();
+      XMLDOMConfiguration = require_XMLDOMConfiguration();
+      XMLNode = require_XMLNode();
+      NodeType = require_NodeType();
+      XMLStringifier = require_XMLStringifier();
+      XMLStringWriter = require_XMLStringWriter();
+      module2.exports = XMLDocument = (function(superClass) {
+        extend(XMLDocument2, superClass);
+        function XMLDocument2(options) {
+          XMLDocument2.__super__.constructor.call(this, null);
+          this.name = "#document";
+          this.type = NodeType.Document;
+          this.documentURI = null;
+          this.domConfig = new XMLDOMConfiguration();
+          options || (options = {});
+          if (!options.writer) {
+            options.writer = new XMLStringWriter();
+          }
+          this.options = options;
+          this.stringify = new XMLStringifier(options);
+        }
+        Object.defineProperty(XMLDocument2.prototype, "implementation", {
+          value: new XMLDOMImplementation()
+        });
+        Object.defineProperty(XMLDocument2.prototype, "doctype", {
+          get: function() {
+            var child, i, len, ref;
+            ref = this.children;
+            for (i = 0, len = ref.length; i < len; i++) {
+              child = ref[i];
+              if (child.type === NodeType.DocType) {
+                return child;
+              }
+            }
+            return null;
+          }
+        });
+        Object.defineProperty(XMLDocument2.prototype, "documentElement", {
+          get: function() {
+            return this.rootObject || null;
+          }
+        });
+        Object.defineProperty(XMLDocument2.prototype, "inputEncoding", {
+          get: function() {
+            return null;
+          }
+        });
+        Object.defineProperty(XMLDocument2.prototype, "strictErrorChecking", {
+          get: function() {
+            return false;
+          }
+        });
+        Object.defineProperty(XMLDocument2.prototype, "xmlEncoding", {
+          get: function() {
+            if (this.children.length !== 0 && this.children[0].type === NodeType.Declaration) {
+              return this.children[0].encoding;
+            } else {
+              return null;
+            }
+          }
+        });
+        Object.defineProperty(XMLDocument2.prototype, "xmlStandalone", {
+          get: function() {
+            if (this.children.length !== 0 && this.children[0].type === NodeType.Declaration) {
+              return this.children[0].standalone === "yes";
+            } else {
+              return false;
+            }
+          }
+        });
+        Object.defineProperty(XMLDocument2.prototype, "xmlVersion", {
+          get: function() {
+            if (this.children.length !== 0 && this.children[0].type === NodeType.Declaration) {
+              return this.children[0].version;
+            } else {
+              return "1.0";
+            }
+          }
+        });
+        Object.defineProperty(XMLDocument2.prototype, "URL", {
+          get: function() {
+            return this.documentURI;
+          }
+        });
+        Object.defineProperty(XMLDocument2.prototype, "origin", {
+          get: function() {
+            return null;
+          }
+        });
+        Object.defineProperty(XMLDocument2.prototype, "compatMode", {
+          get: function() {
+            return null;
+          }
+        });
+        Object.defineProperty(XMLDocument2.prototype, "characterSet", {
+          get: function() {
+            return null;
+          }
+        });
+        Object.defineProperty(XMLDocument2.prototype, "contentType", {
+          get: function() {
+            return null;
+          }
+        });
+        XMLDocument2.prototype.end = function(writer) {
+          var writerOptions;
+          writerOptions = {};
+          if (!writer) {
+            writer = this.options.writer;
+          } else if (isPlainObject(writer)) {
+            writerOptions = writer;
+            writer = this.options.writer;
+          }
+          return writer.document(this, writer.filterOptions(writerOptions));
+        };
+        XMLDocument2.prototype.toString = function(options) {
+          return this.options.writer.document(this, this.options.writer.filterOptions(options));
+        };
+        XMLDocument2.prototype.createElement = function(tagName) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.createDocumentFragment = function() {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.createTextNode = function(data) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.createComment = function(data) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.createCDATASection = function(data) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.createProcessingInstruction = function(target, data) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.createAttribute = function(name) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.createEntityReference = function(name) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.getElementsByTagName = function(tagname) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.importNode = function(importedNode, deep) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.createElementNS = function(namespaceURI, qualifiedName) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.createAttributeNS = function(namespaceURI, qualifiedName) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.getElementsByTagNameNS = function(namespaceURI, localName) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.getElementById = function(elementId) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.adoptNode = function(source) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.normalizeDocument = function() {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.renameNode = function(node, namespaceURI, qualifiedName) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.getElementsByClassName = function(classNames) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.createEvent = function(eventInterface) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.createRange = function() {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.createNodeIterator = function(root, whatToShow, filter) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        XMLDocument2.prototype.createTreeWalker = function(root, whatToShow, filter) {
+          throw new Error("This DOM method is not implemented." + this.debugInfo());
+        };
+        return XMLDocument2;
+      })(XMLNode);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDocumentCB.js
+var require_XMLDocumentCB = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLDocumentCB.js"(exports2, module2) {
+    (function() {
+      var NodeType, WriterState, XMLAttribute, XMLCData, XMLComment, XMLDTDAttList, XMLDTDElement, XMLDTDEntity, XMLDTDNotation, XMLDeclaration, XMLDocType, XMLDocument, XMLDocumentCB, XMLElement, XMLProcessingInstruction, XMLRaw, XMLStringWriter, XMLStringifier, XMLText, getValue, isFunction, isObject, isPlainObject, ref, hasProp = {}.hasOwnProperty;
+      ref = require_Utility(), isObject = ref.isObject, isFunction = ref.isFunction, isPlainObject = ref.isPlainObject, getValue = ref.getValue;
+      NodeType = require_NodeType();
+      XMLDocument = require_XMLDocument();
+      XMLElement = require_XMLElement();
+      XMLCData = require_XMLCData();
+      XMLComment = require_XMLComment();
+      XMLRaw = require_XMLRaw();
+      XMLText = require_XMLText();
+      XMLProcessingInstruction = require_XMLProcessingInstruction();
+      XMLDeclaration = require_XMLDeclaration();
+      XMLDocType = require_XMLDocType();
+      XMLDTDAttList = require_XMLDTDAttList();
+      XMLDTDEntity = require_XMLDTDEntity();
+      XMLDTDElement = require_XMLDTDElement();
+      XMLDTDNotation = require_XMLDTDNotation();
+      XMLAttribute = require_XMLAttribute();
+      XMLStringifier = require_XMLStringifier();
+      XMLStringWriter = require_XMLStringWriter();
+      WriterState = require_WriterState();
+      module2.exports = XMLDocumentCB = (function() {
+        function XMLDocumentCB2(options, onData, onEnd) {
+          var writerOptions;
+          this.name = "?xml";
+          this.type = NodeType.Document;
+          options || (options = {});
+          writerOptions = {};
+          if (!options.writer) {
+            options.writer = new XMLStringWriter();
+          } else if (isPlainObject(options.writer)) {
+            writerOptions = options.writer;
+            options.writer = new XMLStringWriter();
+          }
+          this.options = options;
+          this.writer = options.writer;
+          this.writerOptions = this.writer.filterOptions(writerOptions);
+          this.stringify = new XMLStringifier(options);
+          this.onDataCallback = onData || function() {
+          };
+          this.onEndCallback = onEnd || function() {
+          };
+          this.currentNode = null;
+          this.currentLevel = -1;
+          this.openTags = {};
+          this.documentStarted = false;
+          this.documentCompleted = false;
+          this.root = null;
+        }
+        XMLDocumentCB2.prototype.createChildNode = function(node) {
+          var att, attName, attributes, child, i, len, ref1, ref2;
+          switch (node.type) {
+            case NodeType.CData:
+              this.cdata(node.value);
+              break;
+            case NodeType.Comment:
+              this.comment(node.value);
+              break;
+            case NodeType.Element:
+              attributes = {};
+              ref1 = node.attribs;
+              for (attName in ref1) {
+                if (!hasProp.call(ref1, attName)) continue;
+                att = ref1[attName];
+                attributes[attName] = att.value;
+              }
+              this.node(node.name, attributes);
+              break;
+            case NodeType.Dummy:
+              this.dummy();
+              break;
+            case NodeType.Raw:
+              this.raw(node.value);
+              break;
+            case NodeType.Text:
+              this.text(node.value);
+              break;
+            case NodeType.ProcessingInstruction:
+              this.instruction(node.target, node.value);
+              break;
+            default:
+              throw new Error("This XML node type is not supported in a JS object: " + node.constructor.name);
+          }
+          ref2 = node.children;
+          for (i = 0, len = ref2.length; i < len; i++) {
+            child = ref2[i];
+            this.createChildNode(child);
+            if (child.type === NodeType.Element) {
+              this.up();
+            }
+          }
+          return this;
+        };
+        XMLDocumentCB2.prototype.dummy = function() {
+          return this;
+        };
+        XMLDocumentCB2.prototype.node = function(name, attributes, text) {
+          var ref1;
+          if (name == null) {
+            throw new Error("Missing node name.");
+          }
+          if (this.root && this.currentLevel === -1) {
+            throw new Error("Document can only have one root node. " + this.debugInfo(name));
+          }
+          this.openCurrent();
+          name = getValue(name);
+          if (attributes == null) {
+            attributes = {};
+          }
+          attributes = getValue(attributes);
+          if (!isObject(attributes)) {
+            ref1 = [attributes, text], text = ref1[0], attributes = ref1[1];
+          }
+          this.currentNode = new XMLElement(this, name, attributes);
+          this.currentNode.children = false;
+          this.currentLevel++;
+          this.openTags[this.currentLevel] = this.currentNode;
+          if (text != null) {
+            this.text(text);
+          }
+          return this;
+        };
+        XMLDocumentCB2.prototype.element = function(name, attributes, text) {
+          var child, i, len, oldValidationFlag, ref1, root;
+          if (this.currentNode && this.currentNode.type === NodeType.DocType) {
+            this.dtdElement.apply(this, arguments);
+          } else {
+            if (Array.isArray(name) || isObject(name) || isFunction(name)) {
+              oldValidationFlag = this.options.noValidation;
+              this.options.noValidation = true;
+              root = new XMLDocument(this.options).element("TEMP_ROOT");
+              root.element(name);
+              this.options.noValidation = oldValidationFlag;
+              ref1 = root.children;
+              for (i = 0, len = ref1.length; i < len; i++) {
+                child = ref1[i];
+                this.createChildNode(child);
+                if (child.type === NodeType.Element) {
+                  this.up();
+                }
+              }
+            } else {
+              this.node(name, attributes, text);
+            }
+          }
+          return this;
+        };
+        XMLDocumentCB2.prototype.attribute = function(name, value) {
+          var attName, attValue;
+          if (!this.currentNode || this.currentNode.children) {
+            throw new Error("att() can only be used immediately after an ele() call in callback mode. " + this.debugInfo(name));
+          }
+          if (name != null) {
+            name = getValue(name);
+          }
+          if (isObject(name)) {
+            for (attName in name) {
+              if (!hasProp.call(name, attName)) continue;
+              attValue = name[attName];
+              this.attribute(attName, attValue);
+            }
+          } else {
+            if (isFunction(value)) {
+              value = value.apply();
+            }
+            if (this.options.keepNullAttributes && value == null) {
+              this.currentNode.attribs[name] = new XMLAttribute(this, name, "");
+            } else if (value != null) {
+              this.currentNode.attribs[name] = new XMLAttribute(this, name, value);
+            }
+          }
+          return this;
+        };
+        XMLDocumentCB2.prototype.text = function(value) {
+          var node;
+          this.openCurrent();
+          node = new XMLText(this, value);
+          this.onData(this.writer.text(node, this.writerOptions, this.currentLevel + 1), this.currentLevel + 1);
+          return this;
+        };
+        XMLDocumentCB2.prototype.cdata = function(value) {
+          var node;
+          this.openCurrent();
+          node = new XMLCData(this, value);
+          this.onData(this.writer.cdata(node, this.writerOptions, this.currentLevel + 1), this.currentLevel + 1);
+          return this;
+        };
+        XMLDocumentCB2.prototype.comment = function(value) {
+          var node;
+          this.openCurrent();
+          node = new XMLComment(this, value);
+          this.onData(this.writer.comment(node, this.writerOptions, this.currentLevel + 1), this.currentLevel + 1);
+          return this;
+        };
+        XMLDocumentCB2.prototype.raw = function(value) {
+          var node;
+          this.openCurrent();
+          node = new XMLRaw(this, value);
+          this.onData(this.writer.raw(node, this.writerOptions, this.currentLevel + 1), this.currentLevel + 1);
+          return this;
+        };
+        XMLDocumentCB2.prototype.instruction = function(target, value) {
+          var i, insTarget, insValue, len, node;
+          this.openCurrent();
+          if (target != null) {
+            target = getValue(target);
+          }
+          if (value != null) {
+            value = getValue(value);
+          }
+          if (Array.isArray(target)) {
+            for (i = 0, len = target.length; i < len; i++) {
+              insTarget = target[i];
+              this.instruction(insTarget);
+            }
+          } else if (isObject(target)) {
+            for (insTarget in target) {
+              if (!hasProp.call(target, insTarget)) continue;
+              insValue = target[insTarget];
+              this.instruction(insTarget, insValue);
+            }
+          } else {
+            if (isFunction(value)) {
+              value = value.apply();
+            }
+            node = new XMLProcessingInstruction(this, target, value);
+            this.onData(this.writer.processingInstruction(node, this.writerOptions, this.currentLevel + 1), this.currentLevel + 1);
+          }
+          return this;
+        };
+        XMLDocumentCB2.prototype.declaration = function(version, encoding, standalone) {
+          var node;
+          this.openCurrent();
+          if (this.documentStarted) {
+            throw new Error("declaration() must be the first node.");
+          }
+          node = new XMLDeclaration(this, version, encoding, standalone);
+          this.onData(this.writer.declaration(node, this.writerOptions, this.currentLevel + 1), this.currentLevel + 1);
+          return this;
+        };
+        XMLDocumentCB2.prototype.doctype = function(root, pubID, sysID) {
+          this.openCurrent();
+          if (root == null) {
+            throw new Error("Missing root node name.");
+          }
+          if (this.root) {
+            throw new Error("dtd() must come before the root node.");
+          }
+          this.currentNode = new XMLDocType(this, pubID, sysID);
+          this.currentNode.rootNodeName = root;
+          this.currentNode.children = false;
+          this.currentLevel++;
+          this.openTags[this.currentLevel] = this.currentNode;
+          return this;
+        };
+        XMLDocumentCB2.prototype.dtdElement = function(name, value) {
+          var node;
+          this.openCurrent();
+          node = new XMLDTDElement(this, name, value);
+          this.onData(this.writer.dtdElement(node, this.writerOptions, this.currentLevel + 1), this.currentLevel + 1);
+          return this;
+        };
+        XMLDocumentCB2.prototype.attList = function(elementName, attributeName, attributeType, defaultValueType, defaultValue) {
+          var node;
+          this.openCurrent();
+          node = new XMLDTDAttList(this, elementName, attributeName, attributeType, defaultValueType, defaultValue);
+          this.onData(this.writer.dtdAttList(node, this.writerOptions, this.currentLevel + 1), this.currentLevel + 1);
+          return this;
+        };
+        XMLDocumentCB2.prototype.entity = function(name, value) {
+          var node;
+          this.openCurrent();
+          node = new XMLDTDEntity(this, false, name, value);
+          this.onData(this.writer.dtdEntity(node, this.writerOptions, this.currentLevel + 1), this.currentLevel + 1);
+          return this;
+        };
+        XMLDocumentCB2.prototype.pEntity = function(name, value) {
+          var node;
+          this.openCurrent();
+          node = new XMLDTDEntity(this, true, name, value);
+          this.onData(this.writer.dtdEntity(node, this.writerOptions, this.currentLevel + 1), this.currentLevel + 1);
+          return this;
+        };
+        XMLDocumentCB2.prototype.notation = function(name, value) {
+          var node;
+          this.openCurrent();
+          node = new XMLDTDNotation(this, name, value);
+          this.onData(this.writer.dtdNotation(node, this.writerOptions, this.currentLevel + 1), this.currentLevel + 1);
+          return this;
+        };
+        XMLDocumentCB2.prototype.up = function() {
+          if (this.currentLevel < 0) {
+            throw new Error("The document node has no parent.");
+          }
+          if (this.currentNode) {
+            if (this.currentNode.children) {
+              this.closeNode(this.currentNode);
+            } else {
+              this.openNode(this.currentNode);
+            }
+            this.currentNode = null;
+          } else {
+            this.closeNode(this.openTags[this.currentLevel]);
+          }
+          delete this.openTags[this.currentLevel];
+          this.currentLevel--;
+          return this;
+        };
+        XMLDocumentCB2.prototype.end = function() {
+          while (this.currentLevel >= 0) {
+            this.up();
+          }
+          return this.onEnd();
+        };
+        XMLDocumentCB2.prototype.openCurrent = function() {
+          if (this.currentNode) {
+            this.currentNode.children = true;
+            return this.openNode(this.currentNode);
+          }
+        };
+        XMLDocumentCB2.prototype.openNode = function(node) {
+          var att, chunk, name, ref1;
+          if (!node.isOpen) {
+            if (!this.root && this.currentLevel === 0 && node.type === NodeType.Element) {
+              this.root = node;
+            }
+            chunk = "";
+            if (node.type === NodeType.Element) {
+              this.writerOptions.state = WriterState.OpenTag;
+              chunk = this.writer.indent(node, this.writerOptions, this.currentLevel) + "<" + node.name;
+              ref1 = node.attribs;
+              for (name in ref1) {
+                if (!hasProp.call(ref1, name)) continue;
+                att = ref1[name];
+                chunk += this.writer.attribute(att, this.writerOptions, this.currentLevel);
+              }
+              chunk += (node.children ? ">" : "/>") + this.writer.endline(node, this.writerOptions, this.currentLevel);
+              this.writerOptions.state = WriterState.InsideTag;
+            } else {
+              this.writerOptions.state = WriterState.OpenTag;
+              chunk = this.writer.indent(node, this.writerOptions, this.currentLevel) + "<!DOCTYPE " + node.rootNodeName;
+              if (node.pubID && node.sysID) {
+                chunk += ' PUBLIC "' + node.pubID + '" "' + node.sysID + '"';
+              } else if (node.sysID) {
+                chunk += ' SYSTEM "' + node.sysID + '"';
+              }
+              if (node.children) {
+                chunk += " [";
+                this.writerOptions.state = WriterState.InsideTag;
+              } else {
+                this.writerOptions.state = WriterState.CloseTag;
+                chunk += ">";
+              }
+              chunk += this.writer.endline(node, this.writerOptions, this.currentLevel);
+            }
+            this.onData(chunk, this.currentLevel);
+            return node.isOpen = true;
+          }
+        };
+        XMLDocumentCB2.prototype.closeNode = function(node) {
+          var chunk;
+          if (!node.isClosed) {
+            chunk = "";
+            this.writerOptions.state = WriterState.CloseTag;
+            if (node.type === NodeType.Element) {
+              chunk = this.writer.indent(node, this.writerOptions, this.currentLevel) + "</" + node.name + ">" + this.writer.endline(node, this.writerOptions, this.currentLevel);
+            } else {
+              chunk = this.writer.indent(node, this.writerOptions, this.currentLevel) + "]>" + this.writer.endline(node, this.writerOptions, this.currentLevel);
+            }
+            this.writerOptions.state = WriterState.None;
+            this.onData(chunk, this.currentLevel);
+            return node.isClosed = true;
+          }
+        };
+        XMLDocumentCB2.prototype.onData = function(chunk, level) {
+          this.documentStarted = true;
+          return this.onDataCallback(chunk, level + 1);
+        };
+        XMLDocumentCB2.prototype.onEnd = function() {
+          this.documentCompleted = true;
+          return this.onEndCallback();
+        };
+        XMLDocumentCB2.prototype.debugInfo = function(name) {
+          if (name == null) {
+            return "";
+          } else {
+            return "node: <" + name + ">";
+          }
+        };
+        XMLDocumentCB2.prototype.ele = function() {
+          return this.element.apply(this, arguments);
+        };
+        XMLDocumentCB2.prototype.nod = function(name, attributes, text) {
+          return this.node(name, attributes, text);
+        };
+        XMLDocumentCB2.prototype.txt = function(value) {
+          return this.text(value);
+        };
+        XMLDocumentCB2.prototype.dat = function(value) {
+          return this.cdata(value);
+        };
+        XMLDocumentCB2.prototype.com = function(value) {
+          return this.comment(value);
+        };
+        XMLDocumentCB2.prototype.ins = function(target, value) {
+          return this.instruction(target, value);
+        };
+        XMLDocumentCB2.prototype.dec = function(version, encoding, standalone) {
+          return this.declaration(version, encoding, standalone);
+        };
+        XMLDocumentCB2.prototype.dtd = function(root, pubID, sysID) {
+          return this.doctype(root, pubID, sysID);
+        };
+        XMLDocumentCB2.prototype.e = function(name, attributes, text) {
+          return this.element(name, attributes, text);
+        };
+        XMLDocumentCB2.prototype.n = function(name, attributes, text) {
+          return this.node(name, attributes, text);
+        };
+        XMLDocumentCB2.prototype.t = function(value) {
+          return this.text(value);
+        };
+        XMLDocumentCB2.prototype.d = function(value) {
+          return this.cdata(value);
+        };
+        XMLDocumentCB2.prototype.c = function(value) {
+          return this.comment(value);
+        };
+        XMLDocumentCB2.prototype.r = function(value) {
+          return this.raw(value);
+        };
+        XMLDocumentCB2.prototype.i = function(target, value) {
+          return this.instruction(target, value);
+        };
+        XMLDocumentCB2.prototype.att = function() {
+          if (this.currentNode && this.currentNode.type === NodeType.DocType) {
+            return this.attList.apply(this, arguments);
+          } else {
+            return this.attribute.apply(this, arguments);
+          }
+        };
+        XMLDocumentCB2.prototype.a = function() {
+          if (this.currentNode && this.currentNode.type === NodeType.DocType) {
+            return this.attList.apply(this, arguments);
+          } else {
+            return this.attribute.apply(this, arguments);
+          }
+        };
+        XMLDocumentCB2.prototype.ent = function(name, value) {
+          return this.entity(name, value);
+        };
+        XMLDocumentCB2.prototype.pent = function(name, value) {
+          return this.pEntity(name, value);
+        };
+        XMLDocumentCB2.prototype.not = function(name, value) {
+          return this.notation(name, value);
+        };
+        return XMLDocumentCB2;
+      })();
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/XMLStreamWriter.js
+var require_XMLStreamWriter = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/XMLStreamWriter.js"(exports2, module2) {
+    (function() {
+      var NodeType, WriterState, XMLStreamWriter, XMLWriterBase, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      NodeType = require_NodeType();
+      XMLWriterBase = require_XMLWriterBase();
+      WriterState = require_WriterState();
+      module2.exports = XMLStreamWriter = (function(superClass) {
+        extend(XMLStreamWriter2, superClass);
+        function XMLStreamWriter2(stream, options) {
+          this.stream = stream;
+          XMLStreamWriter2.__super__.constructor.call(this, options);
+        }
+        XMLStreamWriter2.prototype.endline = function(node, options, level) {
+          if (node.isLastRootNode && options.state === WriterState.CloseTag) {
+            return "";
+          } else {
+            return XMLStreamWriter2.__super__.endline.call(this, node, options, level);
+          }
+        };
+        XMLStreamWriter2.prototype.document = function(doc3, options) {
+          var child, i, j, k, len, len1, ref, ref1, results;
+          ref = doc3.children;
+          for (i = j = 0, len = ref.length; j < len; i = ++j) {
+            child = ref[i];
+            child.isLastRootNode = i === doc3.children.length - 1;
+          }
+          options = this.filterOptions(options);
+          ref1 = doc3.children;
+          results = [];
+          for (k = 0, len1 = ref1.length; k < len1; k++) {
+            child = ref1[k];
+            results.push(this.writeChildNode(child, options, 0));
+          }
+          return results;
+        };
+        XMLStreamWriter2.prototype.attribute = function(att, options, level) {
+          return this.stream.write(XMLStreamWriter2.__super__.attribute.call(this, att, options, level));
+        };
+        XMLStreamWriter2.prototype.cdata = function(node, options, level) {
+          return this.stream.write(XMLStreamWriter2.__super__.cdata.call(this, node, options, level));
+        };
+        XMLStreamWriter2.prototype.comment = function(node, options, level) {
+          return this.stream.write(XMLStreamWriter2.__super__.comment.call(this, node, options, level));
+        };
+        XMLStreamWriter2.prototype.declaration = function(node, options, level) {
+          return this.stream.write(XMLStreamWriter2.__super__.declaration.call(this, node, options, level));
+        };
+        XMLStreamWriter2.prototype.docType = function(node, options, level) {
+          var child, j, len, ref;
+          level || (level = 0);
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          this.stream.write(this.indent(node, options, level));
+          this.stream.write("<!DOCTYPE " + node.root().name);
+          if (node.pubID && node.sysID) {
+            this.stream.write(' PUBLIC "' + node.pubID + '" "' + node.sysID + '"');
+          } else if (node.sysID) {
+            this.stream.write(' SYSTEM "' + node.sysID + '"');
+          }
+          if (node.children.length > 0) {
+            this.stream.write(" [");
+            this.stream.write(this.endline(node, options, level));
+            options.state = WriterState.InsideTag;
+            ref = node.children;
+            for (j = 0, len = ref.length; j < len; j++) {
+              child = ref[j];
+              this.writeChildNode(child, options, level + 1);
+            }
+            options.state = WriterState.CloseTag;
+            this.stream.write("]");
+          }
+          options.state = WriterState.CloseTag;
+          this.stream.write(options.spaceBeforeSlash + ">");
+          this.stream.write(this.endline(node, options, level));
+          options.state = WriterState.None;
+          return this.closeNode(node, options, level);
+        };
+        XMLStreamWriter2.prototype.element = function(node, options, level) {
+          var att, child, childNodeCount, firstChildNode, j, len, name, prettySuppressed, ref, ref1;
+          level || (level = 0);
+          this.openNode(node, options, level);
+          options.state = WriterState.OpenTag;
+          this.stream.write(this.indent(node, options, level) + "<" + node.name);
+          ref = node.attribs;
+          for (name in ref) {
+            if (!hasProp.call(ref, name)) continue;
+            att = ref[name];
+            this.attribute(att, options, level);
+          }
+          childNodeCount = node.children.length;
+          firstChildNode = childNodeCount === 0 ? null : node.children[0];
+          if (childNodeCount === 0 || node.children.every(function(e) {
+            return (e.type === NodeType.Text || e.type === NodeType.Raw) && e.value === "";
+          })) {
+            if (options.allowEmpty) {
+              this.stream.write(">");
+              options.state = WriterState.CloseTag;
+              this.stream.write("</" + node.name + ">");
+            } else {
+              options.state = WriterState.CloseTag;
+              this.stream.write(options.spaceBeforeSlash + "/>");
+            }
+          } else if (options.pretty && childNodeCount === 1 && (firstChildNode.type === NodeType.Text || firstChildNode.type === NodeType.Raw) && firstChildNode.value != null) {
+            this.stream.write(">");
+            options.state = WriterState.InsideTag;
+            options.suppressPrettyCount++;
+            prettySuppressed = true;
+            this.writeChildNode(firstChildNode, options, level + 1);
+            options.suppressPrettyCount--;
+            prettySuppressed = false;
+            options.state = WriterState.CloseTag;
+            this.stream.write("</" + node.name + ">");
+          } else {
+            this.stream.write(">" + this.endline(node, options, level));
+            options.state = WriterState.InsideTag;
+            ref1 = node.children;
+            for (j = 0, len = ref1.length; j < len; j++) {
+              child = ref1[j];
+              this.writeChildNode(child, options, level + 1);
+            }
+            options.state = WriterState.CloseTag;
+            this.stream.write(this.indent(node, options, level) + "</" + node.name + ">");
+          }
+          this.stream.write(this.endline(node, options, level));
+          options.state = WriterState.None;
+          return this.closeNode(node, options, level);
+        };
+        XMLStreamWriter2.prototype.processingInstruction = function(node, options, level) {
+          return this.stream.write(XMLStreamWriter2.__super__.processingInstruction.call(this, node, options, level));
+        };
+        XMLStreamWriter2.prototype.raw = function(node, options, level) {
+          return this.stream.write(XMLStreamWriter2.__super__.raw.call(this, node, options, level));
+        };
+        XMLStreamWriter2.prototype.text = function(node, options, level) {
+          return this.stream.write(XMLStreamWriter2.__super__.text.call(this, node, options, level));
+        };
+        XMLStreamWriter2.prototype.dtdAttList = function(node, options, level) {
+          return this.stream.write(XMLStreamWriter2.__super__.dtdAttList.call(this, node, options, level));
+        };
+        XMLStreamWriter2.prototype.dtdElement = function(node, options, level) {
+          return this.stream.write(XMLStreamWriter2.__super__.dtdElement.call(this, node, options, level));
+        };
+        XMLStreamWriter2.prototype.dtdEntity = function(node, options, level) {
+          return this.stream.write(XMLStreamWriter2.__super__.dtdEntity.call(this, node, options, level));
+        };
+        XMLStreamWriter2.prototype.dtdNotation = function(node, options, level) {
+          return this.stream.write(XMLStreamWriter2.__super__.dtdNotation.call(this, node, options, level));
+        };
+        return XMLStreamWriter2;
+      })(XMLWriterBase);
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/node_modules/xmlbuilder/lib/index.js
+var require_lib2 = __commonJS({
+  "node_modules/xml2js/node_modules/xmlbuilder/lib/index.js"(exports2, module2) {
+    (function() {
+      var NodeType, WriterState, XMLDOMImplementation, XMLDocument, XMLDocumentCB, XMLStreamWriter, XMLStringWriter, assign, isFunction, ref;
+      ref = require_Utility(), assign = ref.assign, isFunction = ref.isFunction;
+      XMLDOMImplementation = require_XMLDOMImplementation();
+      XMLDocument = require_XMLDocument();
+      XMLDocumentCB = require_XMLDocumentCB();
+      XMLStringWriter = require_XMLStringWriter();
+      XMLStreamWriter = require_XMLStreamWriter();
+      NodeType = require_NodeType();
+      WriterState = require_WriterState();
+      module2.exports.create = function(name, xmldec, doctype, options) {
+        var doc3, root;
+        if (name == null) {
+          throw new Error("Root element needs a name.");
+        }
+        options = assign({}, xmldec, doctype, options);
+        doc3 = new XMLDocument(options);
+        root = doc3.element(name);
+        if (!options.headless) {
+          doc3.declaration(options);
+          if (options.pubID != null || options.sysID != null) {
+            doc3.dtd(options);
+          }
+        }
+        return root;
+      };
+      module2.exports.begin = function(options, onData, onEnd) {
+        var ref1;
+        if (isFunction(options)) {
+          ref1 = [options, onData], onData = ref1[0], onEnd = ref1[1];
+          options = {};
+        }
+        if (onData) {
+          return new XMLDocumentCB(options, onData, onEnd);
+        } else {
+          return new XMLDocument(options);
+        }
+      };
+      module2.exports.stringWriter = function(options) {
+        return new XMLStringWriter(options);
+      };
+      module2.exports.streamWriter = function(stream, options) {
+        return new XMLStreamWriter(stream, options);
+      };
+      module2.exports.implementation = new XMLDOMImplementation();
+      module2.exports.nodeType = NodeType;
+      module2.exports.writerState = WriterState;
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/lib/builder.js
+var require_builder = __commonJS({
+  "node_modules/xml2js/lib/builder.js"(exports2) {
+    (function() {
+      "use strict";
+      var builder, defaults, escapeCDATA, requiresCDATA, wrapCDATA, hasProp = {}.hasOwnProperty;
+      builder = require_lib2();
+      defaults = require_defaults().defaults;
+      requiresCDATA = function(entry) {
+        return typeof entry === "string" && (entry.indexOf("&") >= 0 || entry.indexOf(">") >= 0 || entry.indexOf("<") >= 0);
+      };
+      wrapCDATA = function(entry) {
+        return "<![CDATA[" + escapeCDATA(entry) + "]]>";
+      };
+      escapeCDATA = function(entry) {
+        return entry.replace("]]>", "]]]]><![CDATA[>");
+      };
+      exports2.Builder = (function() {
+        function Builder(opts) {
+          var key, ref, value;
+          this.options = {};
+          ref = defaults["0.2"];
+          for (key in ref) {
+            if (!hasProp.call(ref, key)) continue;
+            value = ref[key];
+            this.options[key] = value;
+          }
+          for (key in opts) {
+            if (!hasProp.call(opts, key)) continue;
+            value = opts[key];
+            this.options[key] = value;
+          }
+        }
+        Builder.prototype.buildObject = function(rootObj) {
+          var attrkey, charkey, render, rootElement, rootName;
+          attrkey = this.options.attrkey;
+          charkey = this.options.charkey;
+          if (Object.keys(rootObj).length === 1 && this.options.rootName === defaults["0.2"].rootName) {
+            rootName = Object.keys(rootObj)[0];
+            rootObj = rootObj[rootName];
+          } else {
+            rootName = this.options.rootName;
+          }
+          render = /* @__PURE__ */ (function(_this) {
+            return function(element, obj) {
+              var attr, child, entry, index, key, value;
+              if (typeof obj !== "object") {
+                if (_this.options.cdata && requiresCDATA(obj)) {
+                  element.raw(wrapCDATA(obj));
+                } else {
+                  element.txt(obj);
+                }
+              } else if (Array.isArray(obj)) {
+                for (index in obj) {
+                  if (!hasProp.call(obj, index)) continue;
+                  child = obj[index];
+                  for (key in child) {
+                    entry = child[key];
+                    element = render(element.ele(key), entry).up();
+                  }
+                }
+              } else {
+                for (key in obj) {
+                  if (!hasProp.call(obj, key)) continue;
+                  child = obj[key];
+                  if (key === attrkey) {
+                    if (typeof child === "object") {
+                      for (attr in child) {
+                        value = child[attr];
+                        element = element.att(attr, value);
+                      }
+                    }
+                  } else if (key === charkey) {
+                    if (_this.options.cdata && requiresCDATA(child)) {
+                      element = element.raw(wrapCDATA(child));
+                    } else {
+                      element = element.txt(child);
+                    }
+                  } else if (Array.isArray(child)) {
+                    for (index in child) {
+                      if (!hasProp.call(child, index)) continue;
+                      entry = child[index];
+                      if (typeof entry === "string") {
+                        if (_this.options.cdata && requiresCDATA(entry)) {
+                          element = element.ele(key).raw(wrapCDATA(entry)).up();
+                        } else {
+                          element = element.ele(key, entry).up();
+                        }
+                      } else {
+                        element = render(element.ele(key), entry).up();
+                      }
+                    }
+                  } else if (typeof child === "object") {
+                    element = render(element.ele(key), child).up();
+                  } else {
+                    if (typeof child === "string" && _this.options.cdata && requiresCDATA(child)) {
+                      element = element.ele(key).raw(wrapCDATA(child)).up();
+                    } else {
+                      if (child == null) {
+                        child = "";
+                      }
+                      element = element.ele(key, child.toString()).up();
+                    }
+                  }
+                }
+              }
+              return element;
+            };
+          })(this);
+          rootElement = builder.create(rootName, this.options.xmldec, this.options.doctype, {
+            headless: this.options.headless,
+            allowSurrogateChars: this.options.allowSurrogateChars
+          });
+          return render(rootElement, rootObj).end(this.options.renderOpts);
+        };
+        return Builder;
+      })();
+    }).call(exports2);
+  }
+});
+
+// node_modules/sax/lib/sax.js
+var require_sax = __commonJS({
+  "node_modules/sax/lib/sax.js"(exports2) {
+    (function(sax) {
+      sax.parser = function(strict, opt) {
+        return new SAXParser(strict, opt);
+      };
+      sax.SAXParser = SAXParser;
+      sax.SAXStream = SAXStream;
+      sax.createStream = createStream;
+      sax.MAX_BUFFER_LENGTH = 64 * 1024;
+      var buffers = [
+        "comment",
+        "sgmlDecl",
+        "textNode",
+        "tagName",
+        "doctype",
+        "procInstName",
+        "procInstBody",
+        "entity",
+        "attribName",
+        "attribValue",
+        "cdata",
+        "script"
+      ];
+      sax.EVENTS = [
+        "text",
+        "processinginstruction",
+        "sgmldeclaration",
+        "doctype",
+        "comment",
+        "opentagstart",
+        "attribute",
+        "opentag",
+        "closetag",
+        "opencdata",
+        "cdata",
+        "closecdata",
+        "error",
+        "end",
+        "ready",
+        "script",
+        "opennamespace",
+        "closenamespace"
+      ];
+      function SAXParser(strict, opt) {
+        if (!(this instanceof SAXParser)) {
+          return new SAXParser(strict, opt);
+        }
+        var parser = this;
+        clearBuffers(parser);
+        parser.q = parser.c = "";
+        parser.bufferCheckPosition = sax.MAX_BUFFER_LENGTH;
+        parser.encoding = null;
+        parser.opt = opt || {};
+        parser.opt.lowercase = parser.opt.lowercase || parser.opt.lowercasetags;
+        parser.looseCase = parser.opt.lowercase ? "toLowerCase" : "toUpperCase";
+        parser.opt.maxEntityCount = parser.opt.maxEntityCount || 512;
+        parser.opt.maxEntityDepth = parser.opt.maxEntityDepth || 4;
+        parser.entityCount = parser.entityDepth = 0;
+        parser.tags = [];
+        parser.closed = parser.closedRoot = parser.sawRoot = false;
+        parser.tag = parser.error = null;
+        parser.strict = !!strict;
+        parser.noscript = !!(strict || parser.opt.noscript);
+        parser.state = S.BEGIN;
+        parser.strictEntities = parser.opt.strictEntities;
+        parser.ENTITIES = parser.strictEntities ? Object.create(sax.XML_ENTITIES) : Object.create(sax.ENTITIES);
+        parser.attribList = [];
+        if (parser.opt.xmlns) {
+          parser.ns = Object.create(rootNS);
+        }
+        if (parser.opt.unquotedAttributeValues === void 0) {
+          parser.opt.unquotedAttributeValues = !strict;
+        }
+        parser.trackPosition = parser.opt.position !== false;
+        if (parser.trackPosition) {
+          parser.position = parser.line = parser.column = 0;
+        }
+        emit(parser, "onready");
+      }
+      if (!Object.create) {
+        Object.create = function(o) {
+          function F() {
+          }
+          F.prototype = o;
+          var newf = new F();
+          return newf;
+        };
+      }
+      if (!Object.keys) {
+        Object.keys = function(o) {
+          var a = [];
+          for (var i in o) if (o.hasOwnProperty(i)) a.push(i);
+          return a;
+        };
+      }
+      function checkBufferLength(parser) {
+        var maxAllowed = Math.max(sax.MAX_BUFFER_LENGTH, 10);
+        var maxActual = 0;
+        for (var i = 0, l = buffers.length; i < l; i++) {
+          var len = parser[buffers[i]].length;
+          if (len > maxAllowed) {
+            switch (buffers[i]) {
+              case "textNode":
+                closeText(parser);
+                break;
+              case "cdata":
+                emitNode(parser, "oncdata", parser.cdata);
+                parser.cdata = "";
+                break;
+              case "script":
+                emitNode(parser, "onscript", parser.script);
+                parser.script = "";
+                break;
+              default:
+                error(parser, "Max buffer length exceeded: " + buffers[i]);
+            }
+          }
+          maxActual = Math.max(maxActual, len);
+        }
+        var m = sax.MAX_BUFFER_LENGTH - maxActual;
+        parser.bufferCheckPosition = m + parser.position;
+      }
+      function clearBuffers(parser) {
+        for (var i = 0, l = buffers.length; i < l; i++) {
+          parser[buffers[i]] = "";
+        }
+      }
+      function flushBuffers(parser) {
+        closeText(parser);
+        if (parser.cdata !== "") {
+          emitNode(parser, "oncdata", parser.cdata);
+          parser.cdata = "";
+        }
+        if (parser.script !== "") {
+          emitNode(parser, "onscript", parser.script);
+          parser.script = "";
+        }
+      }
+      SAXParser.prototype = {
+        end: function() {
+          end(this);
+        },
+        write,
+        resume: function() {
+          this.error = null;
+          return this;
+        },
+        close: function() {
+          return this.write(null);
+        },
+        flush: function() {
+          flushBuffers(this);
+        }
+      };
+      var Stream;
+      try {
+        Stream = require("stream").Stream;
+      } catch (ex) {
+        Stream = function() {
+        };
+      }
+      if (!Stream) Stream = function() {
+      };
+      var streamWraps = sax.EVENTS.filter(function(ev) {
+        return ev !== "error" && ev !== "end";
+      });
+      function createStream(strict, opt) {
+        return new SAXStream(strict, opt);
+      }
+      function determineBufferEncoding(data, isEnd) {
+        if (data.length >= 2) {
+          if (data[0] === 255 && data[1] === 254) {
+            return "utf-16le";
+          }
+          if (data[0] === 254 && data[1] === 255) {
+            return "utf-16be";
+          }
+        }
+        if (data.length >= 3 && data[0] === 239 && data[1] === 187 && data[2] === 191) {
+          return "utf8";
+        }
+        if (data.length >= 4) {
+          if (data[0] === 60 && data[1] === 0 && data[2] === 63 && data[3] === 0) {
+            return "utf-16le";
+          }
+          if (data[0] === 0 && data[1] === 60 && data[2] === 0 && data[3] === 63) {
+            return "utf-16be";
+          }
+          return "utf8";
+        }
+        return isEnd ? "utf8" : null;
+      }
+      function SAXStream(strict, opt) {
+        if (!(this instanceof SAXStream)) {
+          return new SAXStream(strict, opt);
+        }
+        Stream.apply(this);
+        this._parser = new SAXParser(strict, opt);
+        this.writable = true;
+        this.readable = true;
+        var me = this;
+        this._parser.onend = function() {
+          me.emit("end");
+        };
+        this._parser.onerror = function(er) {
+          me.emit("error", er);
+          me._parser.error = null;
+        };
+        this._decoder = null;
+        this._decoderBuffer = null;
+        streamWraps.forEach(function(ev) {
+          Object.defineProperty(me, "on" + ev, {
+            get: function() {
+              return me._parser["on" + ev];
+            },
+            set: function(h) {
+              if (!h) {
+                me.removeAllListeners(ev);
+                me._parser["on" + ev] = h;
+                return h;
+              }
+              me.on(ev, h);
+            },
+            enumerable: true,
+            configurable: false
+          });
+        });
+      }
+      SAXStream.prototype = Object.create(Stream.prototype, {
+        constructor: {
+          value: SAXStream
+        }
+      });
+      SAXStream.prototype._decodeBuffer = function(data, isEnd) {
+        if (this._decoderBuffer) {
+          data = Buffer.concat([this._decoderBuffer, data]);
+          this._decoderBuffer = null;
+        }
+        if (!this._decoder) {
+          var encoding = determineBufferEncoding(data, isEnd);
+          if (!encoding) {
+            this._decoderBuffer = data;
+            return "";
+          }
+          this._parser.encoding = encoding;
+          this._decoder = new TextDecoder(encoding);
+        }
+        return this._decoder.decode(data, { stream: !isEnd });
+      };
+      SAXStream.prototype.write = function(data) {
+        if (typeof Buffer === "function" && typeof Buffer.isBuffer === "function" && Buffer.isBuffer(data)) {
+          data = this._decodeBuffer(data, false);
+        } else if (this._decoderBuffer) {
+          var remaining = this._decodeBuffer(Buffer.alloc(0), true);
+          if (remaining) {
+            this._parser.write(remaining);
+            this.emit("data", remaining);
+          }
+        }
+        this._parser.write(data.toString());
+        this.emit("data", data);
+        return true;
+      };
+      SAXStream.prototype.end = function(chunk) {
+        if (chunk && chunk.length) {
+          this.write(chunk);
+        }
+        if (this._decoderBuffer) {
+          var finalChunk = this._decodeBuffer(Buffer.alloc(0), true);
+          if (finalChunk) {
+            this._parser.write(finalChunk);
+            this.emit("data", finalChunk);
+          }
+        } else if (this._decoder) {
+          var remaining = this._decoder.decode();
+          if (remaining) {
+            this._parser.write(remaining);
+            this.emit("data", remaining);
+          }
+        }
+        this._parser.end();
+        return true;
+      };
+      SAXStream.prototype.on = function(ev, handler) {
+        var me = this;
+        if (!me._parser["on" + ev] && streamWraps.indexOf(ev) !== -1) {
+          me._parser["on" + ev] = function() {
+            var args = arguments.length === 1 ? [arguments[0]] : Array.apply(null, arguments);
+            args.splice(0, 0, ev);
+            me.emit.apply(me, args);
+          };
+        }
+        return Stream.prototype.on.call(me, ev, handler);
+      };
+      var CDATAre = /^\[CDATA\[$/i;
+      var DOCTYPEre = /^DOCTYPE$/i;
+      var XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace";
+      var XMLNS_NAMESPACE = "http://www.w3.org/2000/xmlns/";
+      var rootNS = { xml: XML_NAMESPACE, xmlns: XMLNS_NAMESPACE };
+      var nameStart = /[:_A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]/;
+      var nameBody = /[:_A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u00B7\u0300-\u036F\u203F-\u2040.\d-]/;
+      var entityStart = /[#:_A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]/;
+      var entityBody = /[#:_A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u00B7\u0300-\u036F\u203F-\u2040.\d-]/;
+      function isWhitespace(c) {
+        return c === " " || c === "\n" || c === "\r" || c === "	";
+      }
+      function isQuote(c) {
+        return c === '"' || c === "'";
+      }
+      function isAttribEnd(c) {
+        return c === ">" || isWhitespace(c);
+      }
+      function isMatch(regex, c) {
+        return regex.test(c);
+      }
+      function notMatch(regex, c) {
+        return !isMatch(regex, c);
+      }
+      var S = 0;
+      sax.STATE = {
+        BEGIN: S++,
+        // leading byte order mark or whitespace
+        BEGIN_WHITESPACE: S++,
+        // leading whitespace
+        TEXT: S++,
+        // general stuff
+        TEXT_ENTITY: S++,
+        // &amp and such.
+        OPEN_WAKA: S++,
+        // <
+        SGML_DECL: S++,
+        // <!BLARG
+        SGML_DECL_QUOTED: S++,
+        // <!BLARG foo "bar
+        DOCTYPE: S++,
+        // <!DOCTYPE
+        DOCTYPE_QUOTED: S++,
+        // <!DOCTYPE "//blah
+        DOCTYPE_DTD: S++,
+        // <!DOCTYPE "//blah" [ ...
+        DOCTYPE_DTD_QUOTED: S++,
+        // <!DOCTYPE "//blah" [ "foo
+        COMMENT_STARTING: S++,
+        // <!-
+        COMMENT: S++,
+        // <!--
+        COMMENT_ENDING: S++,
+        // <!-- blah -
+        COMMENT_ENDED: S++,
+        // <!-- blah --
+        CDATA: S++,
+        // <![CDATA[ something
+        CDATA_ENDING: S++,
+        // ]
+        CDATA_ENDING_2: S++,
+        // ]]
+        PROC_INST: S++,
+        // <?hi
+        PROC_INST_BODY: S++,
+        // <?hi there
+        PROC_INST_ENDING: S++,
+        // <?hi "there" ?
+        OPEN_TAG: S++,
+        // <strong
+        OPEN_TAG_SLASH: S++,
+        // <strong /
+        ATTRIB: S++,
+        // <a
+        ATTRIB_NAME: S++,
+        // <a foo
+        ATTRIB_NAME_SAW_WHITE: S++,
+        // <a foo _
+        ATTRIB_VALUE: S++,
+        // <a foo=
+        ATTRIB_VALUE_QUOTED: S++,
+        // <a foo="bar
+        ATTRIB_VALUE_CLOSED: S++,
+        // <a foo="bar"
+        ATTRIB_VALUE_UNQUOTED: S++,
+        // <a foo=bar
+        ATTRIB_VALUE_ENTITY_Q: S++,
+        // <foo bar="&quot;"
+        ATTRIB_VALUE_ENTITY_U: S++,
+        // <foo bar=&quot
+        CLOSE_TAG: S++,
+        // </a
+        CLOSE_TAG_SAW_WHITE: S++,
+        // </a   >
+        SCRIPT: S++,
+        // <script> ...
+        SCRIPT_ENDING: S++
+        // <script> ... <
+      };
+      sax.XML_ENTITIES = Object.assign(/* @__PURE__ */ Object.create(null), {
+        amp: "&",
+        gt: ">",
+        lt: "<",
+        quot: '"',
+        apos: "'"
+      });
+      sax.ENTITIES = Object.assign(/* @__PURE__ */ Object.create(null), {
+        amp: "&",
+        gt: ">",
+        lt: "<",
+        quot: '"',
+        apos: "'",
+        AElig: 198,
+        Aacute: 193,
+        Acirc: 194,
+        Agrave: 192,
+        Aring: 197,
+        Atilde: 195,
+        Auml: 196,
+        Ccedil: 199,
+        ETH: 208,
+        Eacute: 201,
+        Ecirc: 202,
+        Egrave: 200,
+        Euml: 203,
+        Iacute: 205,
+        Icirc: 206,
+        Igrave: 204,
+        Iuml: 207,
+        Ntilde: 209,
+        Oacute: 211,
+        Ocirc: 212,
+        Ograve: 210,
+        Oslash: 216,
+        Otilde: 213,
+        Ouml: 214,
+        THORN: 222,
+        Uacute: 218,
+        Ucirc: 219,
+        Ugrave: 217,
+        Uuml: 220,
+        Yacute: 221,
+        aacute: 225,
+        acirc: 226,
+        aelig: 230,
+        agrave: 224,
+        aring: 229,
+        atilde: 227,
+        auml: 228,
+        ccedil: 231,
+        eacute: 233,
+        ecirc: 234,
+        egrave: 232,
+        eth: 240,
+        euml: 235,
+        iacute: 237,
+        icirc: 238,
+        igrave: 236,
+        iuml: 239,
+        ntilde: 241,
+        oacute: 243,
+        ocirc: 244,
+        ograve: 242,
+        oslash: 248,
+        otilde: 245,
+        ouml: 246,
+        szlig: 223,
+        thorn: 254,
+        uacute: 250,
+        ucirc: 251,
+        ugrave: 249,
+        uuml: 252,
+        yacute: 253,
+        yuml: 255,
+        copy: 169,
+        reg: 174,
+        nbsp: 160,
+        iexcl: 161,
+        cent: 162,
+        pound: 163,
+        curren: 164,
+        yen: 165,
+        brvbar: 166,
+        sect: 167,
+        uml: 168,
+        ordf: 170,
+        laquo: 171,
+        not: 172,
+        shy: 173,
+        macr: 175,
+        deg: 176,
+        plusmn: 177,
+        sup1: 185,
+        sup2: 178,
+        sup3: 179,
+        acute: 180,
+        micro: 181,
+        para: 182,
+        middot: 183,
+        cedil: 184,
+        ordm: 186,
+        raquo: 187,
+        frac14: 188,
+        frac12: 189,
+        frac34: 190,
+        iquest: 191,
+        times: 215,
+        divide: 247,
+        OElig: 338,
+        oelig: 339,
+        Scaron: 352,
+        scaron: 353,
+        Yuml: 376,
+        fnof: 402,
+        circ: 710,
+        tilde: 732,
+        Alpha: 913,
+        Beta: 914,
+        Gamma: 915,
+        Delta: 916,
+        Epsilon: 917,
+        Zeta: 918,
+        Eta: 919,
+        Theta: 920,
+        Iota: 921,
+        Kappa: 922,
+        Lambda: 923,
+        Mu: 924,
+        Nu: 925,
+        Xi: 926,
+        Omicron: 927,
+        Pi: 928,
+        Rho: 929,
+        Sigma: 931,
+        Tau: 932,
+        Upsilon: 933,
+        Phi: 934,
+        Chi: 935,
+        Psi: 936,
+        Omega: 937,
+        alpha: 945,
+        beta: 946,
+        gamma: 947,
+        delta: 948,
+        epsilon: 949,
+        zeta: 950,
+        eta: 951,
+        theta: 952,
+        iota: 953,
+        kappa: 954,
+        lambda: 955,
+        mu: 956,
+        nu: 957,
+        xi: 958,
+        omicron: 959,
+        pi: 960,
+        rho: 961,
+        sigmaf: 962,
+        sigma: 963,
+        tau: 964,
+        upsilon: 965,
+        phi: 966,
+        chi: 967,
+        psi: 968,
+        omega: 969,
+        thetasym: 977,
+        upsih: 978,
+        piv: 982,
+        ensp: 8194,
+        emsp: 8195,
+        thinsp: 8201,
+        zwnj: 8204,
+        zwj: 8205,
+        lrm: 8206,
+        rlm: 8207,
+        ndash: 8211,
+        mdash: 8212,
+        lsquo: 8216,
+        rsquo: 8217,
+        sbquo: 8218,
+        ldquo: 8220,
+        rdquo: 8221,
+        bdquo: 8222,
+        dagger: 8224,
+        Dagger: 8225,
+        bull: 8226,
+        hellip: 8230,
+        permil: 8240,
+        prime: 8242,
+        Prime: 8243,
+        lsaquo: 8249,
+        rsaquo: 8250,
+        oline: 8254,
+        frasl: 8260,
+        euro: 8364,
+        image: 8465,
+        weierp: 8472,
+        real: 8476,
+        trade: 8482,
+        alefsym: 8501,
+        larr: 8592,
+        uarr: 8593,
+        rarr: 8594,
+        darr: 8595,
+        harr: 8596,
+        crarr: 8629,
+        lArr: 8656,
+        uArr: 8657,
+        rArr: 8658,
+        dArr: 8659,
+        hArr: 8660,
+        forall: 8704,
+        part: 8706,
+        exist: 8707,
+        empty: 8709,
+        nabla: 8711,
+        isin: 8712,
+        notin: 8713,
+        ni: 8715,
+        prod: 8719,
+        sum: 8721,
+        minus: 8722,
+        lowast: 8727,
+        radic: 8730,
+        prop: 8733,
+        infin: 8734,
+        ang: 8736,
+        and: 8743,
+        or: 8744,
+        cap: 8745,
+        cup: 8746,
+        int: 8747,
+        there4: 8756,
+        sim: 8764,
+        cong: 8773,
+        asymp: 8776,
+        ne: 8800,
+        equiv: 8801,
+        le: 8804,
+        ge: 8805,
+        sub: 8834,
+        sup: 8835,
+        nsub: 8836,
+        sube: 8838,
+        supe: 8839,
+        oplus: 8853,
+        otimes: 8855,
+        perp: 8869,
+        sdot: 8901,
+        lceil: 8968,
+        rceil: 8969,
+        lfloor: 8970,
+        rfloor: 8971,
+        lang: 9001,
+        rang: 9002,
+        loz: 9674,
+        spades: 9824,
+        clubs: 9827,
+        hearts: 9829,
+        diams: 9830
+      });
+      Object.keys(sax.ENTITIES).forEach(function(key) {
+        var e = sax.ENTITIES[key];
+        var s2 = typeof e === "number" ? String.fromCharCode(e) : e;
+        sax.ENTITIES[key] = s2;
+      });
+      for (var s in sax.STATE) {
+        sax.STATE[sax.STATE[s]] = s;
+      }
+      S = sax.STATE;
+      function emit(parser, event, data) {
+        parser[event] && parser[event](data);
+      }
+      function getDeclaredEncoding(body) {
+        var match = body && body.match(/(?:^|\s)encoding\s*=\s*(['"])([^'"]+)\1/i);
+        return match ? match[2] : null;
+      }
+      function normalizeEncodingName(encoding) {
+        if (!encoding) {
+          return null;
+        }
+        return encoding.toLowerCase().replace(/[^a-z0-9]/g, "");
+      }
+      function encodingsMatch(detectedEncoding, declaredEncoding) {
+        const detected = normalizeEncodingName(detectedEncoding);
+        const declared = normalizeEncodingName(declaredEncoding);
+        if (!detected || !declared) {
+          return true;
+        }
+        if (declared === "utf16") {
+          return detected === "utf16le" || detected === "utf16be";
+        }
+        return detected === declared;
+      }
+      function validateXmlDeclarationEncoding(parser, data) {
+        if (!parser.strict || !parser.encoding || !data || data.name !== "xml") {
+          return;
+        }
+        var declaredEncoding = getDeclaredEncoding(data.body);
+        if (declaredEncoding && !encodingsMatch(parser.encoding, declaredEncoding)) {
+          strictFail(
+            parser,
+            "XML declaration encoding " + declaredEncoding + " does not match detected stream encoding " + parser.encoding.toUpperCase()
+          );
+        }
+      }
+      function emitNode(parser, nodeType, data) {
+        if (parser.textNode) closeText(parser);
+        emit(parser, nodeType, data);
+      }
+      function closeText(parser) {
+        parser.textNode = textopts(parser.opt, parser.textNode);
+        if (parser.textNode) emit(parser, "ontext", parser.textNode);
+        parser.textNode = "";
+      }
+      function textopts(opt, text) {
+        if (opt.trim) text = text.trim();
+        if (opt.normalize) text = text.replace(/\s+/g, " ");
+        return text;
+      }
+      function error(parser, er) {
+        closeText(parser);
+        if (parser.trackPosition) {
+          er += "\nLine: " + parser.line + "\nColumn: " + parser.column + "\nChar: " + parser.c;
+        }
+        er = new Error(er);
+        parser.error = er;
+        emit(parser, "onerror", er);
+        return parser;
+      }
+      function end(parser) {
+        if (parser.sawRoot && !parser.closedRoot)
+          strictFail(parser, "Unclosed root tag");
+        if (parser.state !== S.BEGIN && parser.state !== S.BEGIN_WHITESPACE && parser.state !== S.TEXT) {
+          error(parser, "Unexpected end");
+        }
+        closeText(parser);
+        parser.c = "";
+        parser.closed = true;
+        emit(parser, "onend");
+        SAXParser.call(parser, parser.strict, parser.opt);
+        return parser;
+      }
+      function strictFail(parser, message) {
+        if (typeof parser !== "object" || !(parser instanceof SAXParser)) {
+          throw new Error("bad call to strictFail");
+        }
+        if (parser.strict) {
+          error(parser, message);
+        }
+      }
+      function newTag(parser) {
+        if (!parser.strict) parser.tagName = parser.tagName[parser.looseCase]();
+        var parent = parser.tags[parser.tags.length - 1] || parser;
+        var tag = parser.tag = { name: parser.tagName, attributes: {} };
+        if (parser.opt.xmlns) {
+          tag.ns = parent.ns;
+        }
+        parser.attribList.length = 0;
+        emitNode(parser, "onopentagstart", tag);
+      }
+      function qname(name, attribute) {
+        var i = name.indexOf(":");
+        var qualName = i < 0 ? ["", name] : name.split(":");
+        var prefix = qualName[0];
+        var local = qualName[1];
+        if (attribute && name === "xmlns") {
+          prefix = "xmlns";
+          local = "";
+        }
+        return { prefix, local };
+      }
+      function attrib(parser) {
+        if (!parser.strict) {
+          parser.attribName = parser.attribName[parser.looseCase]();
+        }
+        if (parser.attribList.indexOf(parser.attribName) !== -1 || parser.tag.attributes.hasOwnProperty(parser.attribName)) {
+          parser.attribName = parser.attribValue = "";
+          return;
+        }
+        if (parser.opt.xmlns) {
+          var qn = qname(parser.attribName, true);
+          var prefix = qn.prefix;
+          var local = qn.local;
+          if (prefix === "xmlns") {
+            if (local === "xml" && parser.attribValue !== XML_NAMESPACE) {
+              strictFail(
+                parser,
+                "xml: prefix must be bound to " + XML_NAMESPACE + "\nActual: " + parser.attribValue
+              );
+            } else if (local === "xmlns" && parser.attribValue !== XMLNS_NAMESPACE) {
+              strictFail(
+                parser,
+                "xmlns: prefix must be bound to " + XMLNS_NAMESPACE + "\nActual: " + parser.attribValue
+              );
+            } else {
+              var tag = parser.tag;
+              var parent = parser.tags[parser.tags.length - 1] || parser;
+              if (tag.ns === parent.ns) {
+                tag.ns = Object.create(parent.ns);
+              }
+              tag.ns[local] = parser.attribValue;
+            }
+          }
+          parser.attribList.push([parser.attribName, parser.attribValue]);
+        } else {
+          parser.tag.attributes[parser.attribName] = parser.attribValue;
+          emitNode(parser, "onattribute", {
+            name: parser.attribName,
+            value: parser.attribValue
+          });
+        }
+        parser.attribName = parser.attribValue = "";
+      }
+      function openTag(parser, selfClosing) {
+        if (parser.opt.xmlns) {
+          var tag = parser.tag;
+          var qn = qname(parser.tagName);
+          tag.prefix = qn.prefix;
+          tag.local = qn.local;
+          tag.uri = tag.ns[qn.prefix] || "";
+          if (tag.prefix && !tag.uri) {
+            strictFail(
+              parser,
+              "Unbound namespace prefix: " + JSON.stringify(parser.tagName)
+            );
+            tag.uri = qn.prefix;
+          }
+          var parent = parser.tags[parser.tags.length - 1] || parser;
+          if (tag.ns && parent.ns !== tag.ns) {
+            Object.keys(tag.ns).forEach(function(p) {
+              emitNode(parser, "onopennamespace", {
+                prefix: p,
+                uri: tag.ns[p]
+              });
+            });
+          }
+          for (var i = 0, l = parser.attribList.length; i < l; i++) {
+            var nv = parser.attribList[i];
+            var name = nv[0];
+            var value = nv[1];
+            var qualName = qname(name, true);
+            var prefix = qualName.prefix;
+            var local = qualName.local;
+            var uri = prefix === "" ? "" : tag.ns[prefix] || "";
+            var a = {
+              name,
+              value,
+              prefix,
+              local,
+              uri
+            };
+            if (prefix && prefix !== "xmlns" && !uri) {
+              strictFail(
+                parser,
+                "Unbound namespace prefix: " + JSON.stringify(prefix)
+              );
+              a.uri = prefix;
+            }
+            parser.tag.attributes[name] = a;
+            emitNode(parser, "onattribute", a);
+          }
+          parser.attribList.length = 0;
+        }
+        parser.tag.isSelfClosing = !!selfClosing;
+        parser.sawRoot = true;
+        parser.tags.push(parser.tag);
+        emitNode(parser, "onopentag", parser.tag);
+        if (!selfClosing) {
+          if (!parser.noscript && parser.tagName.toLowerCase() === "script") {
+            parser.state = S.SCRIPT;
+          } else {
+            parser.state = S.TEXT;
+          }
+          parser.tag = null;
+          parser.tagName = "";
+        }
+        parser.attribName = parser.attribValue = "";
+        parser.attribList.length = 0;
+      }
+      function closeTag(parser) {
+        if (!parser.tagName) {
+          strictFail(parser, "Weird empty close tag.");
+          parser.textNode += "</>";
+          parser.state = S.TEXT;
+          return;
+        }
+        if (parser.script) {
+          if (parser.tagName !== "script") {
+            parser.script += "</" + parser.tagName + ">";
+            parser.tagName = "";
+            parser.state = S.SCRIPT;
+            return;
+          }
+          emitNode(parser, "onscript", parser.script);
+          parser.script = "";
+        }
+        var t = parser.tags.length;
+        var tagName = parser.tagName;
+        if (!parser.strict) {
+          tagName = tagName[parser.looseCase]();
+        }
+        var closeTo = tagName;
+        while (t--) {
+          var close = parser.tags[t];
+          if (close.name !== closeTo) {
+            strictFail(parser, "Unexpected close tag");
+          } else {
+            break;
+          }
+        }
+        if (t < 0) {
+          strictFail(parser, "Unmatched closing tag: " + parser.tagName);
+          parser.textNode += "</" + parser.tagName + ">";
+          parser.state = S.TEXT;
+          return;
+        }
+        parser.tagName = tagName;
+        var s2 = parser.tags.length;
+        while (s2-- > t) {
+          var tag = parser.tag = parser.tags.pop();
+          parser.tagName = parser.tag.name;
+          emitNode(parser, "onclosetag", parser.tagName);
+          var x = {};
+          for (var i in tag.ns) {
+            x[i] = tag.ns[i];
+          }
+          var parent = parser.tags[parser.tags.length - 1] || parser;
+          if (parser.opt.xmlns && tag.ns !== parent.ns) {
+            Object.keys(tag.ns).forEach(function(p) {
+              var n = tag.ns[p];
+              emitNode(parser, "onclosenamespace", { prefix: p, uri: n });
+            });
+          }
+        }
+        if (t === 0) parser.closedRoot = true;
+        parser.tagName = parser.attribValue = parser.attribName = "";
+        parser.attribList.length = 0;
+        parser.state = S.TEXT;
+      }
+      function parseEntity(parser) {
+        var entity = parser.entity;
+        var entityLC = entity.toLowerCase();
+        var num;
+        var numStr = "";
+        if (parser.ENTITIES[entity]) {
+          return parser.ENTITIES[entity];
+        }
+        if (parser.ENTITIES[entityLC]) {
+          return parser.ENTITIES[entityLC];
+        }
+        entity = entityLC;
+        if (entity.charAt(0) === "#") {
+          if (entity.charAt(1) === "x") {
+            entity = entity.slice(2);
+            num = parseInt(entity, 16);
+            numStr = num.toString(16);
+          } else {
+            entity = entity.slice(1);
+            num = parseInt(entity, 10);
+            numStr = num.toString(10);
+          }
+        }
+        entity = entity.replace(/^0+/, "");
+        if (isNaN(num) || numStr.toLowerCase() !== entity || num < 0 || num > 1114111 || !isXmlChar(num)) {
+          strictFail(parser, "Invalid character entity");
+          return "&" + parser.entity + ";";
+        }
+        return String.fromCodePoint(num);
+      }
+      function isXmlChar(num) {
+        return num === 9 || num === 10 || num === 13 || num >= 32 && num <= 55295 || num >= 57344 && num <= 65533 || num >= 65536 && num <= 1114111;
+      }
+      function beginWhiteSpace(parser, c) {
+        if (c === "<") {
+          parser.state = S.OPEN_WAKA;
+          parser.startTagPosition = parser.position;
+        } else if (!isWhitespace(c)) {
+          strictFail(parser, "Non-whitespace before first tag.");
+          parser.textNode = c;
+          parser.state = S.TEXT;
+        }
+      }
+      function charAt(chunk, i) {
+        var result = "";
+        if (i < chunk.length) {
+          result = chunk.charAt(i);
+        }
+        return result;
+      }
+      function write(chunk) {
+        var parser = this;
+        if (this.error) {
+          throw this.error;
+        }
+        if (parser.closed) {
+          return error(
+            parser,
+            "Cannot write after close. Assign an onready handler."
+          );
+        }
+        if (chunk === null) {
+          return end(parser);
+        }
+        if (typeof chunk === "object") {
+          chunk = chunk.toString();
+        }
+        var i = 0;
+        var c = "";
+        while (true) {
+          c = charAt(chunk, i++);
+          parser.c = c;
+          if (!c) {
+            break;
+          }
+          if (parser.trackPosition) {
+            parser.position++;
+            if (c === "\n") {
+              parser.line++;
+              parser.column = 0;
+            } else {
+              parser.column++;
+            }
+          }
+          switch (parser.state) {
+            case S.BEGIN:
+              parser.state = S.BEGIN_WHITESPACE;
+              if (c === "\uFEFF") {
+                continue;
+              }
+              beginWhiteSpace(parser, c);
+              continue;
+            case S.BEGIN_WHITESPACE:
+              beginWhiteSpace(parser, c);
+              continue;
+            case S.TEXT:
+              if (parser.sawRoot && !parser.closedRoot) {
+                var starti = i - 1;
+                while (c && c !== "<" && c !== "&") {
+                  c = charAt(chunk, i++);
+                  if (c && parser.trackPosition) {
+                    parser.position++;
+                    if (c === "\n") {
+                      parser.line++;
+                      parser.column = 0;
+                    } else {
+                      parser.column++;
+                    }
+                  }
+                }
+                parser.textNode += chunk.substring(starti, i - 1);
+              }
+              if (c === "<" && !(parser.sawRoot && parser.closedRoot && !parser.strict)) {
+                parser.state = S.OPEN_WAKA;
+                parser.startTagPosition = parser.position;
+              } else {
+                if (!isWhitespace(c) && (!parser.sawRoot || parser.closedRoot)) {
+                  strictFail(parser, "Text data outside of root node.");
+                }
+                if (c === "&") {
+                  parser.state = S.TEXT_ENTITY;
+                } else {
+                  parser.textNode += c;
+                }
+              }
+              continue;
+            case S.SCRIPT:
+              if (c === "<") {
+                parser.state = S.SCRIPT_ENDING;
+              } else {
+                parser.script += c;
+              }
+              continue;
+            case S.SCRIPT_ENDING:
+              if (c === "/") {
+                parser.state = S.CLOSE_TAG;
+              } else {
+                parser.script += "<" + c;
+                parser.state = S.SCRIPT;
+              }
+              continue;
+            case S.OPEN_WAKA:
+              if (c === "!") {
+                parser.state = S.SGML_DECL;
+                parser.sgmlDecl = "";
+              } else if (isWhitespace(c)) {
+              } else if (isMatch(nameStart, c)) {
+                parser.state = S.OPEN_TAG;
+                parser.tagName = c;
+              } else if (c === "/") {
+                parser.state = S.CLOSE_TAG;
+                parser.tagName = "";
+              } else if (c === "?") {
+                parser.state = S.PROC_INST;
+                parser.procInstName = parser.procInstBody = "";
+              } else {
+                strictFail(parser, "Unencoded <");
+                if (parser.startTagPosition + 1 < parser.position) {
+                  var pad = parser.position - parser.startTagPosition;
+                  c = new Array(pad).join(" ") + c;
+                }
+                parser.textNode += "<" + c;
+                parser.state = S.TEXT;
+              }
+              continue;
+            case S.SGML_DECL:
+              if (parser.sgmlDecl + c === "--") {
+                parser.state = S.COMMENT;
+                parser.comment = "";
+                parser.sgmlDecl = "";
+                continue;
+              }
+              if (parser.doctype && parser.doctype !== true && parser.sgmlDecl) {
+                parser.state = S.DOCTYPE_DTD;
+                parser.doctype += "<!" + parser.sgmlDecl + c;
+                parser.sgmlDecl = "";
+              } else if (CDATAre.test(parser.sgmlDecl + c)) {
+                emitNode(parser, "onopencdata");
+                parser.state = S.CDATA;
+                parser.sgmlDecl = "";
+                parser.cdata = "";
+              } else if (DOCTYPEre.test(parser.sgmlDecl + c)) {
+                parser.state = S.DOCTYPE;
+                if (parser.doctype || parser.sawRoot) {
+                  strictFail(
+                    parser,
+                    "Inappropriately located doctype declaration"
+                  );
+                }
+                parser.doctype = "";
+                parser.sgmlDecl = "";
+              } else if (c === ">") {
+                emitNode(parser, "onsgmldeclaration", parser.sgmlDecl);
+                parser.sgmlDecl = "";
+                parser.state = S.TEXT;
+              } else if (isQuote(c)) {
+                parser.state = S.SGML_DECL_QUOTED;
+                parser.sgmlDecl += c;
+              } else {
+                parser.sgmlDecl += c;
+              }
+              continue;
+            case S.SGML_DECL_QUOTED:
+              if (c === parser.q) {
+                parser.state = S.SGML_DECL;
+                parser.q = "";
+              }
+              parser.sgmlDecl += c;
+              continue;
+            case S.DOCTYPE:
+              if (c === ">") {
+                parser.state = S.TEXT;
+                emitNode(parser, "ondoctype", parser.doctype);
+                parser.doctype = true;
+              } else {
+                parser.doctype += c;
+                if (c === "[") {
+                  parser.state = S.DOCTYPE_DTD;
+                } else if (isQuote(c)) {
+                  parser.state = S.DOCTYPE_QUOTED;
+                  parser.q = c;
+                }
+              }
+              continue;
+            case S.DOCTYPE_QUOTED:
+              parser.doctype += c;
+              if (c === parser.q) {
+                parser.q = "";
+                parser.state = S.DOCTYPE;
+              }
+              continue;
+            case S.DOCTYPE_DTD:
+              if (c === "]") {
+                parser.doctype += c;
+                parser.state = S.DOCTYPE;
+              } else if (c === "<") {
+                parser.state = S.OPEN_WAKA;
+                parser.startTagPosition = parser.position;
+              } else if (isQuote(c)) {
+                parser.doctype += c;
+                parser.state = S.DOCTYPE_DTD_QUOTED;
+                parser.q = c;
+              } else {
+                parser.doctype += c;
+              }
+              continue;
+            case S.DOCTYPE_DTD_QUOTED:
+              parser.doctype += c;
+              if (c === parser.q) {
+                parser.state = S.DOCTYPE_DTD;
+                parser.q = "";
+              }
+              continue;
+            case S.COMMENT:
+              if (c === "-") {
+                parser.state = S.COMMENT_ENDING;
+              } else {
+                parser.comment += c;
+              }
+              continue;
+            case S.COMMENT_ENDING:
+              if (c === "-") {
+                parser.state = S.COMMENT_ENDED;
+                parser.comment = textopts(parser.opt, parser.comment);
+                if (parser.comment) {
+                  emitNode(parser, "oncomment", parser.comment);
+                }
+                parser.comment = "";
+              } else {
+                parser.comment += "-" + c;
+                parser.state = S.COMMENT;
+              }
+              continue;
+            case S.COMMENT_ENDED:
+              if (c !== ">") {
+                strictFail(parser, "Malformed comment");
+                parser.comment += "--" + c;
+                parser.state = S.COMMENT;
+              } else if (parser.doctype && parser.doctype !== true) {
+                parser.state = S.DOCTYPE_DTD;
+              } else {
+                parser.state = S.TEXT;
+              }
+              continue;
+            case S.CDATA:
+              var starti = i - 1;
+              while (c && c !== "]") {
+                c = charAt(chunk, i++);
+                if (c && parser.trackPosition) {
+                  parser.position++;
+                  if (c === "\n") {
+                    parser.line++;
+                    parser.column = 0;
+                  } else {
+                    parser.column++;
+                  }
+                }
+              }
+              parser.cdata += chunk.substring(starti, i - 1);
+              if (c === "]") {
+                parser.state = S.CDATA_ENDING;
+              }
+              continue;
+            case S.CDATA_ENDING:
+              if (c === "]") {
+                parser.state = S.CDATA_ENDING_2;
+              } else {
+                parser.cdata += "]" + c;
+                parser.state = S.CDATA;
+              }
+              continue;
+            case S.CDATA_ENDING_2:
+              if (c === ">") {
+                if (parser.cdata) {
+                  emitNode(parser, "oncdata", parser.cdata);
+                }
+                emitNode(parser, "onclosecdata");
+                parser.cdata = "";
+                parser.state = S.TEXT;
+              } else if (c === "]") {
+                parser.cdata += "]";
+              } else {
+                parser.cdata += "]]" + c;
+                parser.state = S.CDATA;
+              }
+              continue;
+            case S.PROC_INST:
+              if (c === "?") {
+                parser.state = S.PROC_INST_ENDING;
+              } else if (isWhitespace(c)) {
+                parser.state = S.PROC_INST_BODY;
+              } else {
+                parser.procInstName += c;
+              }
+              continue;
+            case S.PROC_INST_BODY:
+              if (!parser.procInstBody && isWhitespace(c)) {
+                continue;
+              } else if (c === "?") {
+                parser.state = S.PROC_INST_ENDING;
+              } else {
+                parser.procInstBody += c;
+              }
+              continue;
+            case S.PROC_INST_ENDING:
+              if (c === ">") {
+                const procInstEndData = {
+                  name: parser.procInstName,
+                  body: parser.procInstBody
+                };
+                validateXmlDeclarationEncoding(parser, procInstEndData);
+                emitNode(parser, "onprocessinginstruction", procInstEndData);
+                parser.procInstName = parser.procInstBody = "";
+                parser.state = S.TEXT;
+              } else {
+                parser.procInstBody += "?" + c;
+                parser.state = S.PROC_INST_BODY;
+              }
+              continue;
+            case S.OPEN_TAG:
+              if (isMatch(nameBody, c)) {
+                parser.tagName += c;
+              } else {
+                newTag(parser);
+                if (c === ">") {
+                  openTag(parser);
+                } else if (c === "/") {
+                  parser.state = S.OPEN_TAG_SLASH;
+                } else {
+                  if (!isWhitespace(c)) {
+                    strictFail(parser, "Invalid character in tag name");
+                  }
+                  parser.state = S.ATTRIB;
+                }
+              }
+              continue;
+            case S.OPEN_TAG_SLASH:
+              if (c === ">") {
+                openTag(parser, true);
+                closeTag(parser);
+              } else {
+                strictFail(
+                  parser,
+                  "Forward-slash in opening tag not followed by >"
+                );
+                parser.state = S.ATTRIB;
+              }
+              continue;
+            case S.ATTRIB:
+              if (isWhitespace(c)) {
+                continue;
+              } else if (c === ">") {
+                openTag(parser);
+              } else if (c === "/") {
+                parser.state = S.OPEN_TAG_SLASH;
+              } else if (isMatch(nameStart, c)) {
+                parser.attribName = c;
+                parser.attribValue = "";
+                parser.state = S.ATTRIB_NAME;
+              } else {
+                strictFail(parser, "Invalid attribute name");
+              }
+              continue;
+            case S.ATTRIB_NAME:
+              if (c === "=") {
+                parser.state = S.ATTRIB_VALUE;
+              } else if (c === ">") {
+                strictFail(parser, "Attribute without value");
+                parser.attribValue = parser.attribName;
+                attrib(parser);
+                openTag(parser);
+              } else if (isWhitespace(c)) {
+                parser.state = S.ATTRIB_NAME_SAW_WHITE;
+              } else if (isMatch(nameBody, c)) {
+                parser.attribName += c;
+              } else {
+                strictFail(parser, "Invalid attribute name");
+              }
+              continue;
+            case S.ATTRIB_NAME_SAW_WHITE:
+              if (c === "=") {
+                parser.state = S.ATTRIB_VALUE;
+              } else if (isWhitespace(c)) {
+                continue;
+              } else {
+                strictFail(parser, "Attribute without value");
+                parser.tag.attributes[parser.attribName] = "";
+                parser.attribValue = "";
+                emitNode(parser, "onattribute", {
+                  name: parser.attribName,
+                  value: ""
+                });
+                parser.attribName = "";
+                if (c === ">") {
+                  openTag(parser);
+                } else if (isMatch(nameStart, c)) {
+                  parser.attribName = c;
+                  parser.state = S.ATTRIB_NAME;
+                } else {
+                  strictFail(parser, "Invalid attribute name");
+                  parser.state = S.ATTRIB;
+                }
+              }
+              continue;
+            case S.ATTRIB_VALUE:
+              if (isWhitespace(c)) {
+                continue;
+              } else if (isQuote(c)) {
+                parser.q = c;
+                parser.state = S.ATTRIB_VALUE_QUOTED;
+              } else {
+                if (!parser.opt.unquotedAttributeValues) {
+                  error(parser, "Unquoted attribute value");
+                }
+                parser.state = S.ATTRIB_VALUE_UNQUOTED;
+                parser.attribValue = c;
+              }
+              continue;
+            case S.ATTRIB_VALUE_QUOTED:
+              if (c !== parser.q) {
+                if (c === "&") {
+                  parser.state = S.ATTRIB_VALUE_ENTITY_Q;
+                } else {
+                  parser.attribValue += c;
+                }
+                continue;
+              }
+              attrib(parser);
+              parser.q = "";
+              parser.state = S.ATTRIB_VALUE_CLOSED;
+              continue;
+            case S.ATTRIB_VALUE_CLOSED:
+              if (isWhitespace(c)) {
+                parser.state = S.ATTRIB;
+              } else if (c === ">") {
+                openTag(parser);
+              } else if (c === "/") {
+                parser.state = S.OPEN_TAG_SLASH;
+              } else if (isMatch(nameStart, c)) {
+                strictFail(parser, "No whitespace between attributes");
+                parser.attribName = c;
+                parser.attribValue = "";
+                parser.state = S.ATTRIB_NAME;
+              } else {
+                strictFail(parser, "Invalid attribute name");
+              }
+              continue;
+            case S.ATTRIB_VALUE_UNQUOTED:
+              if (!isAttribEnd(c)) {
+                if (c === "&") {
+                  parser.state = S.ATTRIB_VALUE_ENTITY_U;
+                } else {
+                  parser.attribValue += c;
+                }
+                continue;
+              }
+              attrib(parser);
+              if (c === ">") {
+                openTag(parser);
+              } else {
+                parser.state = S.ATTRIB;
+              }
+              continue;
+            case S.CLOSE_TAG:
+              if (!parser.tagName) {
+                if (isWhitespace(c)) {
+                  continue;
+                } else if (notMatch(nameStart, c)) {
+                  if (parser.script) {
+                    parser.script += "</" + c;
+                    parser.state = S.SCRIPT;
+                  } else {
+                    strictFail(parser, "Invalid tagname in closing tag.");
+                  }
+                } else {
+                  parser.tagName = c;
+                }
+              } else if (c === ">") {
+                closeTag(parser);
+              } else if (isMatch(nameBody, c)) {
+                parser.tagName += c;
+              } else if (parser.script) {
+                parser.script += "</" + parser.tagName + c;
+                parser.tagName = "";
+                parser.state = S.SCRIPT;
+              } else {
+                if (!isWhitespace(c)) {
+                  strictFail(parser, "Invalid tagname in closing tag");
+                }
+                parser.state = S.CLOSE_TAG_SAW_WHITE;
+              }
+              continue;
+            case S.CLOSE_TAG_SAW_WHITE:
+              if (isWhitespace(c)) {
+                continue;
+              }
+              if (c === ">") {
+                closeTag(parser);
+              } else {
+                strictFail(parser, "Invalid characters in closing tag");
+              }
+              continue;
+            case S.TEXT_ENTITY:
+            case S.ATTRIB_VALUE_ENTITY_Q:
+            case S.ATTRIB_VALUE_ENTITY_U:
+              var returnState;
+              var buffer;
+              switch (parser.state) {
+                case S.TEXT_ENTITY:
+                  returnState = S.TEXT;
+                  buffer = "textNode";
+                  break;
+                case S.ATTRIB_VALUE_ENTITY_Q:
+                  returnState = S.ATTRIB_VALUE_QUOTED;
+                  buffer = "attribValue";
+                  break;
+                case S.ATTRIB_VALUE_ENTITY_U:
+                  returnState = S.ATTRIB_VALUE_UNQUOTED;
+                  buffer = "attribValue";
+                  break;
+              }
+              if (c === ";") {
+                var parsedEntity = parseEntity(parser);
+                if (parser.opt.unparsedEntities && !Object.values(sax.XML_ENTITIES).includes(parsedEntity)) {
+                  if ((parser.entityCount += 1) > parser.opt.maxEntityCount) {
+                    error(
+                      parser,
+                      "Parsed entity count exceeds max entity count"
+                    );
+                  }
+                  if ((parser.entityDepth += 1) > parser.opt.maxEntityDepth) {
+                    error(
+                      parser,
+                      "Parsed entity depth exceeds max entity depth"
+                    );
+                  }
+                  parser.entity = "";
+                  parser.state = returnState;
+                  parser.write(parsedEntity);
+                  parser.entityDepth -= 1;
+                } else {
+                  parser[buffer] += parsedEntity;
+                  parser.entity = "";
+                  parser.state = returnState;
+                }
+              } else if (isMatch(parser.entity.length ? entityBody : entityStart, c)) {
+                parser.entity += c;
+              } else {
+                strictFail(parser, "Invalid character in entity name");
+                parser[buffer] += "&" + parser.entity + c;
+                parser.entity = "";
+                parser.state = returnState;
+              }
+              continue;
+            default: {
+              throw new Error(parser, "Unknown state: " + parser.state);
+            }
+          }
+        }
+        if (parser.position >= parser.bufferCheckPosition) {
+          checkBufferLength(parser);
+        }
+        return parser;
+      }
+      /*! http://mths.be/fromcodepoint v0.1.0 by @mathias */
+      if (!String.fromCodePoint) {
+        ;
+        (function() {
+          var stringFromCharCode = String.fromCharCode;
+          var floor = Math.floor;
+          var fromCodePoint = function() {
+            var MAX_SIZE = 16384;
+            var codeUnits = [];
+            var highSurrogate;
+            var lowSurrogate;
+            var index = -1;
+            var length = arguments.length;
+            if (!length) {
+              return "";
+            }
+            var result = "";
+            while (++index < length) {
+              var codePoint = Number(arguments[index]);
+              if (!isFinite(codePoint) || // `NaN`, `+Infinity`, or `-Infinity`
+              codePoint < 0 || // not a valid Unicode code point
+              codePoint > 1114111 || // not a valid Unicode code point
+              floor(codePoint) !== codePoint) {
+                throw RangeError("Invalid code point: " + codePoint);
+              }
+              if (codePoint <= 65535) {
+                codeUnits.push(codePoint);
+              } else {
+                codePoint -= 65536;
+                highSurrogate = (codePoint >> 10) + 55296;
+                lowSurrogate = codePoint % 1024 + 56320;
+                codeUnits.push(highSurrogate, lowSurrogate);
+              }
+              if (index + 1 === length || codeUnits.length > MAX_SIZE) {
+                result += stringFromCharCode.apply(null, codeUnits);
+                codeUnits.length = 0;
+              }
+            }
+            return result;
+          };
+          if (Object.defineProperty) {
+            Object.defineProperty(String, "fromCodePoint", {
+              value: fromCodePoint,
+              configurable: true,
+              writable: true
+            });
+          } else {
+            String.fromCodePoint = fromCodePoint;
+          }
+        })();
+      }
+    })(typeof exports2 === "undefined" ? exports2.sax = {} : exports2);
+  }
+});
+
+// node_modules/xml2js/lib/bom.js
+var require_bom = __commonJS({
+  "node_modules/xml2js/lib/bom.js"(exports2) {
+    (function() {
+      "use strict";
+      exports2.stripBOM = function(str) {
+        if (str[0] === "\uFEFF") {
+          return str.substring(1);
+        } else {
+          return str;
+        }
+      };
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/lib/processors.js
+var require_processors = __commonJS({
+  "node_modules/xml2js/lib/processors.js"(exports2) {
+    (function() {
+      "use strict";
+      var prefixMatch;
+      prefixMatch = new RegExp(/(?!xmlns)^.*:/);
+      exports2.normalize = function(str) {
+        return str.toLowerCase();
+      };
+      exports2.firstCharLowerCase = function(str) {
+        return str.charAt(0).toLowerCase() + str.slice(1);
+      };
+      exports2.stripPrefix = function(str) {
+        return str.replace(prefixMatch, "");
+      };
+      exports2.parseNumbers = function(str) {
+        if (!isNaN(str)) {
+          str = str % 1 === 0 ? parseInt(str, 10) : parseFloat(str);
+        }
+        return str;
+      };
+      exports2.parseBooleans = function(str) {
+        if (/^(?:true|false)$/i.test(str)) {
+          str = str.toLowerCase() === "true";
+        }
+        return str;
+      };
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/lib/parser.js
+var require_parser = __commonJS({
+  "node_modules/xml2js/lib/parser.js"(exports2) {
+    (function() {
+      "use strict";
+      var bom, defaults, defineProperty, events, isEmpty, processItem, processors, sax, setImmediate2, bind = function(fn, me) {
+        return function() {
+          return fn.apply(me, arguments);
+        };
+      }, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      sax = require_sax();
+      events = require("events");
+      bom = require_bom();
+      processors = require_processors();
+      setImmediate2 = require("timers").setImmediate;
+      defaults = require_defaults().defaults;
+      isEmpty = function(thing) {
+        return typeof thing === "object" && thing != null && Object.keys(thing).length === 0;
+      };
+      processItem = function(processors2, item, key) {
+        var i, len, process2;
+        for (i = 0, len = processors2.length; i < len; i++) {
+          process2 = processors2[i];
+          item = process2(item, key);
+        }
+        return item;
+      };
+      defineProperty = function(obj, key, value) {
+        var descriptor;
+        descriptor = /* @__PURE__ */ Object.create(null);
+        descriptor.value = value;
+        descriptor.writable = true;
+        descriptor.enumerable = true;
+        descriptor.configurable = true;
+        return Object.defineProperty(obj, key, descriptor);
+      };
+      exports2.Parser = (function(superClass) {
+        extend(Parser, superClass);
+        function Parser(opts) {
+          this.parseStringPromise = bind(this.parseStringPromise, this);
+          this.parseString = bind(this.parseString, this);
+          this.reset = bind(this.reset, this);
+          this.assignOrPush = bind(this.assignOrPush, this);
+          this.processAsync = bind(this.processAsync, this);
+          var key, ref, value;
+          if (!(this instanceof exports2.Parser)) {
+            return new exports2.Parser(opts);
+          }
+          this.options = {};
+          ref = defaults["0.2"];
+          for (key in ref) {
+            if (!hasProp.call(ref, key)) continue;
+            value = ref[key];
+            this.options[key] = value;
+          }
+          for (key in opts) {
+            if (!hasProp.call(opts, key)) continue;
+            value = opts[key];
+            this.options[key] = value;
+          }
+          if (this.options.xmlns) {
+            this.options.xmlnskey = this.options.attrkey + "ns";
+          }
+          if (this.options.normalizeTags) {
+            if (!this.options.tagNameProcessors) {
+              this.options.tagNameProcessors = [];
+            }
+            this.options.tagNameProcessors.unshift(processors.normalize);
+          }
+          this.reset();
+        }
+        Parser.prototype.processAsync = function() {
+          var chunk, err;
+          try {
+            if (this.remaining.length <= this.options.chunkSize) {
+              chunk = this.remaining;
+              this.remaining = "";
+              this.saxParser = this.saxParser.write(chunk);
+              return this.saxParser.close();
+            } else {
+              chunk = this.remaining.substr(0, this.options.chunkSize);
+              this.remaining = this.remaining.substr(this.options.chunkSize, this.remaining.length);
+              this.saxParser = this.saxParser.write(chunk);
+              return setImmediate2(this.processAsync);
+            }
+          } catch (error1) {
+            err = error1;
+            if (!this.saxParser.errThrown) {
+              this.saxParser.errThrown = true;
+              return this.emit(err);
+            }
+          }
+        };
+        Parser.prototype.assignOrPush = function(obj, key, newValue) {
+          if (!(key in obj)) {
+            if (!this.options.explicitArray) {
+              return defineProperty(obj, key, newValue);
+            } else {
+              return defineProperty(obj, key, [newValue]);
+            }
+          } else {
+            if (!(obj[key] instanceof Array)) {
+              defineProperty(obj, key, [obj[key]]);
+            }
+            return obj[key].push(newValue);
+          }
+        };
+        Parser.prototype.reset = function() {
+          var attrkey, charkey, ontext, stack;
+          this.removeAllListeners();
+          this.saxParser = sax.parser(this.options.strict, {
+            trim: false,
+            normalize: false,
+            xmlns: this.options.xmlns
+          });
+          this.saxParser.errThrown = false;
+          this.saxParser.onerror = /* @__PURE__ */ (function(_this) {
+            return function(error) {
+              _this.saxParser.resume();
+              if (!_this.saxParser.errThrown) {
+                _this.saxParser.errThrown = true;
+                return _this.emit("error", error);
+              }
+            };
+          })(this);
+          this.saxParser.onend = /* @__PURE__ */ (function(_this) {
+            return function() {
+              if (!_this.saxParser.ended) {
+                _this.saxParser.ended = true;
+                return _this.emit("end", _this.resultObject);
+              }
+            };
+          })(this);
+          this.saxParser.ended = false;
+          this.EXPLICIT_CHARKEY = this.options.explicitCharkey;
+          this.resultObject = null;
+          stack = [];
+          attrkey = this.options.attrkey;
+          charkey = this.options.charkey;
+          this.saxParser.onopentag = /* @__PURE__ */ (function(_this) {
+            return function(node) {
+              var key, newValue, obj, processedKey, ref;
+              obj = {};
+              obj[charkey] = "";
+              if (!_this.options.ignoreAttrs) {
+                ref = node.attributes;
+                for (key in ref) {
+                  if (!hasProp.call(ref, key)) continue;
+                  if (!(attrkey in obj) && !_this.options.mergeAttrs) {
+                    obj[attrkey] = {};
+                  }
+                  newValue = _this.options.attrValueProcessors ? processItem(_this.options.attrValueProcessors, node.attributes[key], key) : node.attributes[key];
+                  processedKey = _this.options.attrNameProcessors ? processItem(_this.options.attrNameProcessors, key) : key;
+                  if (_this.options.mergeAttrs) {
+                    _this.assignOrPush(obj, processedKey, newValue);
+                  } else {
+                    defineProperty(obj[attrkey], processedKey, newValue);
+                  }
+                }
+              }
+              obj["#name"] = _this.options.tagNameProcessors ? processItem(_this.options.tagNameProcessors, node.name) : node.name;
+              if (_this.options.xmlns) {
+                obj[_this.options.xmlnskey] = {
+                  uri: node.uri,
+                  local: node.local
+                };
+              }
+              return stack.push(obj);
+            };
+          })(this);
+          this.saxParser.onclosetag = /* @__PURE__ */ (function(_this) {
+            return function() {
+              var cdata, emptyStr, key, node, nodeName, obj, objClone, old, s, xpath;
+              obj = stack.pop();
+              nodeName = obj["#name"];
+              if (!_this.options.explicitChildren || !_this.options.preserveChildrenOrder) {
+                delete obj["#name"];
+              }
+              if (obj.cdata === true) {
+                cdata = obj.cdata;
+                delete obj.cdata;
+              }
+              s = stack[stack.length - 1];
+              if (obj[charkey].match(/^\s*$/) && !cdata) {
+                emptyStr = obj[charkey];
+                delete obj[charkey];
+              } else {
+                if (_this.options.trim) {
+                  obj[charkey] = obj[charkey].trim();
+                }
+                if (_this.options.normalize) {
+                  obj[charkey] = obj[charkey].replace(/\s{2,}/g, " ").trim();
+                }
+                obj[charkey] = _this.options.valueProcessors ? processItem(_this.options.valueProcessors, obj[charkey], nodeName) : obj[charkey];
+                if (Object.keys(obj).length === 1 && charkey in obj && !_this.EXPLICIT_CHARKEY) {
+                  obj = obj[charkey];
+                }
+              }
+              if (isEmpty(obj)) {
+                if (typeof _this.options.emptyTag === "function") {
+                  obj = _this.options.emptyTag();
+                } else {
+                  obj = _this.options.emptyTag !== "" ? _this.options.emptyTag : emptyStr;
+                }
+              }
+              if (_this.options.validator != null) {
+                xpath = "/" + (function() {
+                  var i, len, results;
+                  results = [];
+                  for (i = 0, len = stack.length; i < len; i++) {
+                    node = stack[i];
+                    results.push(node["#name"]);
+                  }
+                  return results;
+                })().concat(nodeName).join("/");
+                (function() {
+                  var err;
+                  try {
+                    return obj = _this.options.validator(xpath, s && s[nodeName], obj);
+                  } catch (error1) {
+                    err = error1;
+                    return _this.emit("error", err);
+                  }
+                })();
+              }
+              if (_this.options.explicitChildren && !_this.options.mergeAttrs && typeof obj === "object") {
+                if (!_this.options.preserveChildrenOrder) {
+                  node = {};
+                  if (_this.options.attrkey in obj) {
+                    node[_this.options.attrkey] = obj[_this.options.attrkey];
+                    delete obj[_this.options.attrkey];
+                  }
+                  if (!_this.options.charsAsChildren && _this.options.charkey in obj) {
+                    node[_this.options.charkey] = obj[_this.options.charkey];
+                    delete obj[_this.options.charkey];
+                  }
+                  if (Object.getOwnPropertyNames(obj).length > 0) {
+                    node[_this.options.childkey] = obj;
+                  }
+                  obj = node;
+                } else if (s) {
+                  s[_this.options.childkey] = s[_this.options.childkey] || [];
+                  objClone = {};
+                  for (key in obj) {
+                    if (!hasProp.call(obj, key)) continue;
+                    defineProperty(objClone, key, obj[key]);
+                  }
+                  s[_this.options.childkey].push(objClone);
+                  delete obj["#name"];
+                  if (Object.keys(obj).length === 1 && charkey in obj && !_this.EXPLICIT_CHARKEY) {
+                    obj = obj[charkey];
+                  }
+                }
+              }
+              if (stack.length > 0) {
+                return _this.assignOrPush(s, nodeName, obj);
+              } else {
+                if (_this.options.explicitRoot) {
+                  old = obj;
+                  obj = {};
+                  defineProperty(obj, nodeName, old);
+                }
+                _this.resultObject = obj;
+                _this.saxParser.ended = true;
+                return _this.emit("end", _this.resultObject);
+              }
+            };
+          })(this);
+          ontext = /* @__PURE__ */ (function(_this) {
+            return function(text) {
+              var charChild, s;
+              s = stack[stack.length - 1];
+              if (s) {
+                s[charkey] += text;
+                if (_this.options.explicitChildren && _this.options.preserveChildrenOrder && _this.options.charsAsChildren && (_this.options.includeWhiteChars || text.replace(/\\n/g, "").trim() !== "")) {
+                  s[_this.options.childkey] = s[_this.options.childkey] || [];
+                  charChild = {
+                    "#name": "__text__"
+                  };
+                  charChild[charkey] = text;
+                  if (_this.options.normalize) {
+                    charChild[charkey] = charChild[charkey].replace(/\s{2,}/g, " ").trim();
+                  }
+                  s[_this.options.childkey].push(charChild);
+                }
+                return s;
+              }
+            };
+          })(this);
+          this.saxParser.ontext = ontext;
+          return this.saxParser.oncdata = /* @__PURE__ */ (function(_this) {
+            return function(text) {
+              var s;
+              s = ontext(text);
+              if (s) {
+                return s.cdata = true;
+              }
+            };
+          })(this);
+        };
+        Parser.prototype.parseString = function(str, cb) {
+          var err;
+          if (cb != null && typeof cb === "function") {
+            this.on("end", function(result) {
+              this.reset();
+              return cb(null, result);
+            });
+            this.on("error", function(err2) {
+              this.reset();
+              return cb(err2);
+            });
+          }
+          try {
+            str = str.toString();
+            if (str.trim() === "") {
+              this.emit("end", null);
+              return true;
+            }
+            str = bom.stripBOM(str);
+            if (this.options.async) {
+              this.remaining = str;
+              setImmediate2(this.processAsync);
+              return this.saxParser;
+            }
+            return this.saxParser.write(str).close();
+          } catch (error1) {
+            err = error1;
+            if (!(this.saxParser.errThrown || this.saxParser.ended)) {
+              this.emit("error", err);
+              return this.saxParser.errThrown = true;
+            } else if (this.saxParser.ended) {
+              throw err;
+            }
+          }
+        };
+        Parser.prototype.parseStringPromise = function(str) {
+          return new Promise(/* @__PURE__ */ (function(_this) {
+            return function(resolve, reject) {
+              return _this.parseString(str, function(err, value) {
+                if (err) {
+                  return reject(err);
+                } else {
+                  return resolve(value);
+                }
+              });
+            };
+          })(this));
+        };
+        return Parser;
+      })(events);
+      exports2.parseString = function(str, a, b) {
+        var cb, options, parser;
+        if (b != null) {
+          if (typeof b === "function") {
+            cb = b;
+          }
+          if (typeof a === "object") {
+            options = a;
+          }
+        } else {
+          if (typeof a === "function") {
+            cb = a;
+          }
+          options = {};
+        }
+        parser = new exports2.Parser(options);
+        return parser.parseString(str, cb);
+      };
+      exports2.parseStringPromise = function(str, a) {
+        var options, parser;
+        if (typeof a === "object") {
+          options = a;
+        }
+        parser = new exports2.Parser(options);
+        return parser.parseStringPromise(str);
+      };
+    }).call(exports2);
+  }
+});
+
+// node_modules/xml2js/lib/xml2js.js
+var require_xml2js = __commonJS({
+  "node_modules/xml2js/lib/xml2js.js"(exports2) {
+    (function() {
+      "use strict";
+      var builder, defaults, parser, processors, extend = function(child, parent) {
+        for (var key in parent) {
+          if (hasProp.call(parent, key)) child[key] = parent[key];
+        }
+        function ctor() {
+          this.constructor = child;
+        }
+        ctor.prototype = parent.prototype;
+        child.prototype = new ctor();
+        child.__super__ = parent.prototype;
+        return child;
+      }, hasProp = {}.hasOwnProperty;
+      defaults = require_defaults();
+      builder = require_builder();
+      parser = require_parser();
+      processors = require_processors();
+      exports2.defaults = defaults.defaults;
+      exports2.processors = processors;
+      exports2.ValidationError = (function(superClass) {
+        extend(ValidationError, superClass);
+        function ValidationError(message) {
+          this.message = message;
+        }
+        return ValidationError;
+      })(Error);
+      exports2.Builder = builder.Builder;
+      exports2.Parser = parser.Parser;
+      exports2.parseString = parser.parseString;
+      exports2.parseStringPromise = parser.parseStringPromise;
+    }).call(exports2);
+  }
+});
+
+// node_modules/officecrypto-tool/src/util/xml.js
+var require_xml = __commonJS({
+  "node_modules/officecrypto-tool/src/util/xml.js"(exports2) {
+    "use strict";
+    var xml2js = require_xml2js();
+    exports2.getAgileEncInfo = async function getAgileEncInfo(xml) {
+      const parser = new xml2js.Parser({ trim: true, explicitArray: false, mergeAttrs: true });
+      const result = await parser.parseStringPromise(xml);
+      return result.encryption;
+    };
+    exports2.buildAgileEncInfoXml = function buildAgileEncInfoXml(encryptionInfo) {
+      const builder = new xml2js.Builder();
+      const xml = builder.buildObject({
+        encryption: {
+          $: {
+            "xmlns": "http://schemas.microsoft.com/office/2006/encryption",
+            "xmlns:p": "http://schemas.microsoft.com/office/2006/keyEncryptor/password",
+            "xmlns:c": "http://schemas.microsoft.com/office/2006/keyEncryptor/certificate"
+          },
+          keyData: {
+            $: {
+              saltSize: encryptionInfo.package.saltValue.length,
+              blockSize: encryptionInfo.package.blockSize,
+              keyBits: encryptionInfo.package.keyBits,
+              hashSize: encryptionInfo.package.hashSize,
+              cipherAlgorithm: encryptionInfo.package.cipherAlgorithm,
+              cipherChaining: encryptionInfo.package.cipherChaining,
+              hashAlgorithm: encryptionInfo.package.hashAlgorithm,
+              saltValue: encryptionInfo.package.saltValue.toString("base64")
+            }
+          },
+          dataIntegrity: {
+            $: {
+              encryptedHmacKey: encryptionInfo.dataIntegrity.encryptedHmacKey.toString("base64"),
+              encryptedHmacValue: encryptionInfo.dataIntegrity.encryptedHmacValue.toString("base64")
+            }
+          },
+          keyEncryptors: {
+            keyEncryptor: {
+              "$": {
+                uri: "http://schemas.microsoft.com/office/2006/keyEncryptor/password"
+              },
+              "p:encryptedKey": {
+                $: {
+                  spinCount: encryptionInfo.key.spinCount,
+                  saltSize: encryptionInfo.key.saltValue.length,
+                  blockSize: encryptionInfo.key.blockSize,
+                  keyBits: encryptionInfo.key.keyBits,
+                  hashSize: encryptionInfo.key.hashSize,
+                  cipherAlgorithm: encryptionInfo.key.cipherAlgorithm,
+                  cipherChaining: encryptionInfo.key.cipherChaining,
+                  hashAlgorithm: encryptionInfo.key.hashAlgorithm,
+                  saltValue: encryptionInfo.key.saltValue.toString("base64"),
+                  encryptedVerifierHashInput: encryptionInfo.key.encryptedVerifierHashInput.toString("base64"),
+                  encryptedVerifierHashValue: encryptionInfo.key.encryptedVerifierHashValue.toString("base64"),
+                  encryptedKeyValue: encryptionInfo.key.encryptedKeyValue.toString("base64")
+                }
+              }
+            }
+          }
+        }
+      });
+      return xml;
+    };
+  }
+});
+
+// node_modules/officecrypto-tool/src/util/zip.js
+var require_zip = __commonJS({
+  "node_modules/officecrypto-tool/src/util/zip.js"(exports2) {
+    "use strict";
+    var ZIP_SIGNATURE = Buffer.from([80, 75, 3, 4]);
+    exports2.isValidZip = function isValidZip(outputFileBuffer) {
+      const headerBuffer = outputFileBuffer.slice(0, 4);
+      return headerBuffer.equals(ZIP_SIGNATURE);
+    };
+  }
+});
+
+// node_modules/officecrypto-tool/src/crypto/ecma376_agile.js
+var require_ecma376_agile = __commonJS({
+  "node_modules/officecrypto-tool/src/crypto/ecma376_agile.js"(exports2, module2) {
+    "use strict";
+    var crypto6 = require("crypto");
+    var cfb = require_cfb();
+    var xmlUtil = require_xml();
+    var zip = require_zip();
+    var ENCRYPTION_INFO_PREFIX = Buffer.from([4, 0, 4, 0, 64, 0, 0, 0]);
+    var PACKAGE_ENCRYPTION_CHUNK_SIZE = 4096;
+    var PACKAGE_OFFSET = 8;
+    var BLOCK_KEYS = {
+      dataIntegrity: {
+        hmacKey: Buffer.from([95, 178, 173, 1, 12, 185, 225, 246]),
+        hmacValue: Buffer.from([160, 103, 127, 2, 178, 44, 132, 51])
+      },
+      key: Buffer.from([20, 110, 11, 231, 171, 172, 208, 214]),
+      verifierHash: {
+        input: Buffer.from([254, 167, 210, 118, 59, 75, 158, 121]),
+        value: Buffer.from([215, 170, 15, 109, 48, 97, 52, 78])
+      }
+    };
+    var Encryptor = {
+      /**
+       * Calculate a hash of the concatenated buffers with the given algorithm.
+       * @param {string} algorithm - The hash algorithm.
+       * @return {Buffer} The hash
+       */
+      hash(algorithm, ...buffers) {
+        const hash = crypto6.createHash(algorithm);
+        hash.update(Buffer.concat(buffers));
+        return hash.digest();
+      },
+      /**
+       * Decrypt the data with the given password
+       * @param {Buffer} data - The data to decrypt
+       * @param {string} password - The password
+       * @return {Promise.<Buffer>} The decrypted data
+       */
+      async decrypt(data, password) {
+        let { encryptionInfoBuffer, encryptedPackageBuffer } = data;
+        if (!Buffer.isBuffer(encryptionInfoBuffer)) encryptionInfoBuffer = Buffer.from(encryptionInfoBuffer);
+        if (!Buffer.isBuffer(encryptedPackageBuffer)) encryptedPackageBuffer = Buffer.from(encryptedPackageBuffer);
+        const encryptionInfo = await this.parseEncryptionInfo(encryptionInfoBuffer);
+        const valid = this.verifyPassword(password, encryptionInfo);
+        if (!valid) throw new Error("The password is incorrect");
+        const key = this.convertPasswordToKey(
+          password,
+          encryptionInfo.key.hashAlgorithm,
+          encryptionInfo.key.saltValue,
+          encryptionInfo.key.spinCount,
+          encryptionInfo.key.keyBits,
+          BLOCK_KEYS.key
+        );
+        const packageKey = this.crypt(
+          false,
+          encryptionInfo.key.cipherAlgorithm,
+          encryptionInfo.key.cipherChaining,
+          key,
+          encryptionInfo.key.saltValue,
+          encryptionInfo.key.encryptedKeyValue
+        );
+        const outputFileBuffer = this.cryptPackage(
+          false,
+          encryptionInfo.package.cipherAlgorithm,
+          encryptionInfo.package.cipherChaining,
+          encryptionInfo.package.hashAlgorithm,
+          encryptionInfo.package.blockSize,
+          encryptionInfo.package.saltValue,
+          packageKey,
+          encryptedPackageBuffer
+        );
+        const isValidZip = zip.isValidZip(outputFileBuffer);
+        if (!isValidZip) {
+          throw new Error("The password is incorrect");
+        }
+        return outputFileBuffer;
+      },
+      /**
+       * Parse the encryption info from the XML/buffer
+       * @param {Buffer} buffer - The buffer
+       * @return {Promise.<{}>} The parsed encryption info object
+       * @private
+       */
+      async parseEncryptionInfo(buffer) {
+        const xml = buffer.slice(ENCRYPTION_INFO_PREFIX.length).toString("utf8");
+        const doc3 = await xmlUtil.getAgileEncInfo(xml);
+        const { keyData, keyEncryptors } = doc3;
+        const { cipherAlgorithm, cipherChaining, saltValue, hashAlgorithm, blockSize } = keyData;
+        const encryptedKeyNode = keyEncryptors.keyEncryptor["p:encryptedKey"];
+        return {
+          package: {
+            cipherAlgorithm,
+            cipherChaining,
+            saltValue: Buffer.from(saltValue, "base64"),
+            hashAlgorithm,
+            blockSize
+          },
+          key: {
+            encryptedKeyValue: Buffer.from(encryptedKeyNode.encryptedKeyValue, "base64"),
+            encryptedVerifierHashInput: Buffer.from(encryptedKeyNode.encryptedVerifierHashInput, "base64"),
+            encryptedVerifierHashValue: Buffer.from(encryptedKeyNode.encryptedVerifierHashValue, "base64"),
+            cipherAlgorithm: encryptedKeyNode.cipherAlgorithm,
+            cipherChaining: encryptedKeyNode.cipherChaining,
+            saltValue: Buffer.from(encryptedKeyNode.saltValue, "base64"),
+            hashAlgorithm: encryptedKeyNode.hashAlgorithm,
+            spinCount: encryptedKeyNode.spinCount,
+            keyBits: encryptedKeyNode.keyBits
+          }
+        };
+      },
+      /**
+       * Convert a password into an encryption key
+       * @param {string} password - The password
+       * @param {string} hashAlgorithm - The hash algoritm
+       * @param {Buffer} saltValue - The salt value
+       * @param {number} spinCount - The spin count
+       * @param {number} keyBits - The length of the key in bits
+       * @param {Buffer} blockKey - The block key
+       * @return {Buffer} The encryption key
+       * @private
+       */
+      convertPasswordToKey(password, hashAlgorithm, saltValue, spinCount, keyBits, blockKey) {
+        const passwordBuffer = Buffer.from(password, "utf16le");
+        let key = this.hash(hashAlgorithm, saltValue, passwordBuffer);
+        for (let i = 0; i < spinCount; i++) {
+          const iterator = this.createUInt32LEBuffer(i);
+          key = this.hash(hashAlgorithm, iterator, key);
+        }
+        key = this.hash(hashAlgorithm, key, blockKey);
+        const keyBytes = keyBits / 8;
+        if (key.length < keyBytes) {
+          const tmp = Buffer.alloc(keyBytes, 54);
+          key.copy(tmp);
+          key = tmp;
+        } else if (key.length > keyBytes) {
+          key = key.slice(0, keyBytes);
+        }
+        return key;
+      },
+      /**
+       * Encrypt/decrypt the package
+       * @param {boolean} encrypt - True to encrypt, false to decrypt
+       * @param {string} cipherAlgorithm - The cipher algorithm
+       * @param {string} cipherChaining - The cipher chaining mode
+       * @param {string} hashAlgorithm - The hash algorithm
+       * @param {number} blockSize - The IV block size
+       * @param {Buffer} saltValue - The salt
+       * @param {Buffer} key - The encryption key
+       * @param {Buffer} input - The package input
+       * @return {Buffer} The output
+       * @private
+       */
+      cryptPackage(encrypt, cipherAlgorithm, cipherChaining, hashAlgorithm, blockSize, saltValue, key, input) {
+        const outputChunks = [];
+        const offset = encrypt ? 0 : PACKAGE_OFFSET;
+        let i = 0;
+        let start = 0;
+        let end = 0;
+        while (end < input.length) {
+          start = end;
+          end = start + PACKAGE_ENCRYPTION_CHUNK_SIZE;
+          if (end > input.length) end = input.length;
+          let inputChunk = input.slice(start + offset, end + offset);
+          const remainder = inputChunk.length % blockSize;
+          if (remainder) inputChunk = Buffer.concat([inputChunk, Buffer.alloc(blockSize - remainder)]);
+          const iv = this.createIV(hashAlgorithm, saltValue, blockSize, i);
+          const outputChunk = this.crypt(encrypt, cipherAlgorithm, cipherChaining, key, iv, inputChunk);
+          outputChunks.push(outputChunk);
+          i++;
+        }
+        let output = Buffer.concat(outputChunks);
+        if (encrypt) {
+          output = Buffer.concat([this.createUInt32LEBuffer(input.length, PACKAGE_OFFSET), output]);
+        } else {
+          const length = input.readUInt32LE(0);
+          output = output.slice(0, length);
+        }
+        return output;
+      },
+      /**
+       * Create a buffer of an integer encoded as a uint32le
+       * @param {number} value - The integer to encode
+       * @param {number} [bufferSize=4] The output buffer size in bytes
+       * @return {Buffer} The buffer
+       * @private
+       */
+      createUInt32LEBuffer(value, bufferSize = 4) {
+        const buffer = Buffer.alloc(bufferSize);
+        buffer.writeUInt32LE(value, 0);
+        return buffer;
+      },
+      /**
+       * Create an initialization vector (IV)
+       * @param {string} hashAlgorithm - The hash algorithm
+       * @param {Buffer} saltValue - The salt value
+       * @param {number} blockSize - The size of the IV
+       * @param {Buffer|number} blockKey - The block key or an int to convert to a buffer
+       * @return {Buffer} The IV
+       * @private
+       */
+      createIV(hashAlgorithm, saltValue, blockSize, blockKey) {
+        if (typeof blockKey === "number") blockKey = this.createUInt32LEBuffer(blockKey);
+        let iv = this.hash(hashAlgorithm, saltValue, blockKey);
+        if (iv.length < blockSize) {
+          const tmp = Buffer.alloc(blockSize, 54);
+          iv.copy(tmp);
+          iv = tmp;
+        } else if (iv.length > blockSize) {
+          iv = iv.slice(0, blockSize);
+        }
+        return iv;
+      },
+      /**
+       * Encrypt/decrypt input
+       * @param {boolean} encrypt - True to encrypt, false to decrypt
+       * @param {string} cipherAlgorithm - The cipher algorithm
+       * @param {string} cipherChaining - The cipher chaining mode
+       * @param {Buffer} key - The encryption key
+       * @param {Buffer} iv - The initialization vector
+       * @param {Buffer} input - The input
+       * @return {Buffer} The output
+       * @private
+       */
+      crypt(encrypt, cipherAlgorithm, cipherChaining, key, iv, input) {
+        let algorithm = `${cipherAlgorithm.toLowerCase()}-${key.length * 8}`;
+        if (cipherChaining === "ChainingModeCBC") algorithm += "-cbc";
+        else throw new Error(`Unknown cipher chaining: ${cipherChaining}`);
+        const cipher = crypto6[encrypt ? "createCipheriv" : "createDecipheriv"](algorithm, key, iv);
+        cipher.setAutoPadding(false);
+        let output = cipher.update(input);
+        output = Buffer.concat([output, cipher.final()]);
+        return output;
+      },
+      /**
+       * Encrypt the data with the password.
+       * @param {Buffer} data - The data to encrypt
+       * @param {string} password - The password
+       * @return {Buffer} The encrypted data
+       */
+      encrypt(data, password) {
+        const packageKey = crypto6.randomBytes(32);
+        const encryptionInfo = {
+          package: {
+            // Info on the encryption of the package.
+            cipherAlgorithm: "AES",
+            // Cipher algorithm to use. Excel uses AES.
+            cipherChaining: "ChainingModeCBC",
+            // Cipher chaining mode to use. Excel uses CBC.
+            saltValue: crypto6.randomBytes(16),
+            // Random value to use as encryption salt. Excel uses 16 bytes.
+            hashAlgorithm: "SHA512",
+            // Hash algorithm to use. Excel uses SHA512.
+            hashSize: 64,
+            // The size of the hash in bytes. SHA512 results in 64-byte hashes
+            blockSize: 16,
+            // The number of bytes used to encrypt one block of data. It MUST be at least 2, no greater than 4096, and a multiple of 2. Excel uses 16
+            keyBits: packageKey.length * 8
+            // The number of bits in the package key.
+          },
+          key: {
+            // Info on the encryption of the package key.
+            cipherAlgorithm: "AES",
+            // Cipher algorithm to use. Excel uses AES.
+            cipherChaining: "ChainingModeCBC",
+            // Cipher chaining mode to use. Excel uses CBC.
+            saltValue: crypto6.randomBytes(16),
+            // Random value to use as encryption salt. Excel uses 16 bytes.
+            hashAlgorithm: "SHA512",
+            // Hash algorithm to use. Excel uses SHA512.
+            hashSize: 64,
+            // The size of the hash in bytes. SHA512 results in 64-byte hashes
+            blockSize: 16,
+            // The number of bytes used to encrypt one block of data. It MUST be at least 2, no greater than 4096, and a multiple of 2. Excel uses 16
+            spinCount: 1e5,
+            // The number of times to iterate on a hash of a password. It MUST NOT be greater than 10,000,000. Excel uses 100,000.
+            keyBits: 256
+            // The length of the key to generate from the password. Must be a multiple of 8. Excel uses 256.
+          }
+        };
+        const encryptedPackage = this.cryptPackage(
+          true,
+          encryptionInfo.package.cipherAlgorithm,
+          encryptionInfo.package.cipherChaining,
+          encryptionInfo.package.hashAlgorithm,
+          encryptionInfo.package.blockSize,
+          encryptionInfo.package.saltValue,
+          packageKey,
+          data
+        );
+        const hmacKey = crypto6.randomBytes(64);
+        const hmacKeyIV = this.createIV(
+          encryptionInfo.package.hashAlgorithm,
+          encryptionInfo.package.saltValue,
+          encryptionInfo.package.blockSize,
+          BLOCK_KEYS.dataIntegrity.hmacKey
+        );
+        const encryptedHmacKey = this.crypt(
+          true,
+          encryptionInfo.package.cipherAlgorithm,
+          encryptionInfo.package.cipherChaining,
+          packageKey,
+          hmacKeyIV,
+          hmacKey
+        );
+        const hmacValue = this.hmac(encryptionInfo.package.hashAlgorithm, hmacKey, encryptedPackage);
+        const hmacValueIV = this.createIV(
+          encryptionInfo.package.hashAlgorithm,
+          encryptionInfo.package.saltValue,
+          encryptionInfo.package.blockSize,
+          BLOCK_KEYS.dataIntegrity.hmacValue
+        );
+        const encryptedHmacValue = this.crypt(
+          true,
+          encryptionInfo.package.cipherAlgorithm,
+          encryptionInfo.package.cipherChaining,
+          packageKey,
+          hmacValueIV,
+          hmacValue
+        );
+        encryptionInfo.dataIntegrity = {
+          encryptedHmacKey,
+          encryptedHmacValue
+        };
+        const key = this.convertPasswordToKey(
+          password,
+          encryptionInfo.key.hashAlgorithm,
+          encryptionInfo.key.saltValue,
+          encryptionInfo.key.spinCount,
+          encryptionInfo.key.keyBits,
+          BLOCK_KEYS.key
+        );
+        encryptionInfo.key.encryptedKeyValue = this.crypt(
+          true,
+          encryptionInfo.key.cipherAlgorithm,
+          encryptionInfo.key.cipherChaining,
+          key,
+          encryptionInfo.key.saltValue,
+          packageKey
+        );
+        const verifierHashInput = crypto6.randomBytes(16);
+        const verifierHashInputKey = this.convertPasswordToKey(
+          password,
+          encryptionInfo.key.hashAlgorithm,
+          encryptionInfo.key.saltValue,
+          encryptionInfo.key.spinCount,
+          encryptionInfo.key.keyBits,
+          BLOCK_KEYS.verifierHash.input
+        );
+        encryptionInfo.key.encryptedVerifierHashInput = this.crypt(
+          true,
+          encryptionInfo.key.cipherAlgorithm,
+          encryptionInfo.key.cipherChaining,
+          verifierHashInputKey,
+          encryptionInfo.key.saltValue,
+          verifierHashInput
+        );
+        const verifierHashValue = this.hash(encryptionInfo.key.hashAlgorithm, verifierHashInput);
+        const verifierHashValueKey = this.convertPasswordToKey(
+          password,
+          encryptionInfo.key.hashAlgorithm,
+          encryptionInfo.key.saltValue,
+          encryptionInfo.key.spinCount,
+          encryptionInfo.key.keyBits,
+          BLOCK_KEYS.verifierHash.value
+        );
+        encryptionInfo.key.encryptedVerifierHashValue = this.crypt(
+          true,
+          encryptionInfo.key.cipherAlgorithm,
+          encryptionInfo.key.cipherChaining,
+          verifierHashValueKey,
+          encryptionInfo.key.saltValue,
+          verifierHashValue
+        );
+        const encryptionInfoXml = xmlUtil.buildAgileEncInfoXml(encryptionInfo);
+        const encryptionInfoBuffer = Buffer.concat([ENCRYPTION_INFO_PREFIX, Buffer.from(encryptionInfoXml, "utf8")]);
+        let output = cfb.utils.cfb_new();
+        cfb.utils.cfb_add(output, "EncryptionInfo", encryptionInfoBuffer);
+        cfb.utils.cfb_add(output, "EncryptedPackage", encryptedPackage);
+        cfb.utils.cfb_del(output, "Sh33tJ5");
+        output = cfb.write(output);
+        if (!Buffer.isBuffer(output)) output = Buffer.from(output);
+        return output;
+      },
+      /**
+       * Calculate an HMAC of the concatenated buffers with the given algorithm and key
+       * @param {string} algorithm - The algorithm.
+       * @param {string} key - The key
+       * @param {Array.<Buffer>} buffers - The buffer to concat and HMAC
+       * @return {Buffer} The HMAC
+       * @private
+       */
+      hmac(algorithm, key, ...buffers) {
+        algorithm = algorithm.toLowerCase();
+        const hashes = crypto6.getHashes();
+        if (hashes.indexOf(algorithm) < 0) throw new Error(`HMAC algorithm '${algorithm}' not supported!`);
+        const hmac = crypto6.createHmac(algorithm, key);
+        hmac.update(Buffer.concat(buffers));
+        return hmac.digest();
+      },
+      verifyPassword(password, encryptionInfo) {
+        const verifierHashInputKey = this.convertPasswordToKey(
+          password,
+          encryptionInfo.key.hashAlgorithm,
+          encryptionInfo.key.saltValue,
+          encryptionInfo.key.spinCount,
+          encryptionInfo.key.keyBits,
+          BLOCK_KEYS.verifierHash.input
+        );
+        const verifierHashValueKey = this.convertPasswordToKey(
+          password,
+          encryptionInfo.key.hashAlgorithm,
+          encryptionInfo.key.saltValue,
+          encryptionInfo.key.spinCount,
+          encryptionInfo.key.keyBits,
+          BLOCK_KEYS.verifierHash.value
+        );
+        const verifierHashInput = this.crypt(
+          false,
+          encryptionInfo.key.cipherAlgorithm,
+          encryptionInfo.key.cipherChaining,
+          verifierHashInputKey,
+          encryptionInfo.key.saltValue,
+          encryptionInfo.key.encryptedVerifierHashInput
+        );
+        const verifierHashValue = this.crypt(
+          false,
+          encryptionInfo.key.cipherAlgorithm,
+          encryptionInfo.key.cipherChaining,
+          verifierHashValueKey,
+          encryptionInfo.key.saltValue,
+          encryptionInfo.key.encryptedVerifierHashValue
+        );
+        const actualHash = this.hash(encryptionInfo.key.hashAlgorithm, verifierHashInput);
+        const paddedActualHash = actualHash.length < verifierHashValue.length ? Buffer.concat([actualHash, Buffer.alloc(verifierHashValue.length - actualHash.length, 0)]) : actualHash;
+        return paddedActualHash.equals(verifierHashValue);
+      }
+    };
+    module2.exports = Encryptor;
+  }
+});
+
+// node_modules/crypto-js/core.js
+var require_core = __commonJS({
+  "node_modules/crypto-js/core.js"(exports2, module2) {
+    (function(root, factory) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory();
+      } else if (typeof define === "function" && define.amd) {
+        define([], factory);
+      } else {
+        root.CryptoJS = factory();
+      }
+    })(exports2, function() {
+      var CryptoJS = CryptoJS || (function(Math2, undefined2) {
+        var crypto6;
+        if (typeof window !== "undefined" && window.crypto) {
+          crypto6 = window.crypto;
+        }
+        if (typeof self !== "undefined" && self.crypto) {
+          crypto6 = self.crypto;
+        }
+        if (typeof globalThis !== "undefined" && globalThis.crypto) {
+          crypto6 = globalThis.crypto;
+        }
+        if (!crypto6 && typeof window !== "undefined" && window.msCrypto) {
+          crypto6 = window.msCrypto;
+        }
+        if (!crypto6 && typeof global !== "undefined" && global.crypto) {
+          crypto6 = global.crypto;
+        }
+        if (!crypto6 && typeof require === "function") {
+          try {
+            crypto6 = require("crypto");
+          } catch (err) {
+          }
+        }
+        var cryptoSecureRandomInt = function() {
+          if (crypto6) {
+            if (typeof crypto6.getRandomValues === "function") {
+              try {
+                return crypto6.getRandomValues(new Uint32Array(1))[0];
+              } catch (err) {
+              }
+            }
+            if (typeof crypto6.randomBytes === "function") {
+              try {
+                return crypto6.randomBytes(4).readInt32LE();
+              } catch (err) {
+              }
+            }
+          }
+          throw new Error("Native crypto module could not be used to get secure random number.");
+        };
+        var create = Object.create || /* @__PURE__ */ (function() {
+          function F() {
+          }
+          return function(obj) {
+            var subtype;
+            F.prototype = obj;
+            subtype = new F();
+            F.prototype = null;
+            return subtype;
+          };
+        })();
+        var C = {};
+        var C_lib = C.lib = {};
+        var Base = C_lib.Base = /* @__PURE__ */ (function() {
+          return {
+            /**
+             * Creates a new object that inherits from this object.
+             *
+             * @param {Object} overrides Properties to copy into the new object.
+             *
+             * @return {Object} The new object.
+             *
+             * @static
+             *
+             * @example
+             *
+             *     var MyType = CryptoJS.lib.Base.extend({
+             *         field: 'value',
+             *
+             *         method: function () {
+             *         }
+             *     });
+             */
+            extend: function(overrides) {
+              var subtype = create(this);
+              if (overrides) {
+                subtype.mixIn(overrides);
+              }
+              if (!subtype.hasOwnProperty("init") || this.init === subtype.init) {
+                subtype.init = function() {
+                  subtype.$super.init.apply(this, arguments);
+                };
+              }
+              subtype.init.prototype = subtype;
+              subtype.$super = this;
+              return subtype;
+            },
+            /**
+             * Extends this object and runs the init method.
+             * Arguments to create() will be passed to init().
+             *
+             * @return {Object} The new object.
+             *
+             * @static
+             *
+             * @example
+             *
+             *     var instance = MyType.create();
+             */
+            create: function() {
+              var instance = this.extend();
+              instance.init.apply(instance, arguments);
+              return instance;
+            },
+            /**
+             * Initializes a newly created object.
+             * Override this method to add some logic when your objects are created.
+             *
+             * @example
+             *
+             *     var MyType = CryptoJS.lib.Base.extend({
+             *         init: function () {
+             *             // ...
+             *         }
+             *     });
+             */
+            init: function() {
+            },
+            /**
+             * Copies properties into this object.
+             *
+             * @param {Object} properties The properties to mix in.
+             *
+             * @example
+             *
+             *     MyType.mixIn({
+             *         field: 'value'
+             *     });
+             */
+            mixIn: function(properties) {
+              for (var propertyName in properties) {
+                if (properties.hasOwnProperty(propertyName)) {
+                  this[propertyName] = properties[propertyName];
+                }
+              }
+              if (properties.hasOwnProperty("toString")) {
+                this.toString = properties.toString;
+              }
+            },
+            /**
+             * Creates a copy of this object.
+             *
+             * @return {Object} The clone.
+             *
+             * @example
+             *
+             *     var clone = instance.clone();
+             */
+            clone: function() {
+              return this.init.prototype.extend(this);
+            }
+          };
+        })();
+        var WordArray = C_lib.WordArray = Base.extend({
+          /**
+           * Initializes a newly created word array.
+           *
+           * @param {Array} words (Optional) An array of 32-bit words.
+           * @param {number} sigBytes (Optional) The number of significant bytes in the words.
+           *
+           * @example
+           *
+           *     var wordArray = CryptoJS.lib.WordArray.create();
+           *     var wordArray = CryptoJS.lib.WordArray.create([0x00010203, 0x04050607]);
+           *     var wordArray = CryptoJS.lib.WordArray.create([0x00010203, 0x04050607], 6);
+           */
+          init: function(words, sigBytes) {
+            words = this.words = words || [];
+            if (sigBytes != undefined2) {
+              this.sigBytes = sigBytes;
+            } else {
+              this.sigBytes = words.length * 4;
+            }
+          },
+          /**
+           * Converts this word array to a string.
+           *
+           * @param {Encoder} encoder (Optional) The encoding strategy to use. Default: CryptoJS.enc.Hex
+           *
+           * @return {string} The stringified word array.
+           *
+           * @example
+           *
+           *     var string = wordArray + '';
+           *     var string = wordArray.toString();
+           *     var string = wordArray.toString(CryptoJS.enc.Utf8);
+           */
+          toString: function(encoder) {
+            return (encoder || Hex).stringify(this);
+          },
+          /**
+           * Concatenates a word array to this word array.
+           *
+           * @param {WordArray} wordArray The word array to append.
+           *
+           * @return {WordArray} This word array.
+           *
+           * @example
+           *
+           *     wordArray1.concat(wordArray2);
+           */
+          concat: function(wordArray) {
+            var thisWords = this.words;
+            var thatWords = wordArray.words;
+            var thisSigBytes = this.sigBytes;
+            var thatSigBytes = wordArray.sigBytes;
+            this.clamp();
+            if (thisSigBytes % 4) {
+              for (var i = 0; i < thatSigBytes; i++) {
+                var thatByte = thatWords[i >>> 2] >>> 24 - i % 4 * 8 & 255;
+                thisWords[thisSigBytes + i >>> 2] |= thatByte << 24 - (thisSigBytes + i) % 4 * 8;
+              }
+            } else {
+              for (var j = 0; j < thatSigBytes; j += 4) {
+                thisWords[thisSigBytes + j >>> 2] = thatWords[j >>> 2];
+              }
+            }
+            this.sigBytes += thatSigBytes;
+            return this;
+          },
+          /**
+           * Removes insignificant bits.
+           *
+           * @example
+           *
+           *     wordArray.clamp();
+           */
+          clamp: function() {
+            var words = this.words;
+            var sigBytes = this.sigBytes;
+            words[sigBytes >>> 2] &= 4294967295 << 32 - sigBytes % 4 * 8;
+            words.length = Math2.ceil(sigBytes / 4);
+          },
+          /**
+           * Creates a copy of this word array.
+           *
+           * @return {WordArray} The clone.
+           *
+           * @example
+           *
+           *     var clone = wordArray.clone();
+           */
+          clone: function() {
+            var clone = Base.clone.call(this);
+            clone.words = this.words.slice(0);
+            return clone;
+          },
+          /**
+           * Creates a word array filled with random bytes.
+           *
+           * @param {number} nBytes The number of random bytes to generate.
+           *
+           * @return {WordArray} The random word array.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var wordArray = CryptoJS.lib.WordArray.random(16);
+           */
+          random: function(nBytes) {
+            var words = [];
+            for (var i = 0; i < nBytes; i += 4) {
+              words.push(cryptoSecureRandomInt());
+            }
+            return new WordArray.init(words, nBytes);
+          }
+        });
+        var C_enc = C.enc = {};
+        var Hex = C_enc.Hex = {
+          /**
+           * Converts a word array to a hex string.
+           *
+           * @param {WordArray} wordArray The word array.
+           *
+           * @return {string} The hex string.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var hexString = CryptoJS.enc.Hex.stringify(wordArray);
+           */
+          stringify: function(wordArray) {
+            var words = wordArray.words;
+            var sigBytes = wordArray.sigBytes;
+            var hexChars = [];
+            for (var i = 0; i < sigBytes; i++) {
+              var bite = words[i >>> 2] >>> 24 - i % 4 * 8 & 255;
+              hexChars.push((bite >>> 4).toString(16));
+              hexChars.push((bite & 15).toString(16));
+            }
+            return hexChars.join("");
+          },
+          /**
+           * Converts a hex string to a word array.
+           *
+           * @param {string} hexStr The hex string.
+           *
+           * @return {WordArray} The word array.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var wordArray = CryptoJS.enc.Hex.parse(hexString);
+           */
+          parse: function(hexStr) {
+            var hexStrLength = hexStr.length;
+            var words = [];
+            for (var i = 0; i < hexStrLength; i += 2) {
+              words[i >>> 3] |= parseInt(hexStr.substr(i, 2), 16) << 24 - i % 8 * 4;
+            }
+            return new WordArray.init(words, hexStrLength / 2);
+          }
+        };
+        var Latin1 = C_enc.Latin1 = {
+          /**
+           * Converts a word array to a Latin1 string.
+           *
+           * @param {WordArray} wordArray The word array.
+           *
+           * @return {string} The Latin1 string.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var latin1String = CryptoJS.enc.Latin1.stringify(wordArray);
+           */
+          stringify: function(wordArray) {
+            var words = wordArray.words;
+            var sigBytes = wordArray.sigBytes;
+            var latin1Chars = [];
+            for (var i = 0; i < sigBytes; i++) {
+              var bite = words[i >>> 2] >>> 24 - i % 4 * 8 & 255;
+              latin1Chars.push(String.fromCharCode(bite));
+            }
+            return latin1Chars.join("");
+          },
+          /**
+           * Converts a Latin1 string to a word array.
+           *
+           * @param {string} latin1Str The Latin1 string.
+           *
+           * @return {WordArray} The word array.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var wordArray = CryptoJS.enc.Latin1.parse(latin1String);
+           */
+          parse: function(latin1Str) {
+            var latin1StrLength = latin1Str.length;
+            var words = [];
+            for (var i = 0; i < latin1StrLength; i++) {
+              words[i >>> 2] |= (latin1Str.charCodeAt(i) & 255) << 24 - i % 4 * 8;
+            }
+            return new WordArray.init(words, latin1StrLength);
+          }
+        };
+        var Utf8 = C_enc.Utf8 = {
+          /**
+           * Converts a word array to a UTF-8 string.
+           *
+           * @param {WordArray} wordArray The word array.
+           *
+           * @return {string} The UTF-8 string.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var utf8String = CryptoJS.enc.Utf8.stringify(wordArray);
+           */
+          stringify: function(wordArray) {
+            try {
+              return decodeURIComponent(escape(Latin1.stringify(wordArray)));
+            } catch (e) {
+              throw new Error("Malformed UTF-8 data");
+            }
+          },
+          /**
+           * Converts a UTF-8 string to a word array.
+           *
+           * @param {string} utf8Str The UTF-8 string.
+           *
+           * @return {WordArray} The word array.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var wordArray = CryptoJS.enc.Utf8.parse(utf8String);
+           */
+          parse: function(utf8Str) {
+            return Latin1.parse(unescape(encodeURIComponent(utf8Str)));
+          }
+        };
+        var BufferedBlockAlgorithm = C_lib.BufferedBlockAlgorithm = Base.extend({
+          /**
+           * Resets this block algorithm's data buffer to its initial state.
+           *
+           * @example
+           *
+           *     bufferedBlockAlgorithm.reset();
+           */
+          reset: function() {
+            this._data = new WordArray.init();
+            this._nDataBytes = 0;
+          },
+          /**
+           * Adds new data to this block algorithm's buffer.
+           *
+           * @param {WordArray|string} data The data to append. Strings are converted to a WordArray using UTF-8.
+           *
+           * @example
+           *
+           *     bufferedBlockAlgorithm._append('data');
+           *     bufferedBlockAlgorithm._append(wordArray);
+           */
+          _append: function(data) {
+            if (typeof data == "string") {
+              data = Utf8.parse(data);
+            }
+            this._data.concat(data);
+            this._nDataBytes += data.sigBytes;
+          },
+          /**
+           * Processes available data blocks.
+           *
+           * This method invokes _doProcessBlock(offset), which must be implemented by a concrete subtype.
+           *
+           * @param {boolean} doFlush Whether all blocks and partial blocks should be processed.
+           *
+           * @return {WordArray} The processed data.
+           *
+           * @example
+           *
+           *     var processedData = bufferedBlockAlgorithm._process();
+           *     var processedData = bufferedBlockAlgorithm._process(!!'flush');
+           */
+          _process: function(doFlush) {
+            var processedWords;
+            var data = this._data;
+            var dataWords = data.words;
+            var dataSigBytes = data.sigBytes;
+            var blockSize = this.blockSize;
+            var blockSizeBytes = blockSize * 4;
+            var nBlocksReady = dataSigBytes / blockSizeBytes;
+            if (doFlush) {
+              nBlocksReady = Math2.ceil(nBlocksReady);
+            } else {
+              nBlocksReady = Math2.max((nBlocksReady | 0) - this._minBufferSize, 0);
+            }
+            var nWordsReady = nBlocksReady * blockSize;
+            var nBytesReady = Math2.min(nWordsReady * 4, dataSigBytes);
+            if (nWordsReady) {
+              for (var offset = 0; offset < nWordsReady; offset += blockSize) {
+                this._doProcessBlock(dataWords, offset);
+              }
+              processedWords = dataWords.splice(0, nWordsReady);
+              data.sigBytes -= nBytesReady;
+            }
+            return new WordArray.init(processedWords, nBytesReady);
+          },
+          /**
+           * Creates a copy of this object.
+           *
+           * @return {Object} The clone.
+           *
+           * @example
+           *
+           *     var clone = bufferedBlockAlgorithm.clone();
+           */
+          clone: function() {
+            var clone = Base.clone.call(this);
+            clone._data = this._data.clone();
+            return clone;
+          },
+          _minBufferSize: 0
+        });
+        var Hasher = C_lib.Hasher = BufferedBlockAlgorithm.extend({
+          /**
+           * Configuration options.
+           */
+          cfg: Base.extend(),
+          /**
+           * Initializes a newly created hasher.
+           *
+           * @param {Object} cfg (Optional) The configuration options to use for this hash computation.
+           *
+           * @example
+           *
+           *     var hasher = CryptoJS.algo.SHA256.create();
+           */
+          init: function(cfg) {
+            this.cfg = this.cfg.extend(cfg);
+            this.reset();
+          },
+          /**
+           * Resets this hasher to its initial state.
+           *
+           * @example
+           *
+           *     hasher.reset();
+           */
+          reset: function() {
+            BufferedBlockAlgorithm.reset.call(this);
+            this._doReset();
+          },
+          /**
+           * Updates this hasher with a message.
+           *
+           * @param {WordArray|string} messageUpdate The message to append.
+           *
+           * @return {Hasher} This hasher.
+           *
+           * @example
+           *
+           *     hasher.update('message');
+           *     hasher.update(wordArray);
+           */
+          update: function(messageUpdate) {
+            this._append(messageUpdate);
+            this._process();
+            return this;
+          },
+          /**
+           * Finalizes the hash computation.
+           * Note that the finalize operation is effectively a destructive, read-once operation.
+           *
+           * @param {WordArray|string} messageUpdate (Optional) A final message update.
+           *
+           * @return {WordArray} The hash.
+           *
+           * @example
+           *
+           *     var hash = hasher.finalize();
+           *     var hash = hasher.finalize('message');
+           *     var hash = hasher.finalize(wordArray);
+           */
+          finalize: function(messageUpdate) {
+            if (messageUpdate) {
+              this._append(messageUpdate);
+            }
+            var hash = this._doFinalize();
+            return hash;
+          },
+          blockSize: 512 / 32,
+          /**
+           * Creates a shortcut function to a hasher's object interface.
+           *
+           * @param {Hasher} hasher The hasher to create a helper for.
+           *
+           * @return {Function} The shortcut function.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var SHA256 = CryptoJS.lib.Hasher._createHelper(CryptoJS.algo.SHA256);
+           */
+          _createHelper: function(hasher) {
+            return function(message, cfg) {
+              return new hasher.init(cfg).finalize(message);
+            };
+          },
+          /**
+           * Creates a shortcut function to the HMAC's object interface.
+           *
+           * @param {Hasher} hasher The hasher to use in this HMAC helper.
+           *
+           * @return {Function} The shortcut function.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var HmacSHA256 = CryptoJS.lib.Hasher._createHmacHelper(CryptoJS.algo.SHA256);
+           */
+          _createHmacHelper: function(hasher) {
+            return function(message, key) {
+              return new C_algo.HMAC.init(hasher, key).finalize(message);
+            };
+          }
+        });
+        var C_algo = C.algo = {};
+        return C;
+      })(Math);
+      return CryptoJS;
+    });
+  }
+});
+
+// node_modules/crypto-js/x64-core.js
+var require_x64_core = __commonJS({
+  "node_modules/crypto-js/x64-core.js"(exports2, module2) {
+    (function(root, factory) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function(undefined2) {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var Base = C_lib.Base;
+        var X32WordArray = C_lib.WordArray;
+        var C_x64 = C.x64 = {};
+        var X64Word = C_x64.Word = Base.extend({
+          /**
+           * Initializes a newly created 64-bit word.
+           *
+           * @param {number} high The high 32 bits.
+           * @param {number} low The low 32 bits.
+           *
+           * @example
+           *
+           *     var x64Word = CryptoJS.x64.Word.create(0x00010203, 0x04050607);
+           */
+          init: function(high, low) {
+            this.high = high;
+            this.low = low;
+          }
+          /**
+           * Bitwise NOTs this word.
+           *
+           * @return {X64Word} A new x64-Word object after negating.
+           *
+           * @example
+           *
+           *     var negated = x64Word.not();
+           */
+          // not: function () {
+          // var high = ~this.high;
+          // var low = ~this.low;
+          // return X64Word.create(high, low);
+          // },
+          /**
+           * Bitwise ANDs this word with the passed word.
+           *
+           * @param {X64Word} word The x64-Word to AND with this word.
+           *
+           * @return {X64Word} A new x64-Word object after ANDing.
+           *
+           * @example
+           *
+           *     var anded = x64Word.and(anotherX64Word);
+           */
+          // and: function (word) {
+          // var high = this.high & word.high;
+          // var low = this.low & word.low;
+          // return X64Word.create(high, low);
+          // },
+          /**
+           * Bitwise ORs this word with the passed word.
+           *
+           * @param {X64Word} word The x64-Word to OR with this word.
+           *
+           * @return {X64Word} A new x64-Word object after ORing.
+           *
+           * @example
+           *
+           *     var ored = x64Word.or(anotherX64Word);
+           */
+          // or: function (word) {
+          // var high = this.high | word.high;
+          // var low = this.low | word.low;
+          // return X64Word.create(high, low);
+          // },
+          /**
+           * Bitwise XORs this word with the passed word.
+           *
+           * @param {X64Word} word The x64-Word to XOR with this word.
+           *
+           * @return {X64Word} A new x64-Word object after XORing.
+           *
+           * @example
+           *
+           *     var xored = x64Word.xor(anotherX64Word);
+           */
+          // xor: function (word) {
+          // var high = this.high ^ word.high;
+          // var low = this.low ^ word.low;
+          // return X64Word.create(high, low);
+          // },
+          /**
+           * Shifts this word n bits to the left.
+           *
+           * @param {number} n The number of bits to shift.
+           *
+           * @return {X64Word} A new x64-Word object after shifting.
+           *
+           * @example
+           *
+           *     var shifted = x64Word.shiftL(25);
+           */
+          // shiftL: function (n) {
+          // if (n < 32) {
+          // var high = (this.high << n) | (this.low >>> (32 - n));
+          // var low = this.low << n;
+          // } else {
+          // var high = this.low << (n - 32);
+          // var low = 0;
+          // }
+          // return X64Word.create(high, low);
+          // },
+          /**
+           * Shifts this word n bits to the right.
+           *
+           * @param {number} n The number of bits to shift.
+           *
+           * @return {X64Word} A new x64-Word object after shifting.
+           *
+           * @example
+           *
+           *     var shifted = x64Word.shiftR(7);
+           */
+          // shiftR: function (n) {
+          // if (n < 32) {
+          // var low = (this.low >>> n) | (this.high << (32 - n));
+          // var high = this.high >>> n;
+          // } else {
+          // var low = this.high >>> (n - 32);
+          // var high = 0;
+          // }
+          // return X64Word.create(high, low);
+          // },
+          /**
+           * Rotates this word n bits to the left.
+           *
+           * @param {number} n The number of bits to rotate.
+           *
+           * @return {X64Word} A new x64-Word object after rotating.
+           *
+           * @example
+           *
+           *     var rotated = x64Word.rotL(25);
+           */
+          // rotL: function (n) {
+          // return this.shiftL(n).or(this.shiftR(64 - n));
+          // },
+          /**
+           * Rotates this word n bits to the right.
+           *
+           * @param {number} n The number of bits to rotate.
+           *
+           * @return {X64Word} A new x64-Word object after rotating.
+           *
+           * @example
+           *
+           *     var rotated = x64Word.rotR(7);
+           */
+          // rotR: function (n) {
+          // return this.shiftR(n).or(this.shiftL(64 - n));
+          // },
+          /**
+           * Adds this word with the passed word.
+           *
+           * @param {X64Word} word The x64-Word to add with this word.
+           *
+           * @return {X64Word} A new x64-Word object after adding.
+           *
+           * @example
+           *
+           *     var added = x64Word.add(anotherX64Word);
+           */
+          // add: function (word) {
+          // var low = (this.low + word.low) | 0;
+          // var carry = (low >>> 0) < (this.low >>> 0) ? 1 : 0;
+          // var high = (this.high + word.high + carry) | 0;
+          // return X64Word.create(high, low);
+          // }
+        });
+        var X64WordArray = C_x64.WordArray = Base.extend({
+          /**
+           * Initializes a newly created word array.
+           *
+           * @param {Array} words (Optional) An array of CryptoJS.x64.Word objects.
+           * @param {number} sigBytes (Optional) The number of significant bytes in the words.
+           *
+           * @example
+           *
+           *     var wordArray = CryptoJS.x64.WordArray.create();
+           *
+           *     var wordArray = CryptoJS.x64.WordArray.create([
+           *         CryptoJS.x64.Word.create(0x00010203, 0x04050607),
+           *         CryptoJS.x64.Word.create(0x18191a1b, 0x1c1d1e1f)
+           *     ]);
+           *
+           *     var wordArray = CryptoJS.x64.WordArray.create([
+           *         CryptoJS.x64.Word.create(0x00010203, 0x04050607),
+           *         CryptoJS.x64.Word.create(0x18191a1b, 0x1c1d1e1f)
+           *     ], 10);
+           */
+          init: function(words, sigBytes) {
+            words = this.words = words || [];
+            if (sigBytes != undefined2) {
+              this.sigBytes = sigBytes;
+            } else {
+              this.sigBytes = words.length * 8;
+            }
+          },
+          /**
+           * Converts this 64-bit word array to a 32-bit word array.
+           *
+           * @return {CryptoJS.lib.WordArray} This word array's data as a 32-bit word array.
+           *
+           * @example
+           *
+           *     var x32WordArray = x64WordArray.toX32();
+           */
+          toX32: function() {
+            var x64Words = this.words;
+            var x64WordsLength = x64Words.length;
+            var x32Words = [];
+            for (var i = 0; i < x64WordsLength; i++) {
+              var x64Word = x64Words[i];
+              x32Words.push(x64Word.high);
+              x32Words.push(x64Word.low);
+            }
+            return X32WordArray.create(x32Words, this.sigBytes);
+          },
+          /**
+           * Creates a copy of this word array.
+           *
+           * @return {X64WordArray} The clone.
+           *
+           * @example
+           *
+           *     var clone = x64WordArray.clone();
+           */
+          clone: function() {
+            var clone = Base.clone.call(this);
+            var words = clone.words = this.words.slice(0);
+            var wordsLength = words.length;
+            for (var i = 0; i < wordsLength; i++) {
+              words[i] = words[i].clone();
+            }
+            return clone;
+          }
+        });
+      })();
+      return CryptoJS;
+    });
+  }
+});
+
+// node_modules/crypto-js/lib-typedarrays.js
+var require_lib_typedarrays = __commonJS({
+  "node_modules/crypto-js/lib-typedarrays.js"(exports2, module2) {
+    (function(root, factory) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        if (typeof ArrayBuffer != "function") {
+          return;
+        }
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var WordArray = C_lib.WordArray;
+        var superInit = WordArray.init;
+        var subInit = WordArray.init = function(typedArray) {
+          if (typedArray instanceof ArrayBuffer) {
+            typedArray = new Uint8Array(typedArray);
+          }
+          if (typedArray instanceof Int8Array || typeof Uint8ClampedArray !== "undefined" && typedArray instanceof Uint8ClampedArray || typedArray instanceof Int16Array || typedArray instanceof Uint16Array || typedArray instanceof Int32Array || typedArray instanceof Uint32Array || typedArray instanceof Float32Array || typedArray instanceof Float64Array) {
+            typedArray = new Uint8Array(typedArray.buffer, typedArray.byteOffset, typedArray.byteLength);
+          }
+          if (typedArray instanceof Uint8Array) {
+            var typedArrayByteLength = typedArray.byteLength;
+            var words = [];
+            for (var i = 0; i < typedArrayByteLength; i++) {
+              words[i >>> 2] |= typedArray[i] << 24 - i % 4 * 8;
+            }
+            superInit.call(this, words, typedArrayByteLength);
+          } else {
+            superInit.apply(this, arguments);
+          }
+        };
+        subInit.prototype = WordArray;
+      })();
+      return CryptoJS.lib.WordArray;
+    });
+  }
+});
+
+// node_modules/crypto-js/enc-utf16.js
+var require_enc_utf16 = __commonJS({
+  "node_modules/crypto-js/enc-utf16.js"(exports2, module2) {
+    (function(root, factory) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var WordArray = C_lib.WordArray;
+        var C_enc = C.enc;
+        var Utf16BE = C_enc.Utf16 = C_enc.Utf16BE = {
+          /**
+           * Converts a word array to a UTF-16 BE string.
+           *
+           * @param {WordArray} wordArray The word array.
+           *
+           * @return {string} The UTF-16 BE string.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var utf16String = CryptoJS.enc.Utf16.stringify(wordArray);
+           */
+          stringify: function(wordArray) {
+            var words = wordArray.words;
+            var sigBytes = wordArray.sigBytes;
+            var utf16Chars = [];
+            for (var i = 0; i < sigBytes; i += 2) {
+              var codePoint = words[i >>> 2] >>> 16 - i % 4 * 8 & 65535;
+              utf16Chars.push(String.fromCharCode(codePoint));
+            }
+            return utf16Chars.join("");
+          },
+          /**
+           * Converts a UTF-16 BE string to a word array.
+           *
+           * @param {string} utf16Str The UTF-16 BE string.
+           *
+           * @return {WordArray} The word array.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var wordArray = CryptoJS.enc.Utf16.parse(utf16String);
+           */
+          parse: function(utf16Str) {
+            var utf16StrLength = utf16Str.length;
+            var words = [];
+            for (var i = 0; i < utf16StrLength; i++) {
+              words[i >>> 1] |= utf16Str.charCodeAt(i) << 16 - i % 2 * 16;
+            }
+            return WordArray.create(words, utf16StrLength * 2);
+          }
+        };
+        C_enc.Utf16LE = {
+          /**
+           * Converts a word array to a UTF-16 LE string.
+           *
+           * @param {WordArray} wordArray The word array.
+           *
+           * @return {string} The UTF-16 LE string.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var utf16Str = CryptoJS.enc.Utf16LE.stringify(wordArray);
+           */
+          stringify: function(wordArray) {
+            var words = wordArray.words;
+            var sigBytes = wordArray.sigBytes;
+            var utf16Chars = [];
+            for (var i = 0; i < sigBytes; i += 2) {
+              var codePoint = swapEndian(words[i >>> 2] >>> 16 - i % 4 * 8 & 65535);
+              utf16Chars.push(String.fromCharCode(codePoint));
+            }
+            return utf16Chars.join("");
+          },
+          /**
+           * Converts a UTF-16 LE string to a word array.
+           *
+           * @param {string} utf16Str The UTF-16 LE string.
+           *
+           * @return {WordArray} The word array.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var wordArray = CryptoJS.enc.Utf16LE.parse(utf16Str);
+           */
+          parse: function(utf16Str) {
+            var utf16StrLength = utf16Str.length;
+            var words = [];
+            for (var i = 0; i < utf16StrLength; i++) {
+              words[i >>> 1] |= swapEndian(utf16Str.charCodeAt(i) << 16 - i % 2 * 16);
+            }
+            return WordArray.create(words, utf16StrLength * 2);
+          }
+        };
+        function swapEndian(word) {
+          return word << 8 & 4278255360 | word >>> 8 & 16711935;
+        }
+      })();
+      return CryptoJS.enc.Utf16;
+    });
+  }
+});
+
+// node_modules/crypto-js/enc-base64.js
+var require_enc_base64 = __commonJS({
+  "node_modules/crypto-js/enc-base64.js"(exports2, module2) {
+    (function(root, factory) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var WordArray = C_lib.WordArray;
+        var C_enc = C.enc;
+        var Base64 = C_enc.Base64 = {
+          /**
+           * Converts a word array to a Base64 string.
+           *
+           * @param {WordArray} wordArray The word array.
+           *
+           * @return {string} The Base64 string.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var base64String = CryptoJS.enc.Base64.stringify(wordArray);
+           */
+          stringify: function(wordArray) {
+            var words = wordArray.words;
+            var sigBytes = wordArray.sigBytes;
+            var map = this._map;
+            wordArray.clamp();
+            var base64Chars = [];
+            for (var i = 0; i < sigBytes; i += 3) {
+              var byte1 = words[i >>> 2] >>> 24 - i % 4 * 8 & 255;
+              var byte2 = words[i + 1 >>> 2] >>> 24 - (i + 1) % 4 * 8 & 255;
+              var byte3 = words[i + 2 >>> 2] >>> 24 - (i + 2) % 4 * 8 & 255;
+              var triplet = byte1 << 16 | byte2 << 8 | byte3;
+              for (var j = 0; j < 4 && i + j * 0.75 < sigBytes; j++) {
+                base64Chars.push(map.charAt(triplet >>> 6 * (3 - j) & 63));
+              }
+            }
+            var paddingChar = map.charAt(64);
+            if (paddingChar) {
+              while (base64Chars.length % 4) {
+                base64Chars.push(paddingChar);
+              }
+            }
+            return base64Chars.join("");
+          },
+          /**
+           * Converts a Base64 string to a word array.
+           *
+           * @param {string} base64Str The Base64 string.
+           *
+           * @return {WordArray} The word array.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var wordArray = CryptoJS.enc.Base64.parse(base64String);
+           */
+          parse: function(base64Str) {
+            var base64StrLength = base64Str.length;
+            var map = this._map;
+            var reverseMap = this._reverseMap;
+            if (!reverseMap) {
+              reverseMap = this._reverseMap = [];
+              for (var j = 0; j < map.length; j++) {
+                reverseMap[map.charCodeAt(j)] = j;
+              }
+            }
+            var paddingChar = map.charAt(64);
+            if (paddingChar) {
+              var paddingIndex = base64Str.indexOf(paddingChar);
+              if (paddingIndex !== -1) {
+                base64StrLength = paddingIndex;
+              }
+            }
+            return parseLoop(base64Str, base64StrLength, reverseMap);
+          },
+          _map: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
+        };
+        function parseLoop(base64Str, base64StrLength, reverseMap) {
+          var words = [];
+          var nBytes = 0;
+          for (var i = 0; i < base64StrLength; i++) {
+            if (i % 4) {
+              var bits1 = reverseMap[base64Str.charCodeAt(i - 1)] << i % 4 * 2;
+              var bits2 = reverseMap[base64Str.charCodeAt(i)] >>> 6 - i % 4 * 2;
+              var bitsCombined = bits1 | bits2;
+              words[nBytes >>> 2] |= bitsCombined << 24 - nBytes % 4 * 8;
+              nBytes++;
+            }
+          }
+          return WordArray.create(words, nBytes);
+        }
+      })();
+      return CryptoJS.enc.Base64;
+    });
+  }
+});
+
+// node_modules/crypto-js/enc-base64url.js
+var require_enc_base64url = __commonJS({
+  "node_modules/crypto-js/enc-base64url.js"(exports2, module2) {
+    (function(root, factory) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var WordArray = C_lib.WordArray;
+        var C_enc = C.enc;
+        var Base64url = C_enc.Base64url = {
+          /**
+           * Converts a word array to a Base64url string.
+           *
+           * @param {WordArray} wordArray The word array.
+           *
+           * @param {boolean} urlSafe Whether to use url safe
+           *
+           * @return {string} The Base64url string.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var base64String = CryptoJS.enc.Base64url.stringify(wordArray);
+           */
+          stringify: function(wordArray, urlSafe) {
+            if (urlSafe === void 0) {
+              urlSafe = true;
+            }
+            var words = wordArray.words;
+            var sigBytes = wordArray.sigBytes;
+            var map = urlSafe ? this._safe_map : this._map;
+            wordArray.clamp();
+            var base64Chars = [];
+            for (var i = 0; i < sigBytes; i += 3) {
+              var byte1 = words[i >>> 2] >>> 24 - i % 4 * 8 & 255;
+              var byte2 = words[i + 1 >>> 2] >>> 24 - (i + 1) % 4 * 8 & 255;
+              var byte3 = words[i + 2 >>> 2] >>> 24 - (i + 2) % 4 * 8 & 255;
+              var triplet = byte1 << 16 | byte2 << 8 | byte3;
+              for (var j = 0; j < 4 && i + j * 0.75 < sigBytes; j++) {
+                base64Chars.push(map.charAt(triplet >>> 6 * (3 - j) & 63));
+              }
+            }
+            var paddingChar = map.charAt(64);
+            if (paddingChar) {
+              while (base64Chars.length % 4) {
+                base64Chars.push(paddingChar);
+              }
+            }
+            return base64Chars.join("");
+          },
+          /**
+           * Converts a Base64url string to a word array.
+           *
+           * @param {string} base64Str The Base64url string.
+           *
+           * @param {boolean} urlSafe Whether to use url safe
+           *
+           * @return {WordArray} The word array.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var wordArray = CryptoJS.enc.Base64url.parse(base64String);
+           */
+          parse: function(base64Str, urlSafe) {
+            if (urlSafe === void 0) {
+              urlSafe = true;
+            }
+            var base64StrLength = base64Str.length;
+            var map = urlSafe ? this._safe_map : this._map;
+            var reverseMap = this._reverseMap;
+            if (!reverseMap) {
+              reverseMap = this._reverseMap = [];
+              for (var j = 0; j < map.length; j++) {
+                reverseMap[map.charCodeAt(j)] = j;
+              }
+            }
+            var paddingChar = map.charAt(64);
+            if (paddingChar) {
+              var paddingIndex = base64Str.indexOf(paddingChar);
+              if (paddingIndex !== -1) {
+                base64StrLength = paddingIndex;
+              }
+            }
+            return parseLoop(base64Str, base64StrLength, reverseMap);
+          },
+          _map: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=",
+          _safe_map: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        };
+        function parseLoop(base64Str, base64StrLength, reverseMap) {
+          var words = [];
+          var nBytes = 0;
+          for (var i = 0; i < base64StrLength; i++) {
+            if (i % 4) {
+              var bits1 = reverseMap[base64Str.charCodeAt(i - 1)] << i % 4 * 2;
+              var bits2 = reverseMap[base64Str.charCodeAt(i)] >>> 6 - i % 4 * 2;
+              var bitsCombined = bits1 | bits2;
+              words[nBytes >>> 2] |= bitsCombined << 24 - nBytes % 4 * 8;
+              nBytes++;
+            }
+          }
+          return WordArray.create(words, nBytes);
+        }
+      })();
+      return CryptoJS.enc.Base64url;
+    });
+  }
+});
+
+// node_modules/crypto-js/md5.js
+var require_md5 = __commonJS({
+  "node_modules/crypto-js/md5.js"(exports2, module2) {
+    (function(root, factory) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function(Math2) {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var WordArray = C_lib.WordArray;
+        var Hasher = C_lib.Hasher;
+        var C_algo = C.algo;
+        var T = [];
+        (function() {
+          for (var i = 0; i < 64; i++) {
+            T[i] = Math2.abs(Math2.sin(i + 1)) * 4294967296 | 0;
+          }
+        })();
+        var MD5 = C_algo.MD5 = Hasher.extend({
+          _doReset: function() {
+            this._hash = new WordArray.init([
+              1732584193,
+              4023233417,
+              2562383102,
+              271733878
+            ]);
+          },
+          _doProcessBlock: function(M, offset) {
+            for (var i = 0; i < 16; i++) {
+              var offset_i = offset + i;
+              var M_offset_i = M[offset_i];
+              M[offset_i] = (M_offset_i << 8 | M_offset_i >>> 24) & 16711935 | (M_offset_i << 24 | M_offset_i >>> 8) & 4278255360;
+            }
+            var H = this._hash.words;
+            var M_offset_0 = M[offset + 0];
+            var M_offset_1 = M[offset + 1];
+            var M_offset_2 = M[offset + 2];
+            var M_offset_3 = M[offset + 3];
+            var M_offset_4 = M[offset + 4];
+            var M_offset_5 = M[offset + 5];
+            var M_offset_6 = M[offset + 6];
+            var M_offset_7 = M[offset + 7];
+            var M_offset_8 = M[offset + 8];
+            var M_offset_9 = M[offset + 9];
+            var M_offset_10 = M[offset + 10];
+            var M_offset_11 = M[offset + 11];
+            var M_offset_12 = M[offset + 12];
+            var M_offset_13 = M[offset + 13];
+            var M_offset_14 = M[offset + 14];
+            var M_offset_15 = M[offset + 15];
+            var a = H[0];
+            var b = H[1];
+            var c = H[2];
+            var d = H[3];
+            a = FF(a, b, c, d, M_offset_0, 7, T[0]);
+            d = FF(d, a, b, c, M_offset_1, 12, T[1]);
+            c = FF(c, d, a, b, M_offset_2, 17, T[2]);
+            b = FF(b, c, d, a, M_offset_3, 22, T[3]);
+            a = FF(a, b, c, d, M_offset_4, 7, T[4]);
+            d = FF(d, a, b, c, M_offset_5, 12, T[5]);
+            c = FF(c, d, a, b, M_offset_6, 17, T[6]);
+            b = FF(b, c, d, a, M_offset_7, 22, T[7]);
+            a = FF(a, b, c, d, M_offset_8, 7, T[8]);
+            d = FF(d, a, b, c, M_offset_9, 12, T[9]);
+            c = FF(c, d, a, b, M_offset_10, 17, T[10]);
+            b = FF(b, c, d, a, M_offset_11, 22, T[11]);
+            a = FF(a, b, c, d, M_offset_12, 7, T[12]);
+            d = FF(d, a, b, c, M_offset_13, 12, T[13]);
+            c = FF(c, d, a, b, M_offset_14, 17, T[14]);
+            b = FF(b, c, d, a, M_offset_15, 22, T[15]);
+            a = GG(a, b, c, d, M_offset_1, 5, T[16]);
+            d = GG(d, a, b, c, M_offset_6, 9, T[17]);
+            c = GG(c, d, a, b, M_offset_11, 14, T[18]);
+            b = GG(b, c, d, a, M_offset_0, 20, T[19]);
+            a = GG(a, b, c, d, M_offset_5, 5, T[20]);
+            d = GG(d, a, b, c, M_offset_10, 9, T[21]);
+            c = GG(c, d, a, b, M_offset_15, 14, T[22]);
+            b = GG(b, c, d, a, M_offset_4, 20, T[23]);
+            a = GG(a, b, c, d, M_offset_9, 5, T[24]);
+            d = GG(d, a, b, c, M_offset_14, 9, T[25]);
+            c = GG(c, d, a, b, M_offset_3, 14, T[26]);
+            b = GG(b, c, d, a, M_offset_8, 20, T[27]);
+            a = GG(a, b, c, d, M_offset_13, 5, T[28]);
+            d = GG(d, a, b, c, M_offset_2, 9, T[29]);
+            c = GG(c, d, a, b, M_offset_7, 14, T[30]);
+            b = GG(b, c, d, a, M_offset_12, 20, T[31]);
+            a = HH(a, b, c, d, M_offset_5, 4, T[32]);
+            d = HH(d, a, b, c, M_offset_8, 11, T[33]);
+            c = HH(c, d, a, b, M_offset_11, 16, T[34]);
+            b = HH(b, c, d, a, M_offset_14, 23, T[35]);
+            a = HH(a, b, c, d, M_offset_1, 4, T[36]);
+            d = HH(d, a, b, c, M_offset_4, 11, T[37]);
+            c = HH(c, d, a, b, M_offset_7, 16, T[38]);
+            b = HH(b, c, d, a, M_offset_10, 23, T[39]);
+            a = HH(a, b, c, d, M_offset_13, 4, T[40]);
+            d = HH(d, a, b, c, M_offset_0, 11, T[41]);
+            c = HH(c, d, a, b, M_offset_3, 16, T[42]);
+            b = HH(b, c, d, a, M_offset_6, 23, T[43]);
+            a = HH(a, b, c, d, M_offset_9, 4, T[44]);
+            d = HH(d, a, b, c, M_offset_12, 11, T[45]);
+            c = HH(c, d, a, b, M_offset_15, 16, T[46]);
+            b = HH(b, c, d, a, M_offset_2, 23, T[47]);
+            a = II(a, b, c, d, M_offset_0, 6, T[48]);
+            d = II(d, a, b, c, M_offset_7, 10, T[49]);
+            c = II(c, d, a, b, M_offset_14, 15, T[50]);
+            b = II(b, c, d, a, M_offset_5, 21, T[51]);
+            a = II(a, b, c, d, M_offset_12, 6, T[52]);
+            d = II(d, a, b, c, M_offset_3, 10, T[53]);
+            c = II(c, d, a, b, M_offset_10, 15, T[54]);
+            b = II(b, c, d, a, M_offset_1, 21, T[55]);
+            a = II(a, b, c, d, M_offset_8, 6, T[56]);
+            d = II(d, a, b, c, M_offset_15, 10, T[57]);
+            c = II(c, d, a, b, M_offset_6, 15, T[58]);
+            b = II(b, c, d, a, M_offset_13, 21, T[59]);
+            a = II(a, b, c, d, M_offset_4, 6, T[60]);
+            d = II(d, a, b, c, M_offset_11, 10, T[61]);
+            c = II(c, d, a, b, M_offset_2, 15, T[62]);
+            b = II(b, c, d, a, M_offset_9, 21, T[63]);
+            H[0] = H[0] + a | 0;
+            H[1] = H[1] + b | 0;
+            H[2] = H[2] + c | 0;
+            H[3] = H[3] + d | 0;
+          },
+          _doFinalize: function() {
+            var data = this._data;
+            var dataWords = data.words;
+            var nBitsTotal = this._nDataBytes * 8;
+            var nBitsLeft = data.sigBytes * 8;
+            dataWords[nBitsLeft >>> 5] |= 128 << 24 - nBitsLeft % 32;
+            var nBitsTotalH = Math2.floor(nBitsTotal / 4294967296);
+            var nBitsTotalL = nBitsTotal;
+            dataWords[(nBitsLeft + 64 >>> 9 << 4) + 15] = (nBitsTotalH << 8 | nBitsTotalH >>> 24) & 16711935 | (nBitsTotalH << 24 | nBitsTotalH >>> 8) & 4278255360;
+            dataWords[(nBitsLeft + 64 >>> 9 << 4) + 14] = (nBitsTotalL << 8 | nBitsTotalL >>> 24) & 16711935 | (nBitsTotalL << 24 | nBitsTotalL >>> 8) & 4278255360;
+            data.sigBytes = (dataWords.length + 1) * 4;
+            this._process();
+            var hash = this._hash;
+            var H = hash.words;
+            for (var i = 0; i < 4; i++) {
+              var H_i = H[i];
+              H[i] = (H_i << 8 | H_i >>> 24) & 16711935 | (H_i << 24 | H_i >>> 8) & 4278255360;
+            }
+            return hash;
+          },
+          clone: function() {
+            var clone = Hasher.clone.call(this);
+            clone._hash = this._hash.clone();
+            return clone;
+          }
+        });
+        function FF(a, b, c, d, x, s, t) {
+          var n = a + (b & c | ~b & d) + x + t;
+          return (n << s | n >>> 32 - s) + b;
+        }
+        function GG(a, b, c, d, x, s, t) {
+          var n = a + (b & d | c & ~d) + x + t;
+          return (n << s | n >>> 32 - s) + b;
+        }
+        function HH(a, b, c, d, x, s, t) {
+          var n = a + (b ^ c ^ d) + x + t;
+          return (n << s | n >>> 32 - s) + b;
+        }
+        function II(a, b, c, d, x, s, t) {
+          var n = a + (c ^ (b | ~d)) + x + t;
+          return (n << s | n >>> 32 - s) + b;
+        }
+        C.MD5 = Hasher._createHelper(MD5);
+        C.HmacMD5 = Hasher._createHmacHelper(MD5);
+      })(Math);
+      return CryptoJS.MD5;
+    });
+  }
+});
+
+// node_modules/crypto-js/sha1.js
+var require_sha1 = __commonJS({
+  "node_modules/crypto-js/sha1.js"(exports2, module2) {
+    (function(root, factory) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var WordArray = C_lib.WordArray;
+        var Hasher = C_lib.Hasher;
+        var C_algo = C.algo;
+        var W = [];
+        var SHA1 = C_algo.SHA1 = Hasher.extend({
+          _doReset: function() {
+            this._hash = new WordArray.init([
+              1732584193,
+              4023233417,
+              2562383102,
+              271733878,
+              3285377520
+            ]);
+          },
+          _doProcessBlock: function(M, offset) {
+            var H = this._hash.words;
+            var a = H[0];
+            var b = H[1];
+            var c = H[2];
+            var d = H[3];
+            var e = H[4];
+            for (var i = 0; i < 80; i++) {
+              if (i < 16) {
+                W[i] = M[offset + i] | 0;
+              } else {
+                var n = W[i - 3] ^ W[i - 8] ^ W[i - 14] ^ W[i - 16];
+                W[i] = n << 1 | n >>> 31;
+              }
+              var t = (a << 5 | a >>> 27) + e + W[i];
+              if (i < 20) {
+                t += (b & c | ~b & d) + 1518500249;
+              } else if (i < 40) {
+                t += (b ^ c ^ d) + 1859775393;
+              } else if (i < 60) {
+                t += (b & c | b & d | c & d) - 1894007588;
+              } else {
+                t += (b ^ c ^ d) - 899497514;
+              }
+              e = d;
+              d = c;
+              c = b << 30 | b >>> 2;
+              b = a;
+              a = t;
+            }
+            H[0] = H[0] + a | 0;
+            H[1] = H[1] + b | 0;
+            H[2] = H[2] + c | 0;
+            H[3] = H[3] + d | 0;
+            H[4] = H[4] + e | 0;
+          },
+          _doFinalize: function() {
+            var data = this._data;
+            var dataWords = data.words;
+            var nBitsTotal = this._nDataBytes * 8;
+            var nBitsLeft = data.sigBytes * 8;
+            dataWords[nBitsLeft >>> 5] |= 128 << 24 - nBitsLeft % 32;
+            dataWords[(nBitsLeft + 64 >>> 9 << 4) + 14] = Math.floor(nBitsTotal / 4294967296);
+            dataWords[(nBitsLeft + 64 >>> 9 << 4) + 15] = nBitsTotal;
+            data.sigBytes = dataWords.length * 4;
+            this._process();
+            return this._hash;
+          },
+          clone: function() {
+            var clone = Hasher.clone.call(this);
+            clone._hash = this._hash.clone();
+            return clone;
+          }
+        });
+        C.SHA1 = Hasher._createHelper(SHA1);
+        C.HmacSHA1 = Hasher._createHmacHelper(SHA1);
+      })();
+      return CryptoJS.SHA1;
+    });
+  }
+});
+
+// node_modules/crypto-js/sha256.js
+var require_sha256 = __commonJS({
+  "node_modules/crypto-js/sha256.js"(exports2, module2) {
+    (function(root, factory) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function(Math2) {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var WordArray = C_lib.WordArray;
+        var Hasher = C_lib.Hasher;
+        var C_algo = C.algo;
+        var H = [];
+        var K = [];
+        (function() {
+          function isPrime(n2) {
+            var sqrtN = Math2.sqrt(n2);
+            for (var factor = 2; factor <= sqrtN; factor++) {
+              if (!(n2 % factor)) {
+                return false;
+              }
+            }
+            return true;
+          }
+          function getFractionalBits(n2) {
+            return (n2 - (n2 | 0)) * 4294967296 | 0;
+          }
+          var n = 2;
+          var nPrime = 0;
+          while (nPrime < 64) {
+            if (isPrime(n)) {
+              if (nPrime < 8) {
+                H[nPrime] = getFractionalBits(Math2.pow(n, 1 / 2));
+              }
+              K[nPrime] = getFractionalBits(Math2.pow(n, 1 / 3));
+              nPrime++;
+            }
+            n++;
+          }
+        })();
+        var W = [];
+        var SHA256 = C_algo.SHA256 = Hasher.extend({
+          _doReset: function() {
+            this._hash = new WordArray.init(H.slice(0));
+          },
+          _doProcessBlock: function(M, offset) {
+            var H2 = this._hash.words;
+            var a = H2[0];
+            var b = H2[1];
+            var c = H2[2];
+            var d = H2[3];
+            var e = H2[4];
+            var f = H2[5];
+            var g = H2[6];
+            var h = H2[7];
+            for (var i = 0; i < 64; i++) {
+              if (i < 16) {
+                W[i] = M[offset + i] | 0;
+              } else {
+                var gamma0x = W[i - 15];
+                var gamma0 = (gamma0x << 25 | gamma0x >>> 7) ^ (gamma0x << 14 | gamma0x >>> 18) ^ gamma0x >>> 3;
+                var gamma1x = W[i - 2];
+                var gamma1 = (gamma1x << 15 | gamma1x >>> 17) ^ (gamma1x << 13 | gamma1x >>> 19) ^ gamma1x >>> 10;
+                W[i] = gamma0 + W[i - 7] + gamma1 + W[i - 16];
+              }
+              var ch = e & f ^ ~e & g;
+              var maj = a & b ^ a & c ^ b & c;
+              var sigma0 = (a << 30 | a >>> 2) ^ (a << 19 | a >>> 13) ^ (a << 10 | a >>> 22);
+              var sigma1 = (e << 26 | e >>> 6) ^ (e << 21 | e >>> 11) ^ (e << 7 | e >>> 25);
+              var t1 = h + sigma1 + ch + K[i] + W[i];
+              var t2 = sigma0 + maj;
+              h = g;
+              g = f;
+              f = e;
+              e = d + t1 | 0;
+              d = c;
+              c = b;
+              b = a;
+              a = t1 + t2 | 0;
+            }
+            H2[0] = H2[0] + a | 0;
+            H2[1] = H2[1] + b | 0;
+            H2[2] = H2[2] + c | 0;
+            H2[3] = H2[3] + d | 0;
+            H2[4] = H2[4] + e | 0;
+            H2[5] = H2[5] + f | 0;
+            H2[6] = H2[6] + g | 0;
+            H2[7] = H2[7] + h | 0;
+          },
+          _doFinalize: function() {
+            var data = this._data;
+            var dataWords = data.words;
+            var nBitsTotal = this._nDataBytes * 8;
+            var nBitsLeft = data.sigBytes * 8;
+            dataWords[nBitsLeft >>> 5] |= 128 << 24 - nBitsLeft % 32;
+            dataWords[(nBitsLeft + 64 >>> 9 << 4) + 14] = Math2.floor(nBitsTotal / 4294967296);
+            dataWords[(nBitsLeft + 64 >>> 9 << 4) + 15] = nBitsTotal;
+            data.sigBytes = dataWords.length * 4;
+            this._process();
+            return this._hash;
+          },
+          clone: function() {
+            var clone = Hasher.clone.call(this);
+            clone._hash = this._hash.clone();
+            return clone;
+          }
+        });
+        C.SHA256 = Hasher._createHelper(SHA256);
+        C.HmacSHA256 = Hasher._createHmacHelper(SHA256);
+      })(Math);
+      return CryptoJS.SHA256;
+    });
+  }
+});
+
+// node_modules/crypto-js/sha224.js
+var require_sha224 = __commonJS({
+  "node_modules/crypto-js/sha224.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_sha256());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./sha256"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var WordArray = C_lib.WordArray;
+        var C_algo = C.algo;
+        var SHA256 = C_algo.SHA256;
+        var SHA224 = C_algo.SHA224 = SHA256.extend({
+          _doReset: function() {
+            this._hash = new WordArray.init([
+              3238371032,
+              914150663,
+              812702999,
+              4144912697,
+              4290775857,
+              1750603025,
+              1694076839,
+              3204075428
+            ]);
+          },
+          _doFinalize: function() {
+            var hash = SHA256._doFinalize.call(this);
+            hash.sigBytes -= 4;
+            return hash;
+          }
+        });
+        C.SHA224 = SHA256._createHelper(SHA224);
+        C.HmacSHA224 = SHA256._createHmacHelper(SHA224);
+      })();
+      return CryptoJS.SHA224;
+    });
+  }
+});
+
+// node_modules/crypto-js/sha512.js
+var require_sha512 = __commonJS({
+  "node_modules/crypto-js/sha512.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_x64_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./x64-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var Hasher = C_lib.Hasher;
+        var C_x64 = C.x64;
+        var X64Word = C_x64.Word;
+        var X64WordArray = C_x64.WordArray;
+        var C_algo = C.algo;
+        function X64Word_create() {
+          return X64Word.create.apply(X64Word, arguments);
+        }
+        var K = [
+          X64Word_create(1116352408, 3609767458),
+          X64Word_create(1899447441, 602891725),
+          X64Word_create(3049323471, 3964484399),
+          X64Word_create(3921009573, 2173295548),
+          X64Word_create(961987163, 4081628472),
+          X64Word_create(1508970993, 3053834265),
+          X64Word_create(2453635748, 2937671579),
+          X64Word_create(2870763221, 3664609560),
+          X64Word_create(3624381080, 2734883394),
+          X64Word_create(310598401, 1164996542),
+          X64Word_create(607225278, 1323610764),
+          X64Word_create(1426881987, 3590304994),
+          X64Word_create(1925078388, 4068182383),
+          X64Word_create(2162078206, 991336113),
+          X64Word_create(2614888103, 633803317),
+          X64Word_create(3248222580, 3479774868),
+          X64Word_create(3835390401, 2666613458),
+          X64Word_create(4022224774, 944711139),
+          X64Word_create(264347078, 2341262773),
+          X64Word_create(604807628, 2007800933),
+          X64Word_create(770255983, 1495990901),
+          X64Word_create(1249150122, 1856431235),
+          X64Word_create(1555081692, 3175218132),
+          X64Word_create(1996064986, 2198950837),
+          X64Word_create(2554220882, 3999719339),
+          X64Word_create(2821834349, 766784016),
+          X64Word_create(2952996808, 2566594879),
+          X64Word_create(3210313671, 3203337956),
+          X64Word_create(3336571891, 1034457026),
+          X64Word_create(3584528711, 2466948901),
+          X64Word_create(113926993, 3758326383),
+          X64Word_create(338241895, 168717936),
+          X64Word_create(666307205, 1188179964),
+          X64Word_create(773529912, 1546045734),
+          X64Word_create(1294757372, 1522805485),
+          X64Word_create(1396182291, 2643833823),
+          X64Word_create(1695183700, 2343527390),
+          X64Word_create(1986661051, 1014477480),
+          X64Word_create(2177026350, 1206759142),
+          X64Word_create(2456956037, 344077627),
+          X64Word_create(2730485921, 1290863460),
+          X64Word_create(2820302411, 3158454273),
+          X64Word_create(3259730800, 3505952657),
+          X64Word_create(3345764771, 106217008),
+          X64Word_create(3516065817, 3606008344),
+          X64Word_create(3600352804, 1432725776),
+          X64Word_create(4094571909, 1467031594),
+          X64Word_create(275423344, 851169720),
+          X64Word_create(430227734, 3100823752),
+          X64Word_create(506948616, 1363258195),
+          X64Word_create(659060556, 3750685593),
+          X64Word_create(883997877, 3785050280),
+          X64Word_create(958139571, 3318307427),
+          X64Word_create(1322822218, 3812723403),
+          X64Word_create(1537002063, 2003034995),
+          X64Word_create(1747873779, 3602036899),
+          X64Word_create(1955562222, 1575990012),
+          X64Word_create(2024104815, 1125592928),
+          X64Word_create(2227730452, 2716904306),
+          X64Word_create(2361852424, 442776044),
+          X64Word_create(2428436474, 593698344),
+          X64Word_create(2756734187, 3733110249),
+          X64Word_create(3204031479, 2999351573),
+          X64Word_create(3329325298, 3815920427),
+          X64Word_create(3391569614, 3928383900),
+          X64Word_create(3515267271, 566280711),
+          X64Word_create(3940187606, 3454069534),
+          X64Word_create(4118630271, 4000239992),
+          X64Word_create(116418474, 1914138554),
+          X64Word_create(174292421, 2731055270),
+          X64Word_create(289380356, 3203993006),
+          X64Word_create(460393269, 320620315),
+          X64Word_create(685471733, 587496836),
+          X64Word_create(852142971, 1086792851),
+          X64Word_create(1017036298, 365543100),
+          X64Word_create(1126000580, 2618297676),
+          X64Word_create(1288033470, 3409855158),
+          X64Word_create(1501505948, 4234509866),
+          X64Word_create(1607167915, 987167468),
+          X64Word_create(1816402316, 1246189591)
+        ];
+        var W = [];
+        (function() {
+          for (var i = 0; i < 80; i++) {
+            W[i] = X64Word_create();
+          }
+        })();
+        var SHA512 = C_algo.SHA512 = Hasher.extend({
+          _doReset: function() {
+            this._hash = new X64WordArray.init([
+              new X64Word.init(1779033703, 4089235720),
+              new X64Word.init(3144134277, 2227873595),
+              new X64Word.init(1013904242, 4271175723),
+              new X64Word.init(2773480762, 1595750129),
+              new X64Word.init(1359893119, 2917565137),
+              new X64Word.init(2600822924, 725511199),
+              new X64Word.init(528734635, 4215389547),
+              new X64Word.init(1541459225, 327033209)
+            ]);
+          },
+          _doProcessBlock: function(M, offset) {
+            var H = this._hash.words;
+            var H0 = H[0];
+            var H1 = H[1];
+            var H2 = H[2];
+            var H3 = H[3];
+            var H4 = H[4];
+            var H5 = H[5];
+            var H6 = H[6];
+            var H7 = H[7];
+            var H0h = H0.high;
+            var H0l = H0.low;
+            var H1h = H1.high;
+            var H1l = H1.low;
+            var H2h = H2.high;
+            var H2l = H2.low;
+            var H3h = H3.high;
+            var H3l = H3.low;
+            var H4h = H4.high;
+            var H4l = H4.low;
+            var H5h = H5.high;
+            var H5l = H5.low;
+            var H6h = H6.high;
+            var H6l = H6.low;
+            var H7h = H7.high;
+            var H7l = H7.low;
+            var ah = H0h;
+            var al = H0l;
+            var bh = H1h;
+            var bl = H1l;
+            var ch = H2h;
+            var cl = H2l;
+            var dh = H3h;
+            var dl = H3l;
+            var eh = H4h;
+            var el = H4l;
+            var fh = H5h;
+            var fl = H5l;
+            var gh = H6h;
+            var gl = H6l;
+            var hh = H7h;
+            var hl = H7l;
+            for (var i = 0; i < 80; i++) {
+              var Wil;
+              var Wih;
+              var Wi = W[i];
+              if (i < 16) {
+                Wih = Wi.high = M[offset + i * 2] | 0;
+                Wil = Wi.low = M[offset + i * 2 + 1] | 0;
+              } else {
+                var gamma0x = W[i - 15];
+                var gamma0xh = gamma0x.high;
+                var gamma0xl = gamma0x.low;
+                var gamma0h = (gamma0xh >>> 1 | gamma0xl << 31) ^ (gamma0xh >>> 8 | gamma0xl << 24) ^ gamma0xh >>> 7;
+                var gamma0l = (gamma0xl >>> 1 | gamma0xh << 31) ^ (gamma0xl >>> 8 | gamma0xh << 24) ^ (gamma0xl >>> 7 | gamma0xh << 25);
+                var gamma1x = W[i - 2];
+                var gamma1xh = gamma1x.high;
+                var gamma1xl = gamma1x.low;
+                var gamma1h = (gamma1xh >>> 19 | gamma1xl << 13) ^ (gamma1xh << 3 | gamma1xl >>> 29) ^ gamma1xh >>> 6;
+                var gamma1l = (gamma1xl >>> 19 | gamma1xh << 13) ^ (gamma1xl << 3 | gamma1xh >>> 29) ^ (gamma1xl >>> 6 | gamma1xh << 26);
+                var Wi7 = W[i - 7];
+                var Wi7h = Wi7.high;
+                var Wi7l = Wi7.low;
+                var Wi16 = W[i - 16];
+                var Wi16h = Wi16.high;
+                var Wi16l = Wi16.low;
+                Wil = gamma0l + Wi7l;
+                Wih = gamma0h + Wi7h + (Wil >>> 0 < gamma0l >>> 0 ? 1 : 0);
+                Wil = Wil + gamma1l;
+                Wih = Wih + gamma1h + (Wil >>> 0 < gamma1l >>> 0 ? 1 : 0);
+                Wil = Wil + Wi16l;
+                Wih = Wih + Wi16h + (Wil >>> 0 < Wi16l >>> 0 ? 1 : 0);
+                Wi.high = Wih;
+                Wi.low = Wil;
+              }
+              var chh = eh & fh ^ ~eh & gh;
+              var chl = el & fl ^ ~el & gl;
+              var majh = ah & bh ^ ah & ch ^ bh & ch;
+              var majl = al & bl ^ al & cl ^ bl & cl;
+              var sigma0h = (ah >>> 28 | al << 4) ^ (ah << 30 | al >>> 2) ^ (ah << 25 | al >>> 7);
+              var sigma0l = (al >>> 28 | ah << 4) ^ (al << 30 | ah >>> 2) ^ (al << 25 | ah >>> 7);
+              var sigma1h = (eh >>> 14 | el << 18) ^ (eh >>> 18 | el << 14) ^ (eh << 23 | el >>> 9);
+              var sigma1l = (el >>> 14 | eh << 18) ^ (el >>> 18 | eh << 14) ^ (el << 23 | eh >>> 9);
+              var Ki = K[i];
+              var Kih = Ki.high;
+              var Kil = Ki.low;
+              var t1l = hl + sigma1l;
+              var t1h = hh + sigma1h + (t1l >>> 0 < hl >>> 0 ? 1 : 0);
+              var t1l = t1l + chl;
+              var t1h = t1h + chh + (t1l >>> 0 < chl >>> 0 ? 1 : 0);
+              var t1l = t1l + Kil;
+              var t1h = t1h + Kih + (t1l >>> 0 < Kil >>> 0 ? 1 : 0);
+              var t1l = t1l + Wil;
+              var t1h = t1h + Wih + (t1l >>> 0 < Wil >>> 0 ? 1 : 0);
+              var t2l = sigma0l + majl;
+              var t2h = sigma0h + majh + (t2l >>> 0 < sigma0l >>> 0 ? 1 : 0);
+              hh = gh;
+              hl = gl;
+              gh = fh;
+              gl = fl;
+              fh = eh;
+              fl = el;
+              el = dl + t1l | 0;
+              eh = dh + t1h + (el >>> 0 < dl >>> 0 ? 1 : 0) | 0;
+              dh = ch;
+              dl = cl;
+              ch = bh;
+              cl = bl;
+              bh = ah;
+              bl = al;
+              al = t1l + t2l | 0;
+              ah = t1h + t2h + (al >>> 0 < t1l >>> 0 ? 1 : 0) | 0;
+            }
+            H0l = H0.low = H0l + al;
+            H0.high = H0h + ah + (H0l >>> 0 < al >>> 0 ? 1 : 0);
+            H1l = H1.low = H1l + bl;
+            H1.high = H1h + bh + (H1l >>> 0 < bl >>> 0 ? 1 : 0);
+            H2l = H2.low = H2l + cl;
+            H2.high = H2h + ch + (H2l >>> 0 < cl >>> 0 ? 1 : 0);
+            H3l = H3.low = H3l + dl;
+            H3.high = H3h + dh + (H3l >>> 0 < dl >>> 0 ? 1 : 0);
+            H4l = H4.low = H4l + el;
+            H4.high = H4h + eh + (H4l >>> 0 < el >>> 0 ? 1 : 0);
+            H5l = H5.low = H5l + fl;
+            H5.high = H5h + fh + (H5l >>> 0 < fl >>> 0 ? 1 : 0);
+            H6l = H6.low = H6l + gl;
+            H6.high = H6h + gh + (H6l >>> 0 < gl >>> 0 ? 1 : 0);
+            H7l = H7.low = H7l + hl;
+            H7.high = H7h + hh + (H7l >>> 0 < hl >>> 0 ? 1 : 0);
+          },
+          _doFinalize: function() {
+            var data = this._data;
+            var dataWords = data.words;
+            var nBitsTotal = this._nDataBytes * 8;
+            var nBitsLeft = data.sigBytes * 8;
+            dataWords[nBitsLeft >>> 5] |= 128 << 24 - nBitsLeft % 32;
+            dataWords[(nBitsLeft + 128 >>> 10 << 5) + 30] = Math.floor(nBitsTotal / 4294967296);
+            dataWords[(nBitsLeft + 128 >>> 10 << 5) + 31] = nBitsTotal;
+            data.sigBytes = dataWords.length * 4;
+            this._process();
+            var hash = this._hash.toX32();
+            return hash;
+          },
+          clone: function() {
+            var clone = Hasher.clone.call(this);
+            clone._hash = this._hash.clone();
+            return clone;
+          },
+          blockSize: 1024 / 32
+        });
+        C.SHA512 = Hasher._createHelper(SHA512);
+        C.HmacSHA512 = Hasher._createHmacHelper(SHA512);
+      })();
+      return CryptoJS.SHA512;
+    });
+  }
+});
+
+// node_modules/crypto-js/sha384.js
+var require_sha384 = __commonJS({
+  "node_modules/crypto-js/sha384.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_x64_core(), require_sha512());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./x64-core", "./sha512"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_x64 = C.x64;
+        var X64Word = C_x64.Word;
+        var X64WordArray = C_x64.WordArray;
+        var C_algo = C.algo;
+        var SHA512 = C_algo.SHA512;
+        var SHA384 = C_algo.SHA384 = SHA512.extend({
+          _doReset: function() {
+            this._hash = new X64WordArray.init([
+              new X64Word.init(3418070365, 3238371032),
+              new X64Word.init(1654270250, 914150663),
+              new X64Word.init(2438529370, 812702999),
+              new X64Word.init(355462360, 4144912697),
+              new X64Word.init(1731405415, 4290775857),
+              new X64Word.init(2394180231, 1750603025),
+              new X64Word.init(3675008525, 1694076839),
+              new X64Word.init(1203062813, 3204075428)
+            ]);
+          },
+          _doFinalize: function() {
+            var hash = SHA512._doFinalize.call(this);
+            hash.sigBytes -= 16;
+            return hash;
+          }
+        });
+        C.SHA384 = SHA512._createHelper(SHA384);
+        C.HmacSHA384 = SHA512._createHmacHelper(SHA384);
+      })();
+      return CryptoJS.SHA384;
+    });
+  }
+});
+
+// node_modules/crypto-js/sha3.js
+var require_sha3 = __commonJS({
+  "node_modules/crypto-js/sha3.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_x64_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./x64-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function(Math2) {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var WordArray = C_lib.WordArray;
+        var Hasher = C_lib.Hasher;
+        var C_x64 = C.x64;
+        var X64Word = C_x64.Word;
+        var C_algo = C.algo;
+        var RHO_OFFSETS = [];
+        var PI_INDEXES = [];
+        var ROUND_CONSTANTS = [];
+        (function() {
+          var x = 1, y = 0;
+          for (var t = 0; t < 24; t++) {
+            RHO_OFFSETS[x + 5 * y] = (t + 1) * (t + 2) / 2 % 64;
+            var newX = y % 5;
+            var newY = (2 * x + 3 * y) % 5;
+            x = newX;
+            y = newY;
+          }
+          for (var x = 0; x < 5; x++) {
+            for (var y = 0; y < 5; y++) {
+              PI_INDEXES[x + 5 * y] = y + (2 * x + 3 * y) % 5 * 5;
+            }
+          }
+          var LFSR = 1;
+          for (var i = 0; i < 24; i++) {
+            var roundConstantMsw = 0;
+            var roundConstantLsw = 0;
+            for (var j = 0; j < 7; j++) {
+              if (LFSR & 1) {
+                var bitPosition = (1 << j) - 1;
+                if (bitPosition < 32) {
+                  roundConstantLsw ^= 1 << bitPosition;
+                } else {
+                  roundConstantMsw ^= 1 << bitPosition - 32;
+                }
+              }
+              if (LFSR & 128) {
+                LFSR = LFSR << 1 ^ 113;
+              } else {
+                LFSR <<= 1;
+              }
+            }
+            ROUND_CONSTANTS[i] = X64Word.create(roundConstantMsw, roundConstantLsw);
+          }
+        })();
+        var T = [];
+        (function() {
+          for (var i = 0; i < 25; i++) {
+            T[i] = X64Word.create();
+          }
+        })();
+        var SHA3 = C_algo.SHA3 = Hasher.extend({
+          /**
+           * Configuration options.
+           *
+           * @property {number} outputLength
+           *   The desired number of bits in the output hash.
+           *   Only values permitted are: 224, 256, 384, 512.
+           *   Default: 512
+           */
+          cfg: Hasher.cfg.extend({
+            outputLength: 512
+          }),
+          _doReset: function() {
+            var state = this._state = [];
+            for (var i = 0; i < 25; i++) {
+              state[i] = new X64Word.init();
+            }
+            this.blockSize = (1600 - 2 * this.cfg.outputLength) / 32;
+          },
+          _doProcessBlock: function(M, offset) {
+            var state = this._state;
+            var nBlockSizeLanes = this.blockSize / 2;
+            for (var i = 0; i < nBlockSizeLanes; i++) {
+              var M2i = M[offset + 2 * i];
+              var M2i1 = M[offset + 2 * i + 1];
+              M2i = (M2i << 8 | M2i >>> 24) & 16711935 | (M2i << 24 | M2i >>> 8) & 4278255360;
+              M2i1 = (M2i1 << 8 | M2i1 >>> 24) & 16711935 | (M2i1 << 24 | M2i1 >>> 8) & 4278255360;
+              var lane = state[i];
+              lane.high ^= M2i1;
+              lane.low ^= M2i;
+            }
+            for (var round = 0; round < 24; round++) {
+              for (var x = 0; x < 5; x++) {
+                var tMsw = 0, tLsw = 0;
+                for (var y = 0; y < 5; y++) {
+                  var lane = state[x + 5 * y];
+                  tMsw ^= lane.high;
+                  tLsw ^= lane.low;
+                }
+                var Tx = T[x];
+                Tx.high = tMsw;
+                Tx.low = tLsw;
+              }
+              for (var x = 0; x < 5; x++) {
+                var Tx4 = T[(x + 4) % 5];
+                var Tx1 = T[(x + 1) % 5];
+                var Tx1Msw = Tx1.high;
+                var Tx1Lsw = Tx1.low;
+                var tMsw = Tx4.high ^ (Tx1Msw << 1 | Tx1Lsw >>> 31);
+                var tLsw = Tx4.low ^ (Tx1Lsw << 1 | Tx1Msw >>> 31);
+                for (var y = 0; y < 5; y++) {
+                  var lane = state[x + 5 * y];
+                  lane.high ^= tMsw;
+                  lane.low ^= tLsw;
+                }
+              }
+              for (var laneIndex = 1; laneIndex < 25; laneIndex++) {
+                var tMsw;
+                var tLsw;
+                var lane = state[laneIndex];
+                var laneMsw = lane.high;
+                var laneLsw = lane.low;
+                var rhoOffset = RHO_OFFSETS[laneIndex];
+                if (rhoOffset < 32) {
+                  tMsw = laneMsw << rhoOffset | laneLsw >>> 32 - rhoOffset;
+                  tLsw = laneLsw << rhoOffset | laneMsw >>> 32 - rhoOffset;
+                } else {
+                  tMsw = laneLsw << rhoOffset - 32 | laneMsw >>> 64 - rhoOffset;
+                  tLsw = laneMsw << rhoOffset - 32 | laneLsw >>> 64 - rhoOffset;
+                }
+                var TPiLane = T[PI_INDEXES[laneIndex]];
+                TPiLane.high = tMsw;
+                TPiLane.low = tLsw;
+              }
+              var T0 = T[0];
+              var state0 = state[0];
+              T0.high = state0.high;
+              T0.low = state0.low;
+              for (var x = 0; x < 5; x++) {
+                for (var y = 0; y < 5; y++) {
+                  var laneIndex = x + 5 * y;
+                  var lane = state[laneIndex];
+                  var TLane = T[laneIndex];
+                  var Tx1Lane = T[(x + 1) % 5 + 5 * y];
+                  var Tx2Lane = T[(x + 2) % 5 + 5 * y];
+                  lane.high = TLane.high ^ ~Tx1Lane.high & Tx2Lane.high;
+                  lane.low = TLane.low ^ ~Tx1Lane.low & Tx2Lane.low;
+                }
+              }
+              var lane = state[0];
+              var roundConstant = ROUND_CONSTANTS[round];
+              lane.high ^= roundConstant.high;
+              lane.low ^= roundConstant.low;
+            }
+          },
+          _doFinalize: function() {
+            var data = this._data;
+            var dataWords = data.words;
+            var nBitsTotal = this._nDataBytes * 8;
+            var nBitsLeft = data.sigBytes * 8;
+            var blockSizeBits = this.blockSize * 32;
+            dataWords[nBitsLeft >>> 5] |= 1 << 24 - nBitsLeft % 32;
+            dataWords[(Math2.ceil((nBitsLeft + 1) / blockSizeBits) * blockSizeBits >>> 5) - 1] |= 128;
+            data.sigBytes = dataWords.length * 4;
+            this._process();
+            var state = this._state;
+            var outputLengthBytes = this.cfg.outputLength / 8;
+            var outputLengthLanes = outputLengthBytes / 8;
+            var hashWords = [];
+            for (var i = 0; i < outputLengthLanes; i++) {
+              var lane = state[i];
+              var laneMsw = lane.high;
+              var laneLsw = lane.low;
+              laneMsw = (laneMsw << 8 | laneMsw >>> 24) & 16711935 | (laneMsw << 24 | laneMsw >>> 8) & 4278255360;
+              laneLsw = (laneLsw << 8 | laneLsw >>> 24) & 16711935 | (laneLsw << 24 | laneLsw >>> 8) & 4278255360;
+              hashWords.push(laneLsw);
+              hashWords.push(laneMsw);
+            }
+            return new WordArray.init(hashWords, outputLengthBytes);
+          },
+          clone: function() {
+            var clone = Hasher.clone.call(this);
+            var state = clone._state = this._state.slice(0);
+            for (var i = 0; i < 25; i++) {
+              state[i] = state[i].clone();
+            }
+            return clone;
+          }
+        });
+        C.SHA3 = Hasher._createHelper(SHA3);
+        C.HmacSHA3 = Hasher._createHmacHelper(SHA3);
+      })(Math);
+      return CryptoJS.SHA3;
+    });
+  }
+});
+
+// node_modules/crypto-js/ripemd160.js
+var require_ripemd160 = __commonJS({
+  "node_modules/crypto-js/ripemd160.js"(exports2, module2) {
+    (function(root, factory) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      /** @preserve
+      	(c) 2012 by Cédric Mesnil. All rights reserved.
+      
+      	Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+      
+      	    - Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+      	    - Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+      
+      	THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+      	*/
+      (function(Math2) {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var WordArray = C_lib.WordArray;
+        var Hasher = C_lib.Hasher;
+        var C_algo = C.algo;
+        var _zl = WordArray.create([
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          7,
+          4,
+          13,
+          1,
+          10,
+          6,
+          15,
+          3,
+          12,
+          0,
+          9,
+          5,
+          2,
+          14,
+          11,
+          8,
+          3,
+          10,
+          14,
+          4,
+          9,
+          15,
+          8,
+          1,
+          2,
+          7,
+          0,
+          6,
+          13,
+          11,
+          5,
+          12,
+          1,
+          9,
+          11,
+          10,
+          0,
+          8,
+          12,
+          4,
+          13,
+          3,
+          7,
+          15,
+          14,
+          5,
+          6,
+          2,
+          4,
+          0,
+          5,
+          9,
+          7,
+          12,
+          2,
+          10,
+          14,
+          1,
+          3,
+          8,
+          11,
+          6,
+          15,
+          13
+        ]);
+        var _zr = WordArray.create([
+          5,
+          14,
+          7,
+          0,
+          9,
+          2,
+          11,
+          4,
+          13,
+          6,
+          15,
+          8,
+          1,
+          10,
+          3,
+          12,
+          6,
+          11,
+          3,
+          7,
+          0,
+          13,
+          5,
+          10,
+          14,
+          15,
+          8,
+          12,
+          4,
+          9,
+          1,
+          2,
+          15,
+          5,
+          1,
+          3,
+          7,
+          14,
+          6,
+          9,
+          11,
+          8,
+          12,
+          2,
+          10,
+          0,
+          4,
+          13,
+          8,
+          6,
+          4,
+          1,
+          3,
+          11,
+          15,
+          0,
+          5,
+          12,
+          2,
+          13,
+          9,
+          7,
+          10,
+          14,
+          12,
+          15,
+          10,
+          4,
+          1,
+          5,
+          8,
+          7,
+          6,
+          2,
+          13,
+          14,
+          0,
+          3,
+          9,
+          11
+        ]);
+        var _sl = WordArray.create([
+          11,
+          14,
+          15,
+          12,
+          5,
+          8,
+          7,
+          9,
+          11,
+          13,
+          14,
+          15,
+          6,
+          7,
+          9,
+          8,
+          7,
+          6,
+          8,
+          13,
+          11,
+          9,
+          7,
+          15,
+          7,
+          12,
+          15,
+          9,
+          11,
+          7,
+          13,
+          12,
+          11,
+          13,
+          6,
+          7,
+          14,
+          9,
+          13,
+          15,
+          14,
+          8,
+          13,
+          6,
+          5,
+          12,
+          7,
+          5,
+          11,
+          12,
+          14,
+          15,
+          14,
+          15,
+          9,
+          8,
+          9,
+          14,
+          5,
+          6,
+          8,
+          6,
+          5,
+          12,
+          9,
+          15,
+          5,
+          11,
+          6,
+          8,
+          13,
+          12,
+          5,
+          12,
+          13,
+          14,
+          11,
+          8,
+          5,
+          6
+        ]);
+        var _sr = WordArray.create([
+          8,
+          9,
+          9,
+          11,
+          13,
+          15,
+          15,
+          5,
+          7,
+          7,
+          8,
+          11,
+          14,
+          14,
+          12,
+          6,
+          9,
+          13,
+          15,
+          7,
+          12,
+          8,
+          9,
+          11,
+          7,
+          7,
+          12,
+          7,
+          6,
+          15,
+          13,
+          11,
+          9,
+          7,
+          15,
+          11,
+          8,
+          6,
+          6,
+          14,
+          12,
+          13,
+          5,
+          14,
+          13,
+          13,
+          7,
+          5,
+          15,
+          5,
+          8,
+          11,
+          14,
+          14,
+          6,
+          14,
+          6,
+          9,
+          12,
+          9,
+          12,
+          5,
+          15,
+          8,
+          8,
+          5,
+          12,
+          9,
+          12,
+          5,
+          14,
+          6,
+          8,
+          13,
+          6,
+          5,
+          15,
+          13,
+          11,
+          11
+        ]);
+        var _hl = WordArray.create([0, 1518500249, 1859775393, 2400959708, 2840853838]);
+        var _hr = WordArray.create([1352829926, 1548603684, 1836072691, 2053994217, 0]);
+        var RIPEMD160 = C_algo.RIPEMD160 = Hasher.extend({
+          _doReset: function() {
+            this._hash = WordArray.create([1732584193, 4023233417, 2562383102, 271733878, 3285377520]);
+          },
+          _doProcessBlock: function(M, offset) {
+            for (var i = 0; i < 16; i++) {
+              var offset_i = offset + i;
+              var M_offset_i = M[offset_i];
+              M[offset_i] = (M_offset_i << 8 | M_offset_i >>> 24) & 16711935 | (M_offset_i << 24 | M_offset_i >>> 8) & 4278255360;
+            }
+            var H = this._hash.words;
+            var hl = _hl.words;
+            var hr = _hr.words;
+            var zl = _zl.words;
+            var zr = _zr.words;
+            var sl = _sl.words;
+            var sr = _sr.words;
+            var al, bl, cl, dl, el;
+            var ar, br, cr, dr, er;
+            ar = al = H[0];
+            br = bl = H[1];
+            cr = cl = H[2];
+            dr = dl = H[3];
+            er = el = H[4];
+            var t;
+            for (var i = 0; i < 80; i += 1) {
+              t = al + M[offset + zl[i]] | 0;
+              if (i < 16) {
+                t += f1(bl, cl, dl) + hl[0];
+              } else if (i < 32) {
+                t += f2(bl, cl, dl) + hl[1];
+              } else if (i < 48) {
+                t += f3(bl, cl, dl) + hl[2];
+              } else if (i < 64) {
+                t += f4(bl, cl, dl) + hl[3];
+              } else {
+                t += f5(bl, cl, dl) + hl[4];
+              }
+              t = t | 0;
+              t = rotl(t, sl[i]);
+              t = t + el | 0;
+              al = el;
+              el = dl;
+              dl = rotl(cl, 10);
+              cl = bl;
+              bl = t;
+              t = ar + M[offset + zr[i]] | 0;
+              if (i < 16) {
+                t += f5(br, cr, dr) + hr[0];
+              } else if (i < 32) {
+                t += f4(br, cr, dr) + hr[1];
+              } else if (i < 48) {
+                t += f3(br, cr, dr) + hr[2];
+              } else if (i < 64) {
+                t += f2(br, cr, dr) + hr[3];
+              } else {
+                t += f1(br, cr, dr) + hr[4];
+              }
+              t = t | 0;
+              t = rotl(t, sr[i]);
+              t = t + er | 0;
+              ar = er;
+              er = dr;
+              dr = rotl(cr, 10);
+              cr = br;
+              br = t;
+            }
+            t = H[1] + cl + dr | 0;
+            H[1] = H[2] + dl + er | 0;
+            H[2] = H[3] + el + ar | 0;
+            H[3] = H[4] + al + br | 0;
+            H[4] = H[0] + bl + cr | 0;
+            H[0] = t;
+          },
+          _doFinalize: function() {
+            var data = this._data;
+            var dataWords = data.words;
+            var nBitsTotal = this._nDataBytes * 8;
+            var nBitsLeft = data.sigBytes * 8;
+            dataWords[nBitsLeft >>> 5] |= 128 << 24 - nBitsLeft % 32;
+            dataWords[(nBitsLeft + 64 >>> 9 << 4) + 14] = (nBitsTotal << 8 | nBitsTotal >>> 24) & 16711935 | (nBitsTotal << 24 | nBitsTotal >>> 8) & 4278255360;
+            data.sigBytes = (dataWords.length + 1) * 4;
+            this._process();
+            var hash = this._hash;
+            var H = hash.words;
+            for (var i = 0; i < 5; i++) {
+              var H_i = H[i];
+              H[i] = (H_i << 8 | H_i >>> 24) & 16711935 | (H_i << 24 | H_i >>> 8) & 4278255360;
+            }
+            return hash;
+          },
+          clone: function() {
+            var clone = Hasher.clone.call(this);
+            clone._hash = this._hash.clone();
+            return clone;
+          }
+        });
+        function f1(x, y, z) {
+          return x ^ y ^ z;
+        }
+        function f2(x, y, z) {
+          return x & y | ~x & z;
+        }
+        function f3(x, y, z) {
+          return (x | ~y) ^ z;
+        }
+        function f4(x, y, z) {
+          return x & z | y & ~z;
+        }
+        function f5(x, y, z) {
+          return x ^ (y | ~z);
+        }
+        function rotl(x, n) {
+          return x << n | x >>> 32 - n;
+        }
+        C.RIPEMD160 = Hasher._createHelper(RIPEMD160);
+        C.HmacRIPEMD160 = Hasher._createHmacHelper(RIPEMD160);
+      })(Math);
+      return CryptoJS.RIPEMD160;
+    });
+  }
+});
+
+// node_modules/crypto-js/hmac.js
+var require_hmac = __commonJS({
+  "node_modules/crypto-js/hmac.js"(exports2, module2) {
+    (function(root, factory) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var Base = C_lib.Base;
+        var C_enc = C.enc;
+        var Utf8 = C_enc.Utf8;
+        var C_algo = C.algo;
+        var HMAC = C_algo.HMAC = Base.extend({
+          /**
+           * Initializes a newly created HMAC.
+           *
+           * @param {Hasher} hasher The hash algorithm to use.
+           * @param {WordArray|string} key The secret key.
+           *
+           * @example
+           *
+           *     var hmacHasher = CryptoJS.algo.HMAC.create(CryptoJS.algo.SHA256, key);
+           */
+          init: function(hasher, key) {
+            hasher = this._hasher = new hasher.init();
+            if (typeof key == "string") {
+              key = Utf8.parse(key);
+            }
+            var hasherBlockSize = hasher.blockSize;
+            var hasherBlockSizeBytes = hasherBlockSize * 4;
+            if (key.sigBytes > hasherBlockSizeBytes) {
+              key = hasher.finalize(key);
+            }
+            key.clamp();
+            var oKey = this._oKey = key.clone();
+            var iKey = this._iKey = key.clone();
+            var oKeyWords = oKey.words;
+            var iKeyWords = iKey.words;
+            for (var i = 0; i < hasherBlockSize; i++) {
+              oKeyWords[i] ^= 1549556828;
+              iKeyWords[i] ^= 909522486;
+            }
+            oKey.sigBytes = iKey.sigBytes = hasherBlockSizeBytes;
+            this.reset();
+          },
+          /**
+           * Resets this HMAC to its initial state.
+           *
+           * @example
+           *
+           *     hmacHasher.reset();
+           */
+          reset: function() {
+            var hasher = this._hasher;
+            hasher.reset();
+            hasher.update(this._iKey);
+          },
+          /**
+           * Updates this HMAC with a message.
+           *
+           * @param {WordArray|string} messageUpdate The message to append.
+           *
+           * @return {HMAC} This HMAC instance.
+           *
+           * @example
+           *
+           *     hmacHasher.update('message');
+           *     hmacHasher.update(wordArray);
+           */
+          update: function(messageUpdate) {
+            this._hasher.update(messageUpdate);
+            return this;
+          },
+          /**
+           * Finalizes the HMAC computation.
+           * Note that the finalize operation is effectively a destructive, read-once operation.
+           *
+           * @param {WordArray|string} messageUpdate (Optional) A final message update.
+           *
+           * @return {WordArray} The HMAC.
+           *
+           * @example
+           *
+           *     var hmac = hmacHasher.finalize();
+           *     var hmac = hmacHasher.finalize('message');
+           *     var hmac = hmacHasher.finalize(wordArray);
+           */
+          finalize: function(messageUpdate) {
+            var hasher = this._hasher;
+            var innerHash = hasher.finalize(messageUpdate);
+            hasher.reset();
+            var hmac = hasher.finalize(this._oKey.clone().concat(innerHash));
+            return hmac;
+          }
+        });
+      })();
+    });
+  }
+});
+
+// node_modules/crypto-js/pbkdf2.js
+var require_pbkdf2 = __commonJS({
+  "node_modules/crypto-js/pbkdf2.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_sha256(), require_hmac());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./sha256", "./hmac"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var Base = C_lib.Base;
+        var WordArray = C_lib.WordArray;
+        var C_algo = C.algo;
+        var SHA256 = C_algo.SHA256;
+        var HMAC = C_algo.HMAC;
+        var PBKDF2 = C_algo.PBKDF2 = Base.extend({
+          /**
+           * Configuration options.
+           *
+           * @property {number} keySize The key size in words to generate. Default: 4 (128 bits)
+           * @property {Hasher} hasher The hasher to use. Default: SHA256
+           * @property {number} iterations The number of iterations to perform. Default: 250000
+           */
+          cfg: Base.extend({
+            keySize: 128 / 32,
+            hasher: SHA256,
+            iterations: 25e4
+          }),
+          /**
+           * Initializes a newly created key derivation function.
+           *
+           * @param {Object} cfg (Optional) The configuration options to use for the derivation.
+           *
+           * @example
+           *
+           *     var kdf = CryptoJS.algo.PBKDF2.create();
+           *     var kdf = CryptoJS.algo.PBKDF2.create({ keySize: 8 });
+           *     var kdf = CryptoJS.algo.PBKDF2.create({ keySize: 8, iterations: 1000 });
+           */
+          init: function(cfg) {
+            this.cfg = this.cfg.extend(cfg);
+          },
+          /**
+           * Computes the Password-Based Key Derivation Function 2.
+           *
+           * @param {WordArray|string} password The password.
+           * @param {WordArray|string} salt A salt.
+           *
+           * @return {WordArray} The derived key.
+           *
+           * @example
+           *
+           *     var key = kdf.compute(password, salt);
+           */
+          compute: function(password, salt) {
+            var cfg = this.cfg;
+            var hmac = HMAC.create(cfg.hasher, password);
+            var derivedKey = WordArray.create();
+            var blockIndex = WordArray.create([1]);
+            var derivedKeyWords = derivedKey.words;
+            var blockIndexWords = blockIndex.words;
+            var keySize = cfg.keySize;
+            var iterations = cfg.iterations;
+            while (derivedKeyWords.length < keySize) {
+              var block = hmac.update(salt).finalize(blockIndex);
+              hmac.reset();
+              var blockWords = block.words;
+              var blockWordsLength = blockWords.length;
+              var intermediate = block;
+              for (var i = 1; i < iterations; i++) {
+                intermediate = hmac.finalize(intermediate);
+                hmac.reset();
+                var intermediateWords = intermediate.words;
+                for (var j = 0; j < blockWordsLength; j++) {
+                  blockWords[j] ^= intermediateWords[j];
+                }
+              }
+              derivedKey.concat(block);
+              blockIndexWords[0]++;
+            }
+            derivedKey.sigBytes = keySize * 4;
+            return derivedKey;
+          }
+        });
+        C.PBKDF2 = function(password, salt, cfg) {
+          return PBKDF2.create(cfg).compute(password, salt);
+        };
+      })();
+      return CryptoJS.PBKDF2;
+    });
+  }
+});
+
+// node_modules/crypto-js/evpkdf.js
+var require_evpkdf = __commonJS({
+  "node_modules/crypto-js/evpkdf.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_sha1(), require_hmac());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./sha1", "./hmac"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var Base = C_lib.Base;
+        var WordArray = C_lib.WordArray;
+        var C_algo = C.algo;
+        var MD5 = C_algo.MD5;
+        var EvpKDF = C_algo.EvpKDF = Base.extend({
+          /**
+           * Configuration options.
+           *
+           * @property {number} keySize The key size in words to generate. Default: 4 (128 bits)
+           * @property {Hasher} hasher The hash algorithm to use. Default: MD5
+           * @property {number} iterations The number of iterations to perform. Default: 1
+           */
+          cfg: Base.extend({
+            keySize: 128 / 32,
+            hasher: MD5,
+            iterations: 1
+          }),
+          /**
+           * Initializes a newly created key derivation function.
+           *
+           * @param {Object} cfg (Optional) The configuration options to use for the derivation.
+           *
+           * @example
+           *
+           *     var kdf = CryptoJS.algo.EvpKDF.create();
+           *     var kdf = CryptoJS.algo.EvpKDF.create({ keySize: 8 });
+           *     var kdf = CryptoJS.algo.EvpKDF.create({ keySize: 8, iterations: 1000 });
+           */
+          init: function(cfg) {
+            this.cfg = this.cfg.extend(cfg);
+          },
+          /**
+           * Derives a key from a password.
+           *
+           * @param {WordArray|string} password The password.
+           * @param {WordArray|string} salt A salt.
+           *
+           * @return {WordArray} The derived key.
+           *
+           * @example
+           *
+           *     var key = kdf.compute(password, salt);
+           */
+          compute: function(password, salt) {
+            var block;
+            var cfg = this.cfg;
+            var hasher = cfg.hasher.create();
+            var derivedKey = WordArray.create();
+            var derivedKeyWords = derivedKey.words;
+            var keySize = cfg.keySize;
+            var iterations = cfg.iterations;
+            while (derivedKeyWords.length < keySize) {
+              if (block) {
+                hasher.update(block);
+              }
+              block = hasher.update(password).finalize(salt);
+              hasher.reset();
+              for (var i = 1; i < iterations; i++) {
+                block = hasher.finalize(block);
+                hasher.reset();
+              }
+              derivedKey.concat(block);
+            }
+            derivedKey.sigBytes = keySize * 4;
+            return derivedKey;
+          }
+        });
+        C.EvpKDF = function(password, salt, cfg) {
+          return EvpKDF.create(cfg).compute(password, salt);
+        };
+      })();
+      return CryptoJS.EvpKDF;
+    });
+  }
+});
+
+// node_modules/crypto-js/cipher-core.js
+var require_cipher_core = __commonJS({
+  "node_modules/crypto-js/cipher-core.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_evpkdf());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./evpkdf"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      CryptoJS.lib.Cipher || (function(undefined2) {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var Base = C_lib.Base;
+        var WordArray = C_lib.WordArray;
+        var BufferedBlockAlgorithm = C_lib.BufferedBlockAlgorithm;
+        var C_enc = C.enc;
+        var Utf8 = C_enc.Utf8;
+        var Base64 = C_enc.Base64;
+        var C_algo = C.algo;
+        var EvpKDF = C_algo.EvpKDF;
+        var Cipher = C_lib.Cipher = BufferedBlockAlgorithm.extend({
+          /**
+           * Configuration options.
+           *
+           * @property {WordArray} iv The IV to use for this operation.
+           */
+          cfg: Base.extend(),
+          /**
+           * Creates this cipher in encryption mode.
+           *
+           * @param {WordArray} key The key.
+           * @param {Object} cfg (Optional) The configuration options to use for this operation.
+           *
+           * @return {Cipher} A cipher instance.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var cipher = CryptoJS.algo.AES.createEncryptor(keyWordArray, { iv: ivWordArray });
+           */
+          createEncryptor: function(key, cfg) {
+            return this.create(this._ENC_XFORM_MODE, key, cfg);
+          },
+          /**
+           * Creates this cipher in decryption mode.
+           *
+           * @param {WordArray} key The key.
+           * @param {Object} cfg (Optional) The configuration options to use for this operation.
+           *
+           * @return {Cipher} A cipher instance.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var cipher = CryptoJS.algo.AES.createDecryptor(keyWordArray, { iv: ivWordArray });
+           */
+          createDecryptor: function(key, cfg) {
+            return this.create(this._DEC_XFORM_MODE, key, cfg);
+          },
+          /**
+           * Initializes a newly created cipher.
+           *
+           * @param {number} xformMode Either the encryption or decryption transormation mode constant.
+           * @param {WordArray} key The key.
+           * @param {Object} cfg (Optional) The configuration options to use for this operation.
+           *
+           * @example
+           *
+           *     var cipher = CryptoJS.algo.AES.create(CryptoJS.algo.AES._ENC_XFORM_MODE, keyWordArray, { iv: ivWordArray });
+           */
+          init: function(xformMode, key, cfg) {
+            this.cfg = this.cfg.extend(cfg);
+            this._xformMode = xformMode;
+            this._key = key;
+            this.reset();
+          },
+          /**
+           * Resets this cipher to its initial state.
+           *
+           * @example
+           *
+           *     cipher.reset();
+           */
+          reset: function() {
+            BufferedBlockAlgorithm.reset.call(this);
+            this._doReset();
+          },
+          /**
+           * Adds data to be encrypted or decrypted.
+           *
+           * @param {WordArray|string} dataUpdate The data to encrypt or decrypt.
+           *
+           * @return {WordArray} The data after processing.
+           *
+           * @example
+           *
+           *     var encrypted = cipher.process('data');
+           *     var encrypted = cipher.process(wordArray);
+           */
+          process: function(dataUpdate) {
+            this._append(dataUpdate);
+            return this._process();
+          },
+          /**
+           * Finalizes the encryption or decryption process.
+           * Note that the finalize operation is effectively a destructive, read-once operation.
+           *
+           * @param {WordArray|string} dataUpdate The final data to encrypt or decrypt.
+           *
+           * @return {WordArray} The data after final processing.
+           *
+           * @example
+           *
+           *     var encrypted = cipher.finalize();
+           *     var encrypted = cipher.finalize('data');
+           *     var encrypted = cipher.finalize(wordArray);
+           */
+          finalize: function(dataUpdate) {
+            if (dataUpdate) {
+              this._append(dataUpdate);
+            }
+            var finalProcessedData = this._doFinalize();
+            return finalProcessedData;
+          },
+          keySize: 128 / 32,
+          ivSize: 128 / 32,
+          _ENC_XFORM_MODE: 1,
+          _DEC_XFORM_MODE: 2,
+          /**
+           * Creates shortcut functions to a cipher's object interface.
+           *
+           * @param {Cipher} cipher The cipher to create a helper for.
+           *
+           * @return {Object} An object with encrypt and decrypt shortcut functions.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var AES = CryptoJS.lib.Cipher._createHelper(CryptoJS.algo.AES);
+           */
+          _createHelper: /* @__PURE__ */ (function() {
+            function selectCipherStrategy(key) {
+              if (typeof key == "string") {
+                return PasswordBasedCipher;
+              } else {
+                return SerializableCipher;
+              }
+            }
+            return function(cipher) {
+              return {
+                encrypt: function(message, key, cfg) {
+                  return selectCipherStrategy(key).encrypt(cipher, message, key, cfg);
+                },
+                decrypt: function(ciphertext, key, cfg) {
+                  return selectCipherStrategy(key).decrypt(cipher, ciphertext, key, cfg);
+                }
+              };
+            };
+          })()
+        });
+        var StreamCipher = C_lib.StreamCipher = Cipher.extend({
+          _doFinalize: function() {
+            var finalProcessedBlocks = this._process(true);
+            return finalProcessedBlocks;
+          },
+          blockSize: 1
+        });
+        var C_mode = C.mode = {};
+        var BlockCipherMode = C_lib.BlockCipherMode = Base.extend({
+          /**
+           * Creates this mode for encryption.
+           *
+           * @param {Cipher} cipher A block cipher instance.
+           * @param {Array} iv The IV words.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var mode = CryptoJS.mode.CBC.createEncryptor(cipher, iv.words);
+           */
+          createEncryptor: function(cipher, iv) {
+            return this.Encryptor.create(cipher, iv);
+          },
+          /**
+           * Creates this mode for decryption.
+           *
+           * @param {Cipher} cipher A block cipher instance.
+           * @param {Array} iv The IV words.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var mode = CryptoJS.mode.CBC.createDecryptor(cipher, iv.words);
+           */
+          createDecryptor: function(cipher, iv) {
+            return this.Decryptor.create(cipher, iv);
+          },
+          /**
+           * Initializes a newly created mode.
+           *
+           * @param {Cipher} cipher A block cipher instance.
+           * @param {Array} iv The IV words.
+           *
+           * @example
+           *
+           *     var mode = CryptoJS.mode.CBC.Encryptor.create(cipher, iv.words);
+           */
+          init: function(cipher, iv) {
+            this._cipher = cipher;
+            this._iv = iv;
+          }
+        });
+        var CBC = C_mode.CBC = (function() {
+          var CBC2 = BlockCipherMode.extend();
+          CBC2.Encryptor = CBC2.extend({
+            /**
+             * Processes the data block at offset.
+             *
+             * @param {Array} words The data words to operate on.
+             * @param {number} offset The offset where the block starts.
+             *
+             * @example
+             *
+             *     mode.processBlock(data.words, offset);
+             */
+            processBlock: function(words, offset) {
+              var cipher = this._cipher;
+              var blockSize = cipher.blockSize;
+              xorBlock.call(this, words, offset, blockSize);
+              cipher.encryptBlock(words, offset);
+              this._prevBlock = words.slice(offset, offset + blockSize);
+            }
+          });
+          CBC2.Decryptor = CBC2.extend({
+            /**
+             * Processes the data block at offset.
+             *
+             * @param {Array} words The data words to operate on.
+             * @param {number} offset The offset where the block starts.
+             *
+             * @example
+             *
+             *     mode.processBlock(data.words, offset);
+             */
+            processBlock: function(words, offset) {
+              var cipher = this._cipher;
+              var blockSize = cipher.blockSize;
+              var thisBlock = words.slice(offset, offset + blockSize);
+              cipher.decryptBlock(words, offset);
+              xorBlock.call(this, words, offset, blockSize);
+              this._prevBlock = thisBlock;
+            }
+          });
+          function xorBlock(words, offset, blockSize) {
+            var block;
+            var iv = this._iv;
+            if (iv) {
+              block = iv;
+              this._iv = undefined2;
+            } else {
+              block = this._prevBlock;
+            }
+            for (var i = 0; i < blockSize; i++) {
+              words[offset + i] ^= block[i];
+            }
+          }
+          return CBC2;
+        })();
+        var C_pad = C.pad = {};
+        var Pkcs7 = C_pad.Pkcs7 = {
+          /**
+           * Pads data using the algorithm defined in PKCS #5/7.
+           *
+           * @param {WordArray} data The data to pad.
+           * @param {number} blockSize The multiple that the data should be padded to.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     CryptoJS.pad.Pkcs7.pad(wordArray, 4);
+           */
+          pad: function(data, blockSize) {
+            var blockSizeBytes = blockSize * 4;
+            var nPaddingBytes = blockSizeBytes - data.sigBytes % blockSizeBytes;
+            var paddingWord = nPaddingBytes << 24 | nPaddingBytes << 16 | nPaddingBytes << 8 | nPaddingBytes;
+            var paddingWords = [];
+            for (var i = 0; i < nPaddingBytes; i += 4) {
+              paddingWords.push(paddingWord);
+            }
+            var padding = WordArray.create(paddingWords, nPaddingBytes);
+            data.concat(padding);
+          },
+          /**
+           * Unpads data that had been padded using the algorithm defined in PKCS #5/7.
+           *
+           * @param {WordArray} data The data to unpad.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     CryptoJS.pad.Pkcs7.unpad(wordArray);
+           */
+          unpad: function(data) {
+            var nPaddingBytes = data.words[data.sigBytes - 1 >>> 2] & 255;
+            data.sigBytes -= nPaddingBytes;
+          }
+        };
+        var BlockCipher = C_lib.BlockCipher = Cipher.extend({
+          /**
+           * Configuration options.
+           *
+           * @property {Mode} mode The block mode to use. Default: CBC
+           * @property {Padding} padding The padding strategy to use. Default: Pkcs7
+           */
+          cfg: Cipher.cfg.extend({
+            mode: CBC,
+            padding: Pkcs7
+          }),
+          reset: function() {
+            var modeCreator;
+            Cipher.reset.call(this);
+            var cfg = this.cfg;
+            var iv = cfg.iv;
+            var mode = cfg.mode;
+            if (this._xformMode == this._ENC_XFORM_MODE) {
+              modeCreator = mode.createEncryptor;
+            } else {
+              modeCreator = mode.createDecryptor;
+              this._minBufferSize = 1;
+            }
+            if (this._mode && this._mode.__creator == modeCreator) {
+              this._mode.init(this, iv && iv.words);
+            } else {
+              this._mode = modeCreator.call(mode, this, iv && iv.words);
+              this._mode.__creator = modeCreator;
+            }
+          },
+          _doProcessBlock: function(words, offset) {
+            this._mode.processBlock(words, offset);
+          },
+          _doFinalize: function() {
+            var finalProcessedBlocks;
+            var padding = this.cfg.padding;
+            if (this._xformMode == this._ENC_XFORM_MODE) {
+              padding.pad(this._data, this.blockSize);
+              finalProcessedBlocks = this._process(true);
+            } else {
+              finalProcessedBlocks = this._process(true);
+              padding.unpad(finalProcessedBlocks);
+            }
+            return finalProcessedBlocks;
+          },
+          blockSize: 128 / 32
+        });
+        var CipherParams = C_lib.CipherParams = Base.extend({
+          /**
+           * Initializes a newly created cipher params object.
+           *
+           * @param {Object} cipherParams An object with any of the possible cipher parameters.
+           *
+           * @example
+           *
+           *     var cipherParams = CryptoJS.lib.CipherParams.create({
+           *         ciphertext: ciphertextWordArray,
+           *         key: keyWordArray,
+           *         iv: ivWordArray,
+           *         salt: saltWordArray,
+           *         algorithm: CryptoJS.algo.AES,
+           *         mode: CryptoJS.mode.CBC,
+           *         padding: CryptoJS.pad.PKCS7,
+           *         blockSize: 4,
+           *         formatter: CryptoJS.format.OpenSSL
+           *     });
+           */
+          init: function(cipherParams) {
+            this.mixIn(cipherParams);
+          },
+          /**
+           * Converts this cipher params object to a string.
+           *
+           * @param {Format} formatter (Optional) The formatting strategy to use.
+           *
+           * @return {string} The stringified cipher params.
+           *
+           * @throws Error If neither the formatter nor the default formatter is set.
+           *
+           * @example
+           *
+           *     var string = cipherParams + '';
+           *     var string = cipherParams.toString();
+           *     var string = cipherParams.toString(CryptoJS.format.OpenSSL);
+           */
+          toString: function(formatter) {
+            return (formatter || this.formatter).stringify(this);
+          }
+        });
+        var C_format = C.format = {};
+        var OpenSSLFormatter = C_format.OpenSSL = {
+          /**
+           * Converts a cipher params object to an OpenSSL-compatible string.
+           *
+           * @param {CipherParams} cipherParams The cipher params object.
+           *
+           * @return {string} The OpenSSL-compatible string.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var openSSLString = CryptoJS.format.OpenSSL.stringify(cipherParams);
+           */
+          stringify: function(cipherParams) {
+            var wordArray;
+            var ciphertext = cipherParams.ciphertext;
+            var salt = cipherParams.salt;
+            if (salt) {
+              wordArray = WordArray.create([1398893684, 1701076831]).concat(salt).concat(ciphertext);
+            } else {
+              wordArray = ciphertext;
+            }
+            return wordArray.toString(Base64);
+          },
+          /**
+           * Converts an OpenSSL-compatible string to a cipher params object.
+           *
+           * @param {string} openSSLStr The OpenSSL-compatible string.
+           *
+           * @return {CipherParams} The cipher params object.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var cipherParams = CryptoJS.format.OpenSSL.parse(openSSLString);
+           */
+          parse: function(openSSLStr) {
+            var salt;
+            var ciphertext = Base64.parse(openSSLStr);
+            var ciphertextWords = ciphertext.words;
+            if (ciphertextWords[0] == 1398893684 && ciphertextWords[1] == 1701076831) {
+              salt = WordArray.create(ciphertextWords.slice(2, 4));
+              ciphertextWords.splice(0, 4);
+              ciphertext.sigBytes -= 16;
+            }
+            return CipherParams.create({ ciphertext, salt });
+          }
+        };
+        var SerializableCipher = C_lib.SerializableCipher = Base.extend({
+          /**
+           * Configuration options.
+           *
+           * @property {Formatter} format The formatting strategy to convert cipher param objects to and from a string. Default: OpenSSL
+           */
+          cfg: Base.extend({
+            format: OpenSSLFormatter
+          }),
+          /**
+           * Encrypts a message.
+           *
+           * @param {Cipher} cipher The cipher algorithm to use.
+           * @param {WordArray|string} message The message to encrypt.
+           * @param {WordArray} key The key.
+           * @param {Object} cfg (Optional) The configuration options to use for this operation.
+           *
+           * @return {CipherParams} A cipher params object.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var ciphertextParams = CryptoJS.lib.SerializableCipher.encrypt(CryptoJS.algo.AES, message, key);
+           *     var ciphertextParams = CryptoJS.lib.SerializableCipher.encrypt(CryptoJS.algo.AES, message, key, { iv: iv });
+           *     var ciphertextParams = CryptoJS.lib.SerializableCipher.encrypt(CryptoJS.algo.AES, message, key, { iv: iv, format: CryptoJS.format.OpenSSL });
+           */
+          encrypt: function(cipher, message, key, cfg) {
+            cfg = this.cfg.extend(cfg);
+            var encryptor = cipher.createEncryptor(key, cfg);
+            var ciphertext = encryptor.finalize(message);
+            var cipherCfg = encryptor.cfg;
+            return CipherParams.create({
+              ciphertext,
+              key,
+              iv: cipherCfg.iv,
+              algorithm: cipher,
+              mode: cipherCfg.mode,
+              padding: cipherCfg.padding,
+              blockSize: cipher.blockSize,
+              formatter: cfg.format
+            });
+          },
+          /**
+           * Decrypts serialized ciphertext.
+           *
+           * @param {Cipher} cipher The cipher algorithm to use.
+           * @param {CipherParams|string} ciphertext The ciphertext to decrypt.
+           * @param {WordArray} key The key.
+           * @param {Object} cfg (Optional) The configuration options to use for this operation.
+           *
+           * @return {WordArray} The plaintext.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var plaintext = CryptoJS.lib.SerializableCipher.decrypt(CryptoJS.algo.AES, formattedCiphertext, key, { iv: iv, format: CryptoJS.format.OpenSSL });
+           *     var plaintext = CryptoJS.lib.SerializableCipher.decrypt(CryptoJS.algo.AES, ciphertextParams, key, { iv: iv, format: CryptoJS.format.OpenSSL });
+           */
+          decrypt: function(cipher, ciphertext, key, cfg) {
+            cfg = this.cfg.extend(cfg);
+            ciphertext = this._parse(ciphertext, cfg.format);
+            var plaintext = cipher.createDecryptor(key, cfg).finalize(ciphertext.ciphertext);
+            return plaintext;
+          },
+          /**
+           * Converts serialized ciphertext to CipherParams,
+           * else assumed CipherParams already and returns ciphertext unchanged.
+           *
+           * @param {CipherParams|string} ciphertext The ciphertext.
+           * @param {Formatter} format The formatting strategy to use to parse serialized ciphertext.
+           *
+           * @return {CipherParams} The unserialized ciphertext.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var ciphertextParams = CryptoJS.lib.SerializableCipher._parse(ciphertextStringOrParams, format);
+           */
+          _parse: function(ciphertext, format) {
+            if (typeof ciphertext == "string") {
+              return format.parse(ciphertext, this);
+            } else {
+              return ciphertext;
+            }
+          }
+        });
+        var C_kdf = C.kdf = {};
+        var OpenSSLKdf = C_kdf.OpenSSL = {
+          /**
+           * Derives a key and IV from a password.
+           *
+           * @param {string} password The password to derive from.
+           * @param {number} keySize The size in words of the key to generate.
+           * @param {number} ivSize The size in words of the IV to generate.
+           * @param {WordArray|string} salt (Optional) A 64-bit salt to use. If omitted, a salt will be generated randomly.
+           *
+           * @return {CipherParams} A cipher params object with the key, IV, and salt.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var derivedParams = CryptoJS.kdf.OpenSSL.execute('Password', 256/32, 128/32);
+           *     var derivedParams = CryptoJS.kdf.OpenSSL.execute('Password', 256/32, 128/32, 'saltsalt');
+           */
+          execute: function(password, keySize, ivSize, salt, hasher) {
+            if (!salt) {
+              salt = WordArray.random(64 / 8);
+            }
+            if (!hasher) {
+              var key = EvpKDF.create({ keySize: keySize + ivSize }).compute(password, salt);
+            } else {
+              var key = EvpKDF.create({ keySize: keySize + ivSize, hasher }).compute(password, salt);
+            }
+            var iv = WordArray.create(key.words.slice(keySize), ivSize * 4);
+            key.sigBytes = keySize * 4;
+            return CipherParams.create({ key, iv, salt });
+          }
+        };
+        var PasswordBasedCipher = C_lib.PasswordBasedCipher = SerializableCipher.extend({
+          /**
+           * Configuration options.
+           *
+           * @property {KDF} kdf The key derivation function to use to generate a key and IV from a password. Default: OpenSSL
+           */
+          cfg: SerializableCipher.cfg.extend({
+            kdf: OpenSSLKdf
+          }),
+          /**
+           * Encrypts a message using a password.
+           *
+           * @param {Cipher} cipher The cipher algorithm to use.
+           * @param {WordArray|string} message The message to encrypt.
+           * @param {string} password The password.
+           * @param {Object} cfg (Optional) The configuration options to use for this operation.
+           *
+           * @return {CipherParams} A cipher params object.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var ciphertextParams = CryptoJS.lib.PasswordBasedCipher.encrypt(CryptoJS.algo.AES, message, 'password');
+           *     var ciphertextParams = CryptoJS.lib.PasswordBasedCipher.encrypt(CryptoJS.algo.AES, message, 'password', { format: CryptoJS.format.OpenSSL });
+           */
+          encrypt: function(cipher, message, password, cfg) {
+            cfg = this.cfg.extend(cfg);
+            var derivedParams = cfg.kdf.execute(password, cipher.keySize, cipher.ivSize, cfg.salt, cfg.hasher);
+            cfg.iv = derivedParams.iv;
+            var ciphertext = SerializableCipher.encrypt.call(this, cipher, message, derivedParams.key, cfg);
+            ciphertext.mixIn(derivedParams);
+            return ciphertext;
+          },
+          /**
+           * Decrypts serialized ciphertext using a password.
+           *
+           * @param {Cipher} cipher The cipher algorithm to use.
+           * @param {CipherParams|string} ciphertext The ciphertext to decrypt.
+           * @param {string} password The password.
+           * @param {Object} cfg (Optional) The configuration options to use for this operation.
+           *
+           * @return {WordArray} The plaintext.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var plaintext = CryptoJS.lib.PasswordBasedCipher.decrypt(CryptoJS.algo.AES, formattedCiphertext, 'password', { format: CryptoJS.format.OpenSSL });
+           *     var plaintext = CryptoJS.lib.PasswordBasedCipher.decrypt(CryptoJS.algo.AES, ciphertextParams, 'password', { format: CryptoJS.format.OpenSSL });
+           */
+          decrypt: function(cipher, ciphertext, password, cfg) {
+            cfg = this.cfg.extend(cfg);
+            ciphertext = this._parse(ciphertext, cfg.format);
+            var derivedParams = cfg.kdf.execute(password, cipher.keySize, cipher.ivSize, ciphertext.salt, cfg.hasher);
+            cfg.iv = derivedParams.iv;
+            var plaintext = SerializableCipher.decrypt.call(this, cipher, ciphertext, derivedParams.key, cfg);
+            return plaintext;
+          }
+        });
+      })();
+    });
+  }
+});
+
+// node_modules/crypto-js/mode-cfb.js
+var require_mode_cfb = __commonJS({
+  "node_modules/crypto-js/mode-cfb.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      CryptoJS.mode.CFB = (function() {
+        var CFB = CryptoJS.lib.BlockCipherMode.extend();
+        CFB.Encryptor = CFB.extend({
+          processBlock: function(words, offset) {
+            var cipher = this._cipher;
+            var blockSize = cipher.blockSize;
+            generateKeystreamAndEncrypt.call(this, words, offset, blockSize, cipher);
+            this._prevBlock = words.slice(offset, offset + blockSize);
+          }
+        });
+        CFB.Decryptor = CFB.extend({
+          processBlock: function(words, offset) {
+            var cipher = this._cipher;
+            var blockSize = cipher.blockSize;
+            var thisBlock = words.slice(offset, offset + blockSize);
+            generateKeystreamAndEncrypt.call(this, words, offset, blockSize, cipher);
+            this._prevBlock = thisBlock;
+          }
+        });
+        function generateKeystreamAndEncrypt(words, offset, blockSize, cipher) {
+          var keystream;
+          var iv = this._iv;
+          if (iv) {
+            keystream = iv.slice(0);
+            this._iv = void 0;
+          } else {
+            keystream = this._prevBlock;
+          }
+          cipher.encryptBlock(keystream, 0);
+          for (var i = 0; i < blockSize; i++) {
+            words[offset + i] ^= keystream[i];
+          }
+        }
+        return CFB;
+      })();
+      return CryptoJS.mode.CFB;
+    });
+  }
+});
+
+// node_modules/crypto-js/mode-ctr.js
+var require_mode_ctr = __commonJS({
+  "node_modules/crypto-js/mode-ctr.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      CryptoJS.mode.CTR = (function() {
+        var CTR = CryptoJS.lib.BlockCipherMode.extend();
+        var Encryptor = CTR.Encryptor = CTR.extend({
+          processBlock: function(words, offset) {
+            var cipher = this._cipher;
+            var blockSize = cipher.blockSize;
+            var iv = this._iv;
+            var counter = this._counter;
+            if (iv) {
+              counter = this._counter = iv.slice(0);
+              this._iv = void 0;
+            }
+            var keystream = counter.slice(0);
+            cipher.encryptBlock(keystream, 0);
+            counter[blockSize - 1] = counter[blockSize - 1] + 1 | 0;
+            for (var i = 0; i < blockSize; i++) {
+              words[offset + i] ^= keystream[i];
+            }
+          }
+        });
+        CTR.Decryptor = Encryptor;
+        return CTR;
+      })();
+      return CryptoJS.mode.CTR;
+    });
+  }
+});
+
+// node_modules/crypto-js/mode-ctr-gladman.js
+var require_mode_ctr_gladman = __commonJS({
+  "node_modules/crypto-js/mode-ctr-gladman.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      /** @preserve
+       * Counter block mode compatible with  Dr Brian Gladman fileenc.c
+       * derived from CryptoJS.mode.CTR
+       * Jan Hruby jhruby.web@gmail.com
+       */
+      CryptoJS.mode.CTRGladman = (function() {
+        var CTRGladman = CryptoJS.lib.BlockCipherMode.extend();
+        function incWord(word) {
+          if ((word >> 24 & 255) === 255) {
+            var b1 = word >> 16 & 255;
+            var b2 = word >> 8 & 255;
+            var b3 = word & 255;
+            if (b1 === 255) {
+              b1 = 0;
+              if (b2 === 255) {
+                b2 = 0;
+                if (b3 === 255) {
+                  b3 = 0;
+                } else {
+                  ++b3;
+                }
+              } else {
+                ++b2;
+              }
+            } else {
+              ++b1;
+            }
+            word = 0;
+            word += b1 << 16;
+            word += b2 << 8;
+            word += b3;
+          } else {
+            word += 1 << 24;
+          }
+          return word;
+        }
+        function incCounter(counter) {
+          if ((counter[0] = incWord(counter[0])) === 0) {
+            counter[1] = incWord(counter[1]);
+          }
+          return counter;
+        }
+        var Encryptor = CTRGladman.Encryptor = CTRGladman.extend({
+          processBlock: function(words, offset) {
+            var cipher = this._cipher;
+            var blockSize = cipher.blockSize;
+            var iv = this._iv;
+            var counter = this._counter;
+            if (iv) {
+              counter = this._counter = iv.slice(0);
+              this._iv = void 0;
+            }
+            incCounter(counter);
+            var keystream = counter.slice(0);
+            cipher.encryptBlock(keystream, 0);
+            for (var i = 0; i < blockSize; i++) {
+              words[offset + i] ^= keystream[i];
+            }
+          }
+        });
+        CTRGladman.Decryptor = Encryptor;
+        return CTRGladman;
+      })();
+      return CryptoJS.mode.CTRGladman;
+    });
+  }
+});
+
+// node_modules/crypto-js/mode-ofb.js
+var require_mode_ofb = __commonJS({
+  "node_modules/crypto-js/mode-ofb.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      CryptoJS.mode.OFB = (function() {
+        var OFB = CryptoJS.lib.BlockCipherMode.extend();
+        var Encryptor = OFB.Encryptor = OFB.extend({
+          processBlock: function(words, offset) {
+            var cipher = this._cipher;
+            var blockSize = cipher.blockSize;
+            var iv = this._iv;
+            var keystream = this._keystream;
+            if (iv) {
+              keystream = this._keystream = iv.slice(0);
+              this._iv = void 0;
+            }
+            cipher.encryptBlock(keystream, 0);
+            for (var i = 0; i < blockSize; i++) {
+              words[offset + i] ^= keystream[i];
+            }
+          }
+        });
+        OFB.Decryptor = Encryptor;
+        return OFB;
+      })();
+      return CryptoJS.mode.OFB;
+    });
+  }
+});
+
+// node_modules/crypto-js/mode-ecb.js
+var require_mode_ecb = __commonJS({
+  "node_modules/crypto-js/mode-ecb.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      CryptoJS.mode.ECB = (function() {
+        var ECB = CryptoJS.lib.BlockCipherMode.extend();
+        ECB.Encryptor = ECB.extend({
+          processBlock: function(words, offset) {
+            this._cipher.encryptBlock(words, offset);
+          }
+        });
+        ECB.Decryptor = ECB.extend({
+          processBlock: function(words, offset) {
+            this._cipher.decryptBlock(words, offset);
+          }
+        });
+        return ECB;
+      })();
+      return CryptoJS.mode.ECB;
+    });
+  }
+});
+
+// node_modules/crypto-js/pad-ansix923.js
+var require_pad_ansix923 = __commonJS({
+  "node_modules/crypto-js/pad-ansix923.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      CryptoJS.pad.AnsiX923 = {
+        pad: function(data, blockSize) {
+          var dataSigBytes = data.sigBytes;
+          var blockSizeBytes = blockSize * 4;
+          var nPaddingBytes = blockSizeBytes - dataSigBytes % blockSizeBytes;
+          var lastBytePos = dataSigBytes + nPaddingBytes - 1;
+          data.clamp();
+          data.words[lastBytePos >>> 2] |= nPaddingBytes << 24 - lastBytePos % 4 * 8;
+          data.sigBytes += nPaddingBytes;
+        },
+        unpad: function(data) {
+          var nPaddingBytes = data.words[data.sigBytes - 1 >>> 2] & 255;
+          data.sigBytes -= nPaddingBytes;
+        }
+      };
+      return CryptoJS.pad.Ansix923;
+    });
+  }
+});
+
+// node_modules/crypto-js/pad-iso10126.js
+var require_pad_iso10126 = __commonJS({
+  "node_modules/crypto-js/pad-iso10126.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      CryptoJS.pad.Iso10126 = {
+        pad: function(data, blockSize) {
+          var blockSizeBytes = blockSize * 4;
+          var nPaddingBytes = blockSizeBytes - data.sigBytes % blockSizeBytes;
+          data.concat(CryptoJS.lib.WordArray.random(nPaddingBytes - 1)).concat(CryptoJS.lib.WordArray.create([nPaddingBytes << 24], 1));
+        },
+        unpad: function(data) {
+          var nPaddingBytes = data.words[data.sigBytes - 1 >>> 2] & 255;
+          data.sigBytes -= nPaddingBytes;
+        }
+      };
+      return CryptoJS.pad.Iso10126;
+    });
+  }
+});
+
+// node_modules/crypto-js/pad-iso97971.js
+var require_pad_iso97971 = __commonJS({
+  "node_modules/crypto-js/pad-iso97971.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      CryptoJS.pad.Iso97971 = {
+        pad: function(data, blockSize) {
+          data.concat(CryptoJS.lib.WordArray.create([2147483648], 1));
+          CryptoJS.pad.ZeroPadding.pad(data, blockSize);
+        },
+        unpad: function(data) {
+          CryptoJS.pad.ZeroPadding.unpad(data);
+          data.sigBytes--;
+        }
+      };
+      return CryptoJS.pad.Iso97971;
+    });
+  }
+});
+
+// node_modules/crypto-js/pad-zeropadding.js
+var require_pad_zeropadding = __commonJS({
+  "node_modules/crypto-js/pad-zeropadding.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      CryptoJS.pad.ZeroPadding = {
+        pad: function(data, blockSize) {
+          var blockSizeBytes = blockSize * 4;
+          data.clamp();
+          data.sigBytes += blockSizeBytes - (data.sigBytes % blockSizeBytes || blockSizeBytes);
+        },
+        unpad: function(data) {
+          var dataWords = data.words;
+          var i = data.sigBytes - 1;
+          for (var i = data.sigBytes - 1; i >= 0; i--) {
+            if (dataWords[i >>> 2] >>> 24 - i % 4 * 8 & 255) {
+              data.sigBytes = i + 1;
+              break;
+            }
+          }
+        }
+      };
+      return CryptoJS.pad.ZeroPadding;
+    });
+  }
+});
+
+// node_modules/crypto-js/pad-nopadding.js
+var require_pad_nopadding = __commonJS({
+  "node_modules/crypto-js/pad-nopadding.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      CryptoJS.pad.NoPadding = {
+        pad: function() {
+        },
+        unpad: function() {
+        }
+      };
+      return CryptoJS.pad.NoPadding;
+    });
+  }
+});
+
+// node_modules/crypto-js/format-hex.js
+var require_format_hex = __commonJS({
+  "node_modules/crypto-js/format-hex.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function(undefined2) {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var CipherParams = C_lib.CipherParams;
+        var C_enc = C.enc;
+        var Hex = C_enc.Hex;
+        var C_format = C.format;
+        var HexFormatter = C_format.Hex = {
+          /**
+           * Converts the ciphertext of a cipher params object to a hexadecimally encoded string.
+           *
+           * @param {CipherParams} cipherParams The cipher params object.
+           *
+           * @return {string} The hexadecimally encoded string.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var hexString = CryptoJS.format.Hex.stringify(cipherParams);
+           */
+          stringify: function(cipherParams) {
+            return cipherParams.ciphertext.toString(Hex);
+          },
+          /**
+           * Converts a hexadecimally encoded ciphertext string to a cipher params object.
+           *
+           * @param {string} input The hexadecimally encoded string.
+           *
+           * @return {CipherParams} The cipher params object.
+           *
+           * @static
+           *
+           * @example
+           *
+           *     var cipherParams = CryptoJS.format.Hex.parse(hexString);
+           */
+          parse: function(input) {
+            var ciphertext = Hex.parse(input);
+            return CipherParams.create({ ciphertext });
+          }
+        };
+      })();
+      return CryptoJS.format.Hex;
+    });
+  }
+});
+
+// node_modules/crypto-js/aes.js
+var require_aes = __commonJS({
+  "node_modules/crypto-js/aes.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_enc_base64(), require_md5(), require_evpkdf(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./enc-base64", "./md5", "./evpkdf", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var BlockCipher = C_lib.BlockCipher;
+        var C_algo = C.algo;
+        var SBOX = [];
+        var INV_SBOX = [];
+        var SUB_MIX_0 = [];
+        var SUB_MIX_1 = [];
+        var SUB_MIX_2 = [];
+        var SUB_MIX_3 = [];
+        var INV_SUB_MIX_0 = [];
+        var INV_SUB_MIX_1 = [];
+        var INV_SUB_MIX_2 = [];
+        var INV_SUB_MIX_3 = [];
+        (function() {
+          var d = [];
+          for (var i = 0; i < 256; i++) {
+            if (i < 128) {
+              d[i] = i << 1;
+            } else {
+              d[i] = i << 1 ^ 283;
+            }
+          }
+          var x = 0;
+          var xi = 0;
+          for (var i = 0; i < 256; i++) {
+            var sx = xi ^ xi << 1 ^ xi << 2 ^ xi << 3 ^ xi << 4;
+            sx = sx >>> 8 ^ sx & 255 ^ 99;
+            SBOX[x] = sx;
+            INV_SBOX[sx] = x;
+            var x2 = d[x];
+            var x4 = d[x2];
+            var x8 = d[x4];
+            var t = d[sx] * 257 ^ sx * 16843008;
+            SUB_MIX_0[x] = t << 24 | t >>> 8;
+            SUB_MIX_1[x] = t << 16 | t >>> 16;
+            SUB_MIX_2[x] = t << 8 | t >>> 24;
+            SUB_MIX_3[x] = t;
+            var t = x8 * 16843009 ^ x4 * 65537 ^ x2 * 257 ^ x * 16843008;
+            INV_SUB_MIX_0[sx] = t << 24 | t >>> 8;
+            INV_SUB_MIX_1[sx] = t << 16 | t >>> 16;
+            INV_SUB_MIX_2[sx] = t << 8 | t >>> 24;
+            INV_SUB_MIX_3[sx] = t;
+            if (!x) {
+              x = xi = 1;
+            } else {
+              x = x2 ^ d[d[d[x8 ^ x2]]];
+              xi ^= d[d[xi]];
+            }
+          }
+        })();
+        var RCON = [0, 1, 2, 4, 8, 16, 32, 64, 128, 27, 54];
+        var AES = C_algo.AES = BlockCipher.extend({
+          _doReset: function() {
+            var t;
+            if (this._nRounds && this._keyPriorReset === this._key) {
+              return;
+            }
+            var key = this._keyPriorReset = this._key;
+            var keyWords = key.words;
+            var keySize = key.sigBytes / 4;
+            var nRounds = this._nRounds = keySize + 6;
+            var ksRows = (nRounds + 1) * 4;
+            var keySchedule = this._keySchedule = [];
+            for (var ksRow = 0; ksRow < ksRows; ksRow++) {
+              if (ksRow < keySize) {
+                keySchedule[ksRow] = keyWords[ksRow];
+              } else {
+                t = keySchedule[ksRow - 1];
+                if (!(ksRow % keySize)) {
+                  t = t << 8 | t >>> 24;
+                  t = SBOX[t >>> 24] << 24 | SBOX[t >>> 16 & 255] << 16 | SBOX[t >>> 8 & 255] << 8 | SBOX[t & 255];
+                  t ^= RCON[ksRow / keySize | 0] << 24;
+                } else if (keySize > 6 && ksRow % keySize == 4) {
+                  t = SBOX[t >>> 24] << 24 | SBOX[t >>> 16 & 255] << 16 | SBOX[t >>> 8 & 255] << 8 | SBOX[t & 255];
+                }
+                keySchedule[ksRow] = keySchedule[ksRow - keySize] ^ t;
+              }
+            }
+            var invKeySchedule = this._invKeySchedule = [];
+            for (var invKsRow = 0; invKsRow < ksRows; invKsRow++) {
+              var ksRow = ksRows - invKsRow;
+              if (invKsRow % 4) {
+                var t = keySchedule[ksRow];
+              } else {
+                var t = keySchedule[ksRow - 4];
+              }
+              if (invKsRow < 4 || ksRow <= 4) {
+                invKeySchedule[invKsRow] = t;
+              } else {
+                invKeySchedule[invKsRow] = INV_SUB_MIX_0[SBOX[t >>> 24]] ^ INV_SUB_MIX_1[SBOX[t >>> 16 & 255]] ^ INV_SUB_MIX_2[SBOX[t >>> 8 & 255]] ^ INV_SUB_MIX_3[SBOX[t & 255]];
+              }
+            }
+          },
+          encryptBlock: function(M, offset) {
+            this._doCryptBlock(M, offset, this._keySchedule, SUB_MIX_0, SUB_MIX_1, SUB_MIX_2, SUB_MIX_3, SBOX);
+          },
+          decryptBlock: function(M, offset) {
+            var t = M[offset + 1];
+            M[offset + 1] = M[offset + 3];
+            M[offset + 3] = t;
+            this._doCryptBlock(M, offset, this._invKeySchedule, INV_SUB_MIX_0, INV_SUB_MIX_1, INV_SUB_MIX_2, INV_SUB_MIX_3, INV_SBOX);
+            var t = M[offset + 1];
+            M[offset + 1] = M[offset + 3];
+            M[offset + 3] = t;
+          },
+          _doCryptBlock: function(M, offset, keySchedule, SUB_MIX_02, SUB_MIX_12, SUB_MIX_22, SUB_MIX_32, SBOX2) {
+            var nRounds = this._nRounds;
+            var s0 = M[offset] ^ keySchedule[0];
+            var s1 = M[offset + 1] ^ keySchedule[1];
+            var s2 = M[offset + 2] ^ keySchedule[2];
+            var s3 = M[offset + 3] ^ keySchedule[3];
+            var ksRow = 4;
+            for (var round = 1; round < nRounds; round++) {
+              var t0 = SUB_MIX_02[s0 >>> 24] ^ SUB_MIX_12[s1 >>> 16 & 255] ^ SUB_MIX_22[s2 >>> 8 & 255] ^ SUB_MIX_32[s3 & 255] ^ keySchedule[ksRow++];
+              var t1 = SUB_MIX_02[s1 >>> 24] ^ SUB_MIX_12[s2 >>> 16 & 255] ^ SUB_MIX_22[s3 >>> 8 & 255] ^ SUB_MIX_32[s0 & 255] ^ keySchedule[ksRow++];
+              var t2 = SUB_MIX_02[s2 >>> 24] ^ SUB_MIX_12[s3 >>> 16 & 255] ^ SUB_MIX_22[s0 >>> 8 & 255] ^ SUB_MIX_32[s1 & 255] ^ keySchedule[ksRow++];
+              var t3 = SUB_MIX_02[s3 >>> 24] ^ SUB_MIX_12[s0 >>> 16 & 255] ^ SUB_MIX_22[s1 >>> 8 & 255] ^ SUB_MIX_32[s2 & 255] ^ keySchedule[ksRow++];
+              s0 = t0;
+              s1 = t1;
+              s2 = t2;
+              s3 = t3;
+            }
+            var t0 = (SBOX2[s0 >>> 24] << 24 | SBOX2[s1 >>> 16 & 255] << 16 | SBOX2[s2 >>> 8 & 255] << 8 | SBOX2[s3 & 255]) ^ keySchedule[ksRow++];
+            var t1 = (SBOX2[s1 >>> 24] << 24 | SBOX2[s2 >>> 16 & 255] << 16 | SBOX2[s3 >>> 8 & 255] << 8 | SBOX2[s0 & 255]) ^ keySchedule[ksRow++];
+            var t2 = (SBOX2[s2 >>> 24] << 24 | SBOX2[s3 >>> 16 & 255] << 16 | SBOX2[s0 >>> 8 & 255] << 8 | SBOX2[s1 & 255]) ^ keySchedule[ksRow++];
+            var t3 = (SBOX2[s3 >>> 24] << 24 | SBOX2[s0 >>> 16 & 255] << 16 | SBOX2[s1 >>> 8 & 255] << 8 | SBOX2[s2 & 255]) ^ keySchedule[ksRow++];
+            M[offset] = t0;
+            M[offset + 1] = t1;
+            M[offset + 2] = t2;
+            M[offset + 3] = t3;
+          },
+          keySize: 256 / 32
+        });
+        C.AES = BlockCipher._createHelper(AES);
+      })();
+      return CryptoJS.AES;
+    });
+  }
+});
+
+// node_modules/crypto-js/tripledes.js
+var require_tripledes = __commonJS({
+  "node_modules/crypto-js/tripledes.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_enc_base64(), require_md5(), require_evpkdf(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./enc-base64", "./md5", "./evpkdf", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var WordArray = C_lib.WordArray;
+        var BlockCipher = C_lib.BlockCipher;
+        var C_algo = C.algo;
+        var PC1 = [
+          57,
+          49,
+          41,
+          33,
+          25,
+          17,
+          9,
+          1,
+          58,
+          50,
+          42,
+          34,
+          26,
+          18,
+          10,
+          2,
+          59,
+          51,
+          43,
+          35,
+          27,
+          19,
+          11,
+          3,
+          60,
+          52,
+          44,
+          36,
+          63,
+          55,
+          47,
+          39,
+          31,
+          23,
+          15,
+          7,
+          62,
+          54,
+          46,
+          38,
+          30,
+          22,
+          14,
+          6,
+          61,
+          53,
+          45,
+          37,
+          29,
+          21,
+          13,
+          5,
+          28,
+          20,
+          12,
+          4
+        ];
+        var PC2 = [
+          14,
+          17,
+          11,
+          24,
+          1,
+          5,
+          3,
+          28,
+          15,
+          6,
+          21,
+          10,
+          23,
+          19,
+          12,
+          4,
+          26,
+          8,
+          16,
+          7,
+          27,
+          20,
+          13,
+          2,
+          41,
+          52,
+          31,
+          37,
+          47,
+          55,
+          30,
+          40,
+          51,
+          45,
+          33,
+          48,
+          44,
+          49,
+          39,
+          56,
+          34,
+          53,
+          46,
+          42,
+          50,
+          36,
+          29,
+          32
+        ];
+        var BIT_SHIFTS = [1, 2, 4, 6, 8, 10, 12, 14, 15, 17, 19, 21, 23, 25, 27, 28];
+        var SBOX_P = [
+          {
+            0: 8421888,
+            268435456: 32768,
+            536870912: 8421378,
+            805306368: 2,
+            1073741824: 512,
+            1342177280: 8421890,
+            1610612736: 8389122,
+            1879048192: 8388608,
+            2147483648: 514,
+            2415919104: 8389120,
+            2684354560: 33280,
+            2952790016: 8421376,
+            3221225472: 32770,
+            3489660928: 8388610,
+            3758096384: 0,
+            4026531840: 33282,
+            134217728: 0,
+            402653184: 8421890,
+            671088640: 33282,
+            939524096: 32768,
+            1207959552: 8421888,
+            1476395008: 512,
+            1744830464: 8421378,
+            2013265920: 2,
+            2281701376: 8389120,
+            2550136832: 33280,
+            2818572288: 8421376,
+            3087007744: 8389122,
+            3355443200: 8388610,
+            3623878656: 32770,
+            3892314112: 514,
+            4160749568: 8388608,
+            1: 32768,
+            268435457: 2,
+            536870913: 8421888,
+            805306369: 8388608,
+            1073741825: 8421378,
+            1342177281: 33280,
+            1610612737: 512,
+            1879048193: 8389122,
+            2147483649: 8421890,
+            2415919105: 8421376,
+            2684354561: 8388610,
+            2952790017: 33282,
+            3221225473: 514,
+            3489660929: 8389120,
+            3758096385: 32770,
+            4026531841: 0,
+            134217729: 8421890,
+            402653185: 8421376,
+            671088641: 8388608,
+            939524097: 512,
+            1207959553: 32768,
+            1476395009: 8388610,
+            1744830465: 2,
+            2013265921: 33282,
+            2281701377: 32770,
+            2550136833: 8389122,
+            2818572289: 514,
+            3087007745: 8421888,
+            3355443201: 8389120,
+            3623878657: 0,
+            3892314113: 33280,
+            4160749569: 8421378
+          },
+          {
+            0: 1074282512,
+            16777216: 16384,
+            33554432: 524288,
+            50331648: 1074266128,
+            67108864: 1073741840,
+            83886080: 1074282496,
+            100663296: 1073758208,
+            117440512: 16,
+            134217728: 540672,
+            150994944: 1073758224,
+            167772160: 1073741824,
+            184549376: 540688,
+            201326592: 524304,
+            218103808: 0,
+            234881024: 16400,
+            251658240: 1074266112,
+            8388608: 1073758208,
+            25165824: 540688,
+            41943040: 16,
+            58720256: 1073758224,
+            75497472: 1074282512,
+            92274688: 1073741824,
+            109051904: 524288,
+            125829120: 1074266128,
+            142606336: 524304,
+            159383552: 0,
+            176160768: 16384,
+            192937984: 1074266112,
+            209715200: 1073741840,
+            226492416: 540672,
+            243269632: 1074282496,
+            260046848: 16400,
+            268435456: 0,
+            285212672: 1074266128,
+            301989888: 1073758224,
+            318767104: 1074282496,
+            335544320: 1074266112,
+            352321536: 16,
+            369098752: 540688,
+            385875968: 16384,
+            402653184: 16400,
+            419430400: 524288,
+            436207616: 524304,
+            452984832: 1073741840,
+            469762048: 540672,
+            486539264: 1073758208,
+            503316480: 1073741824,
+            520093696: 1074282512,
+            276824064: 540688,
+            293601280: 524288,
+            310378496: 1074266112,
+            327155712: 16384,
+            343932928: 1073758208,
+            360710144: 1074282512,
+            377487360: 16,
+            394264576: 1073741824,
+            411041792: 1074282496,
+            427819008: 1073741840,
+            444596224: 1073758224,
+            461373440: 524304,
+            478150656: 0,
+            494927872: 16400,
+            511705088: 1074266128,
+            528482304: 540672
+          },
+          {
+            0: 260,
+            1048576: 0,
+            2097152: 67109120,
+            3145728: 65796,
+            4194304: 65540,
+            5242880: 67108868,
+            6291456: 67174660,
+            7340032: 67174400,
+            8388608: 67108864,
+            9437184: 67174656,
+            10485760: 65792,
+            11534336: 67174404,
+            12582912: 67109124,
+            13631488: 65536,
+            14680064: 4,
+            15728640: 256,
+            524288: 67174656,
+            1572864: 67174404,
+            2621440: 0,
+            3670016: 67109120,
+            4718592: 67108868,
+            5767168: 65536,
+            6815744: 65540,
+            7864320: 260,
+            8912896: 4,
+            9961472: 256,
+            11010048: 67174400,
+            12058624: 65796,
+            13107200: 65792,
+            14155776: 67109124,
+            15204352: 67174660,
+            16252928: 67108864,
+            16777216: 67174656,
+            17825792: 65540,
+            18874368: 65536,
+            19922944: 67109120,
+            20971520: 256,
+            22020096: 67174660,
+            23068672: 67108868,
+            24117248: 0,
+            25165824: 67109124,
+            26214400: 67108864,
+            27262976: 4,
+            28311552: 65792,
+            29360128: 67174400,
+            30408704: 260,
+            31457280: 65796,
+            32505856: 67174404,
+            17301504: 67108864,
+            18350080: 260,
+            19398656: 67174656,
+            20447232: 0,
+            21495808: 65540,
+            22544384: 67109120,
+            23592960: 256,
+            24641536: 67174404,
+            25690112: 65536,
+            26738688: 67174660,
+            27787264: 65796,
+            28835840: 67108868,
+            29884416: 67109124,
+            30932992: 67174400,
+            31981568: 4,
+            33030144: 65792
+          },
+          {
+            0: 2151682048,
+            65536: 2147487808,
+            131072: 4198464,
+            196608: 2151677952,
+            262144: 0,
+            327680: 4198400,
+            393216: 2147483712,
+            458752: 4194368,
+            524288: 2147483648,
+            589824: 4194304,
+            655360: 64,
+            720896: 2147487744,
+            786432: 2151678016,
+            851968: 4160,
+            917504: 4096,
+            983040: 2151682112,
+            32768: 2147487808,
+            98304: 64,
+            163840: 2151678016,
+            229376: 2147487744,
+            294912: 4198400,
+            360448: 2151682112,
+            425984: 0,
+            491520: 2151677952,
+            557056: 4096,
+            622592: 2151682048,
+            688128: 4194304,
+            753664: 4160,
+            819200: 2147483648,
+            884736: 4194368,
+            950272: 4198464,
+            1015808: 2147483712,
+            1048576: 4194368,
+            1114112: 4198400,
+            1179648: 2147483712,
+            1245184: 0,
+            1310720: 4160,
+            1376256: 2151678016,
+            1441792: 2151682048,
+            1507328: 2147487808,
+            1572864: 2151682112,
+            1638400: 2147483648,
+            1703936: 2151677952,
+            1769472: 4198464,
+            1835008: 2147487744,
+            1900544: 4194304,
+            1966080: 64,
+            2031616: 4096,
+            1081344: 2151677952,
+            1146880: 2151682112,
+            1212416: 0,
+            1277952: 4198400,
+            1343488: 4194368,
+            1409024: 2147483648,
+            1474560: 2147487808,
+            1540096: 64,
+            1605632: 2147483712,
+            1671168: 4096,
+            1736704: 2147487744,
+            1802240: 2151678016,
+            1867776: 4160,
+            1933312: 2151682048,
+            1998848: 4194304,
+            2064384: 4198464
+          },
+          {
+            0: 128,
+            4096: 17039360,
+            8192: 262144,
+            12288: 536870912,
+            16384: 537133184,
+            20480: 16777344,
+            24576: 553648256,
+            28672: 262272,
+            32768: 16777216,
+            36864: 537133056,
+            40960: 536871040,
+            45056: 553910400,
+            49152: 553910272,
+            53248: 0,
+            57344: 17039488,
+            61440: 553648128,
+            2048: 17039488,
+            6144: 553648256,
+            10240: 128,
+            14336: 17039360,
+            18432: 262144,
+            22528: 537133184,
+            26624: 553910272,
+            30720: 536870912,
+            34816: 537133056,
+            38912: 0,
+            43008: 553910400,
+            47104: 16777344,
+            51200: 536871040,
+            55296: 553648128,
+            59392: 16777216,
+            63488: 262272,
+            65536: 262144,
+            69632: 128,
+            73728: 536870912,
+            77824: 553648256,
+            81920: 16777344,
+            86016: 553910272,
+            90112: 537133184,
+            94208: 16777216,
+            98304: 553910400,
+            102400: 553648128,
+            106496: 17039360,
+            110592: 537133056,
+            114688: 262272,
+            118784: 536871040,
+            122880: 0,
+            126976: 17039488,
+            67584: 553648256,
+            71680: 16777216,
+            75776: 17039360,
+            79872: 537133184,
+            83968: 536870912,
+            88064: 17039488,
+            92160: 128,
+            96256: 553910272,
+            100352: 262272,
+            104448: 553910400,
+            108544: 0,
+            112640: 553648128,
+            116736: 16777344,
+            120832: 262144,
+            124928: 537133056,
+            129024: 536871040
+          },
+          {
+            0: 268435464,
+            256: 8192,
+            512: 270532608,
+            768: 270540808,
+            1024: 268443648,
+            1280: 2097152,
+            1536: 2097160,
+            1792: 268435456,
+            2048: 0,
+            2304: 268443656,
+            2560: 2105344,
+            2816: 8,
+            3072: 270532616,
+            3328: 2105352,
+            3584: 8200,
+            3840: 270540800,
+            128: 270532608,
+            384: 270540808,
+            640: 8,
+            896: 2097152,
+            1152: 2105352,
+            1408: 268435464,
+            1664: 268443648,
+            1920: 8200,
+            2176: 2097160,
+            2432: 8192,
+            2688: 268443656,
+            2944: 270532616,
+            3200: 0,
+            3456: 270540800,
+            3712: 2105344,
+            3968: 268435456,
+            4096: 268443648,
+            4352: 270532616,
+            4608: 270540808,
+            4864: 8200,
+            5120: 2097152,
+            5376: 268435456,
+            5632: 268435464,
+            5888: 2105344,
+            6144: 2105352,
+            6400: 0,
+            6656: 8,
+            6912: 270532608,
+            7168: 8192,
+            7424: 268443656,
+            7680: 270540800,
+            7936: 2097160,
+            4224: 8,
+            4480: 2105344,
+            4736: 2097152,
+            4992: 268435464,
+            5248: 268443648,
+            5504: 8200,
+            5760: 270540808,
+            6016: 270532608,
+            6272: 270540800,
+            6528: 270532616,
+            6784: 8192,
+            7040: 2105352,
+            7296: 2097160,
+            7552: 0,
+            7808: 268435456,
+            8064: 268443656
+          },
+          {
+            0: 1048576,
+            16: 33555457,
+            32: 1024,
+            48: 1049601,
+            64: 34604033,
+            80: 0,
+            96: 1,
+            112: 34603009,
+            128: 33555456,
+            144: 1048577,
+            160: 33554433,
+            176: 34604032,
+            192: 34603008,
+            208: 1025,
+            224: 1049600,
+            240: 33554432,
+            8: 34603009,
+            24: 0,
+            40: 33555457,
+            56: 34604032,
+            72: 1048576,
+            88: 33554433,
+            104: 33554432,
+            120: 1025,
+            136: 1049601,
+            152: 33555456,
+            168: 34603008,
+            184: 1048577,
+            200: 1024,
+            216: 34604033,
+            232: 1,
+            248: 1049600,
+            256: 33554432,
+            272: 1048576,
+            288: 33555457,
+            304: 34603009,
+            320: 1048577,
+            336: 33555456,
+            352: 34604032,
+            368: 1049601,
+            384: 1025,
+            400: 34604033,
+            416: 1049600,
+            432: 1,
+            448: 0,
+            464: 34603008,
+            480: 33554433,
+            496: 1024,
+            264: 1049600,
+            280: 33555457,
+            296: 34603009,
+            312: 1,
+            328: 33554432,
+            344: 1048576,
+            360: 1025,
+            376: 34604032,
+            392: 33554433,
+            408: 34603008,
+            424: 0,
+            440: 34604033,
+            456: 1049601,
+            472: 1024,
+            488: 33555456,
+            504: 1048577
+          },
+          {
+            0: 134219808,
+            1: 131072,
+            2: 134217728,
+            3: 32,
+            4: 131104,
+            5: 134350880,
+            6: 134350848,
+            7: 2048,
+            8: 134348800,
+            9: 134219776,
+            10: 133120,
+            11: 134348832,
+            12: 2080,
+            13: 0,
+            14: 134217760,
+            15: 133152,
+            2147483648: 2048,
+            2147483649: 134350880,
+            2147483650: 134219808,
+            2147483651: 134217728,
+            2147483652: 134348800,
+            2147483653: 133120,
+            2147483654: 133152,
+            2147483655: 32,
+            2147483656: 134217760,
+            2147483657: 2080,
+            2147483658: 131104,
+            2147483659: 134350848,
+            2147483660: 0,
+            2147483661: 134348832,
+            2147483662: 134219776,
+            2147483663: 131072,
+            16: 133152,
+            17: 134350848,
+            18: 32,
+            19: 2048,
+            20: 134219776,
+            21: 134217760,
+            22: 134348832,
+            23: 131072,
+            24: 0,
+            25: 131104,
+            26: 134348800,
+            27: 134219808,
+            28: 134350880,
+            29: 133120,
+            30: 2080,
+            31: 134217728,
+            2147483664: 131072,
+            2147483665: 2048,
+            2147483666: 134348832,
+            2147483667: 133152,
+            2147483668: 32,
+            2147483669: 134348800,
+            2147483670: 134217728,
+            2147483671: 134219808,
+            2147483672: 134350880,
+            2147483673: 134217760,
+            2147483674: 134219776,
+            2147483675: 0,
+            2147483676: 133120,
+            2147483677: 2080,
+            2147483678: 131104,
+            2147483679: 134350848
+          }
+        ];
+        var SBOX_MASK = [
+          4160749569,
+          528482304,
+          33030144,
+          2064384,
+          129024,
+          8064,
+          504,
+          2147483679
+        ];
+        var DES = C_algo.DES = BlockCipher.extend({
+          _doReset: function() {
+            var key = this._key;
+            var keyWords = key.words;
+            var keyBits = [];
+            for (var i = 0; i < 56; i++) {
+              var keyBitPos = PC1[i] - 1;
+              keyBits[i] = keyWords[keyBitPos >>> 5] >>> 31 - keyBitPos % 32 & 1;
+            }
+            var subKeys = this._subKeys = [];
+            for (var nSubKey = 0; nSubKey < 16; nSubKey++) {
+              var subKey = subKeys[nSubKey] = [];
+              var bitShift = BIT_SHIFTS[nSubKey];
+              for (var i = 0; i < 24; i++) {
+                subKey[i / 6 | 0] |= keyBits[(PC2[i] - 1 + bitShift) % 28] << 31 - i % 6;
+                subKey[4 + (i / 6 | 0)] |= keyBits[28 + (PC2[i + 24] - 1 + bitShift) % 28] << 31 - i % 6;
+              }
+              subKey[0] = subKey[0] << 1 | subKey[0] >>> 31;
+              for (var i = 1; i < 7; i++) {
+                subKey[i] = subKey[i] >>> (i - 1) * 4 + 3;
+              }
+              subKey[7] = subKey[7] << 5 | subKey[7] >>> 27;
+            }
+            var invSubKeys = this._invSubKeys = [];
+            for (var i = 0; i < 16; i++) {
+              invSubKeys[i] = subKeys[15 - i];
+            }
+          },
+          encryptBlock: function(M, offset) {
+            this._doCryptBlock(M, offset, this._subKeys);
+          },
+          decryptBlock: function(M, offset) {
+            this._doCryptBlock(M, offset, this._invSubKeys);
+          },
+          _doCryptBlock: function(M, offset, subKeys) {
+            this._lBlock = M[offset];
+            this._rBlock = M[offset + 1];
+            exchangeLR.call(this, 4, 252645135);
+            exchangeLR.call(this, 16, 65535);
+            exchangeRL.call(this, 2, 858993459);
+            exchangeRL.call(this, 8, 16711935);
+            exchangeLR.call(this, 1, 1431655765);
+            for (var round = 0; round < 16; round++) {
+              var subKey = subKeys[round];
+              var lBlock = this._lBlock;
+              var rBlock = this._rBlock;
+              var f = 0;
+              for (var i = 0; i < 8; i++) {
+                f |= SBOX_P[i][((rBlock ^ subKey[i]) & SBOX_MASK[i]) >>> 0];
+              }
+              this._lBlock = rBlock;
+              this._rBlock = lBlock ^ f;
+            }
+            var t = this._lBlock;
+            this._lBlock = this._rBlock;
+            this._rBlock = t;
+            exchangeLR.call(this, 1, 1431655765);
+            exchangeRL.call(this, 8, 16711935);
+            exchangeRL.call(this, 2, 858993459);
+            exchangeLR.call(this, 16, 65535);
+            exchangeLR.call(this, 4, 252645135);
+            M[offset] = this._lBlock;
+            M[offset + 1] = this._rBlock;
+          },
+          keySize: 64 / 32,
+          ivSize: 64 / 32,
+          blockSize: 64 / 32
+        });
+        function exchangeLR(offset, mask) {
+          var t = (this._lBlock >>> offset ^ this._rBlock) & mask;
+          this._rBlock ^= t;
+          this._lBlock ^= t << offset;
+        }
+        function exchangeRL(offset, mask) {
+          var t = (this._rBlock >>> offset ^ this._lBlock) & mask;
+          this._lBlock ^= t;
+          this._rBlock ^= t << offset;
+        }
+        C.DES = BlockCipher._createHelper(DES);
+        var TripleDES = C_algo.TripleDES = BlockCipher.extend({
+          _doReset: function() {
+            var key = this._key;
+            var keyWords = key.words;
+            if (keyWords.length !== 2 && keyWords.length !== 4 && keyWords.length < 6) {
+              throw new Error("Invalid key length - 3DES requires the key length to be 64, 128, 192 or >192.");
+            }
+            var key1 = keyWords.slice(0, 2);
+            var key2 = keyWords.length < 4 ? keyWords.slice(0, 2) : keyWords.slice(2, 4);
+            var key3 = keyWords.length < 6 ? keyWords.slice(0, 2) : keyWords.slice(4, 6);
+            this._des1 = DES.createEncryptor(WordArray.create(key1));
+            this._des2 = DES.createEncryptor(WordArray.create(key2));
+            this._des3 = DES.createEncryptor(WordArray.create(key3));
+          },
+          encryptBlock: function(M, offset) {
+            this._des1.encryptBlock(M, offset);
+            this._des2.decryptBlock(M, offset);
+            this._des3.encryptBlock(M, offset);
+          },
+          decryptBlock: function(M, offset) {
+            this._des3.decryptBlock(M, offset);
+            this._des2.encryptBlock(M, offset);
+            this._des1.decryptBlock(M, offset);
+          },
+          keySize: 192 / 32,
+          ivSize: 64 / 32,
+          blockSize: 64 / 32
+        });
+        C.TripleDES = BlockCipher._createHelper(TripleDES);
+      })();
+      return CryptoJS.TripleDES;
+    });
+  }
+});
+
+// node_modules/crypto-js/rc4.js
+var require_rc4 = __commonJS({
+  "node_modules/crypto-js/rc4.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_enc_base64(), require_md5(), require_evpkdf(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./enc-base64", "./md5", "./evpkdf", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var StreamCipher = C_lib.StreamCipher;
+        var C_algo = C.algo;
+        var RC4 = C_algo.RC4 = StreamCipher.extend({
+          _doReset: function() {
+            var key = this._key;
+            var keyWords = key.words;
+            var keySigBytes = key.sigBytes;
+            var S = this._S = [];
+            for (var i = 0; i < 256; i++) {
+              S[i] = i;
+            }
+            for (var i = 0, j = 0; i < 256; i++) {
+              var keyByteIndex = i % keySigBytes;
+              var keyByte = keyWords[keyByteIndex >>> 2] >>> 24 - keyByteIndex % 4 * 8 & 255;
+              j = (j + S[i] + keyByte) % 256;
+              var t = S[i];
+              S[i] = S[j];
+              S[j] = t;
+            }
+            this._i = this._j = 0;
+          },
+          _doProcessBlock: function(M, offset) {
+            M[offset] ^= generateKeystreamWord.call(this);
+          },
+          keySize: 256 / 32,
+          ivSize: 0
+        });
+        function generateKeystreamWord() {
+          var S = this._S;
+          var i = this._i;
+          var j = this._j;
+          var keystreamWord = 0;
+          for (var n = 0; n < 4; n++) {
+            i = (i + 1) % 256;
+            j = (j + S[i]) % 256;
+            var t = S[i];
+            S[i] = S[j];
+            S[j] = t;
+            keystreamWord |= S[(S[i] + S[j]) % 256] << 24 - n * 8;
+          }
+          this._i = i;
+          this._j = j;
+          return keystreamWord;
+        }
+        C.RC4 = StreamCipher._createHelper(RC4);
+        var RC4Drop = C_algo.RC4Drop = RC4.extend({
+          /**
+           * Configuration options.
+           *
+           * @property {number} drop The number of keystream words to drop. Default 192
+           */
+          cfg: RC4.cfg.extend({
+            drop: 192
+          }),
+          _doReset: function() {
+            RC4._doReset.call(this);
+            for (var i = this.cfg.drop; i > 0; i--) {
+              generateKeystreamWord.call(this);
+            }
+          }
+        });
+        C.RC4Drop = StreamCipher._createHelper(RC4Drop);
+      })();
+      return CryptoJS.RC4;
+    });
+  }
+});
+
+// node_modules/crypto-js/rabbit.js
+var require_rabbit = __commonJS({
+  "node_modules/crypto-js/rabbit.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_enc_base64(), require_md5(), require_evpkdf(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./enc-base64", "./md5", "./evpkdf", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var StreamCipher = C_lib.StreamCipher;
+        var C_algo = C.algo;
+        var S = [];
+        var C_ = [];
+        var G = [];
+        var Rabbit = C_algo.Rabbit = StreamCipher.extend({
+          _doReset: function() {
+            var K = this._key.words;
+            var iv = this.cfg.iv;
+            for (var i = 0; i < 4; i++) {
+              K[i] = (K[i] << 8 | K[i] >>> 24) & 16711935 | (K[i] << 24 | K[i] >>> 8) & 4278255360;
+            }
+            var X = this._X = [
+              K[0],
+              K[3] << 16 | K[2] >>> 16,
+              K[1],
+              K[0] << 16 | K[3] >>> 16,
+              K[2],
+              K[1] << 16 | K[0] >>> 16,
+              K[3],
+              K[2] << 16 | K[1] >>> 16
+            ];
+            var C2 = this._C = [
+              K[2] << 16 | K[2] >>> 16,
+              K[0] & 4294901760 | K[1] & 65535,
+              K[3] << 16 | K[3] >>> 16,
+              K[1] & 4294901760 | K[2] & 65535,
+              K[0] << 16 | K[0] >>> 16,
+              K[2] & 4294901760 | K[3] & 65535,
+              K[1] << 16 | K[1] >>> 16,
+              K[3] & 4294901760 | K[0] & 65535
+            ];
+            this._b = 0;
+            for (var i = 0; i < 4; i++) {
+              nextState.call(this);
+            }
+            for (var i = 0; i < 8; i++) {
+              C2[i] ^= X[i + 4 & 7];
+            }
+            if (iv) {
+              var IV = iv.words;
+              var IV_0 = IV[0];
+              var IV_1 = IV[1];
+              var i0 = (IV_0 << 8 | IV_0 >>> 24) & 16711935 | (IV_0 << 24 | IV_0 >>> 8) & 4278255360;
+              var i2 = (IV_1 << 8 | IV_1 >>> 24) & 16711935 | (IV_1 << 24 | IV_1 >>> 8) & 4278255360;
+              var i1 = i0 >>> 16 | i2 & 4294901760;
+              var i3 = i2 << 16 | i0 & 65535;
+              C2[0] ^= i0;
+              C2[1] ^= i1;
+              C2[2] ^= i2;
+              C2[3] ^= i3;
+              C2[4] ^= i0;
+              C2[5] ^= i1;
+              C2[6] ^= i2;
+              C2[7] ^= i3;
+              for (var i = 0; i < 4; i++) {
+                nextState.call(this);
+              }
+            }
+          },
+          _doProcessBlock: function(M, offset) {
+            var X = this._X;
+            nextState.call(this);
+            S[0] = X[0] ^ X[5] >>> 16 ^ X[3] << 16;
+            S[1] = X[2] ^ X[7] >>> 16 ^ X[5] << 16;
+            S[2] = X[4] ^ X[1] >>> 16 ^ X[7] << 16;
+            S[3] = X[6] ^ X[3] >>> 16 ^ X[1] << 16;
+            for (var i = 0; i < 4; i++) {
+              S[i] = (S[i] << 8 | S[i] >>> 24) & 16711935 | (S[i] << 24 | S[i] >>> 8) & 4278255360;
+              M[offset + i] ^= S[i];
+            }
+          },
+          blockSize: 128 / 32,
+          ivSize: 64 / 32
+        });
+        function nextState() {
+          var X = this._X;
+          var C2 = this._C;
+          for (var i = 0; i < 8; i++) {
+            C_[i] = C2[i];
+          }
+          C2[0] = C2[0] + 1295307597 + this._b | 0;
+          C2[1] = C2[1] + 3545052371 + (C2[0] >>> 0 < C_[0] >>> 0 ? 1 : 0) | 0;
+          C2[2] = C2[2] + 886263092 + (C2[1] >>> 0 < C_[1] >>> 0 ? 1 : 0) | 0;
+          C2[3] = C2[3] + 1295307597 + (C2[2] >>> 0 < C_[2] >>> 0 ? 1 : 0) | 0;
+          C2[4] = C2[4] + 3545052371 + (C2[3] >>> 0 < C_[3] >>> 0 ? 1 : 0) | 0;
+          C2[5] = C2[5] + 886263092 + (C2[4] >>> 0 < C_[4] >>> 0 ? 1 : 0) | 0;
+          C2[6] = C2[6] + 1295307597 + (C2[5] >>> 0 < C_[5] >>> 0 ? 1 : 0) | 0;
+          C2[7] = C2[7] + 3545052371 + (C2[6] >>> 0 < C_[6] >>> 0 ? 1 : 0) | 0;
+          this._b = C2[7] >>> 0 < C_[7] >>> 0 ? 1 : 0;
+          for (var i = 0; i < 8; i++) {
+            var gx = X[i] + C2[i];
+            var ga = gx & 65535;
+            var gb = gx >>> 16;
+            var gh = ((ga * ga >>> 17) + ga * gb >>> 15) + gb * gb;
+            var gl = ((gx & 4294901760) * gx | 0) + ((gx & 65535) * gx | 0);
+            G[i] = gh ^ gl;
+          }
+          X[0] = G[0] + (G[7] << 16 | G[7] >>> 16) + (G[6] << 16 | G[6] >>> 16) | 0;
+          X[1] = G[1] + (G[0] << 8 | G[0] >>> 24) + G[7] | 0;
+          X[2] = G[2] + (G[1] << 16 | G[1] >>> 16) + (G[0] << 16 | G[0] >>> 16) | 0;
+          X[3] = G[3] + (G[2] << 8 | G[2] >>> 24) + G[1] | 0;
+          X[4] = G[4] + (G[3] << 16 | G[3] >>> 16) + (G[2] << 16 | G[2] >>> 16) | 0;
+          X[5] = G[5] + (G[4] << 8 | G[4] >>> 24) + G[3] | 0;
+          X[6] = G[6] + (G[5] << 16 | G[5] >>> 16) + (G[4] << 16 | G[4] >>> 16) | 0;
+          X[7] = G[7] + (G[6] << 8 | G[6] >>> 24) + G[5] | 0;
+        }
+        C.Rabbit = StreamCipher._createHelper(Rabbit);
+      })();
+      return CryptoJS.Rabbit;
+    });
+  }
+});
+
+// node_modules/crypto-js/rabbit-legacy.js
+var require_rabbit_legacy = __commonJS({
+  "node_modules/crypto-js/rabbit-legacy.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_enc_base64(), require_md5(), require_evpkdf(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./enc-base64", "./md5", "./evpkdf", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var StreamCipher = C_lib.StreamCipher;
+        var C_algo = C.algo;
+        var S = [];
+        var C_ = [];
+        var G = [];
+        var RabbitLegacy = C_algo.RabbitLegacy = StreamCipher.extend({
+          _doReset: function() {
+            var K = this._key.words;
+            var iv = this.cfg.iv;
+            var X = this._X = [
+              K[0],
+              K[3] << 16 | K[2] >>> 16,
+              K[1],
+              K[0] << 16 | K[3] >>> 16,
+              K[2],
+              K[1] << 16 | K[0] >>> 16,
+              K[3],
+              K[2] << 16 | K[1] >>> 16
+            ];
+            var C2 = this._C = [
+              K[2] << 16 | K[2] >>> 16,
+              K[0] & 4294901760 | K[1] & 65535,
+              K[3] << 16 | K[3] >>> 16,
+              K[1] & 4294901760 | K[2] & 65535,
+              K[0] << 16 | K[0] >>> 16,
+              K[2] & 4294901760 | K[3] & 65535,
+              K[1] << 16 | K[1] >>> 16,
+              K[3] & 4294901760 | K[0] & 65535
+            ];
+            this._b = 0;
+            for (var i = 0; i < 4; i++) {
+              nextState.call(this);
+            }
+            for (var i = 0; i < 8; i++) {
+              C2[i] ^= X[i + 4 & 7];
+            }
+            if (iv) {
+              var IV = iv.words;
+              var IV_0 = IV[0];
+              var IV_1 = IV[1];
+              var i0 = (IV_0 << 8 | IV_0 >>> 24) & 16711935 | (IV_0 << 24 | IV_0 >>> 8) & 4278255360;
+              var i2 = (IV_1 << 8 | IV_1 >>> 24) & 16711935 | (IV_1 << 24 | IV_1 >>> 8) & 4278255360;
+              var i1 = i0 >>> 16 | i2 & 4294901760;
+              var i3 = i2 << 16 | i0 & 65535;
+              C2[0] ^= i0;
+              C2[1] ^= i1;
+              C2[2] ^= i2;
+              C2[3] ^= i3;
+              C2[4] ^= i0;
+              C2[5] ^= i1;
+              C2[6] ^= i2;
+              C2[7] ^= i3;
+              for (var i = 0; i < 4; i++) {
+                nextState.call(this);
+              }
+            }
+          },
+          _doProcessBlock: function(M, offset) {
+            var X = this._X;
+            nextState.call(this);
+            S[0] = X[0] ^ X[5] >>> 16 ^ X[3] << 16;
+            S[1] = X[2] ^ X[7] >>> 16 ^ X[5] << 16;
+            S[2] = X[4] ^ X[1] >>> 16 ^ X[7] << 16;
+            S[3] = X[6] ^ X[3] >>> 16 ^ X[1] << 16;
+            for (var i = 0; i < 4; i++) {
+              S[i] = (S[i] << 8 | S[i] >>> 24) & 16711935 | (S[i] << 24 | S[i] >>> 8) & 4278255360;
+              M[offset + i] ^= S[i];
+            }
+          },
+          blockSize: 128 / 32,
+          ivSize: 64 / 32
+        });
+        function nextState() {
+          var X = this._X;
+          var C2 = this._C;
+          for (var i = 0; i < 8; i++) {
+            C_[i] = C2[i];
+          }
+          C2[0] = C2[0] + 1295307597 + this._b | 0;
+          C2[1] = C2[1] + 3545052371 + (C2[0] >>> 0 < C_[0] >>> 0 ? 1 : 0) | 0;
+          C2[2] = C2[2] + 886263092 + (C2[1] >>> 0 < C_[1] >>> 0 ? 1 : 0) | 0;
+          C2[3] = C2[3] + 1295307597 + (C2[2] >>> 0 < C_[2] >>> 0 ? 1 : 0) | 0;
+          C2[4] = C2[4] + 3545052371 + (C2[3] >>> 0 < C_[3] >>> 0 ? 1 : 0) | 0;
+          C2[5] = C2[5] + 886263092 + (C2[4] >>> 0 < C_[4] >>> 0 ? 1 : 0) | 0;
+          C2[6] = C2[6] + 1295307597 + (C2[5] >>> 0 < C_[5] >>> 0 ? 1 : 0) | 0;
+          C2[7] = C2[7] + 3545052371 + (C2[6] >>> 0 < C_[6] >>> 0 ? 1 : 0) | 0;
+          this._b = C2[7] >>> 0 < C_[7] >>> 0 ? 1 : 0;
+          for (var i = 0; i < 8; i++) {
+            var gx = X[i] + C2[i];
+            var ga = gx & 65535;
+            var gb = gx >>> 16;
+            var gh = ((ga * ga >>> 17) + ga * gb >>> 15) + gb * gb;
+            var gl = ((gx & 4294901760) * gx | 0) + ((gx & 65535) * gx | 0);
+            G[i] = gh ^ gl;
+          }
+          X[0] = G[0] + (G[7] << 16 | G[7] >>> 16) + (G[6] << 16 | G[6] >>> 16) | 0;
+          X[1] = G[1] + (G[0] << 8 | G[0] >>> 24) + G[7] | 0;
+          X[2] = G[2] + (G[1] << 16 | G[1] >>> 16) + (G[0] << 16 | G[0] >>> 16) | 0;
+          X[3] = G[3] + (G[2] << 8 | G[2] >>> 24) + G[1] | 0;
+          X[4] = G[4] + (G[3] << 16 | G[3] >>> 16) + (G[2] << 16 | G[2] >>> 16) | 0;
+          X[5] = G[5] + (G[4] << 8 | G[4] >>> 24) + G[3] | 0;
+          X[6] = G[6] + (G[5] << 16 | G[5] >>> 16) + (G[4] << 16 | G[4] >>> 16) | 0;
+          X[7] = G[7] + (G[6] << 8 | G[6] >>> 24) + G[5] | 0;
+        }
+        C.RabbitLegacy = StreamCipher._createHelper(RabbitLegacy);
+      })();
+      return CryptoJS.RabbitLegacy;
+    });
+  }
+});
+
+// node_modules/crypto-js/blowfish.js
+var require_blowfish = __commonJS({
+  "node_modules/crypto-js/blowfish.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_enc_base64(), require_md5(), require_evpkdf(), require_cipher_core());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./enc-base64", "./md5", "./evpkdf", "./cipher-core"], factory);
+      } else {
+        factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      (function() {
+        var C = CryptoJS;
+        var C_lib = C.lib;
+        var BlockCipher = C_lib.BlockCipher;
+        var C_algo = C.algo;
+        const N = 16;
+        const ORIG_P = [
+          608135816,
+          2242054355,
+          320440878,
+          57701188,
+          2752067618,
+          698298832,
+          137296536,
+          3964562569,
+          1160258022,
+          953160567,
+          3193202383,
+          887688300,
+          3232508343,
+          3380367581,
+          1065670069,
+          3041331479,
+          2450970073,
+          2306472731
+        ];
+        const ORIG_S = [
+          [
+            3509652390,
+            2564797868,
+            805139163,
+            3491422135,
+            3101798381,
+            1780907670,
+            3128725573,
+            4046225305,
+            614570311,
+            3012652279,
+            134345442,
+            2240740374,
+            1667834072,
+            1901547113,
+            2757295779,
+            4103290238,
+            227898511,
+            1921955416,
+            1904987480,
+            2182433518,
+            2069144605,
+            3260701109,
+            2620446009,
+            720527379,
+            3318853667,
+            677414384,
+            3393288472,
+            3101374703,
+            2390351024,
+            1614419982,
+            1822297739,
+            2954791486,
+            3608508353,
+            3174124327,
+            2024746970,
+            1432378464,
+            3864339955,
+            2857741204,
+            1464375394,
+            1676153920,
+            1439316330,
+            715854006,
+            3033291828,
+            289532110,
+            2706671279,
+            2087905683,
+            3018724369,
+            1668267050,
+            732546397,
+            1947742710,
+            3462151702,
+            2609353502,
+            2950085171,
+            1814351708,
+            2050118529,
+            680887927,
+            999245976,
+            1800124847,
+            3300911131,
+            1713906067,
+            1641548236,
+            4213287313,
+            1216130144,
+            1575780402,
+            4018429277,
+            3917837745,
+            3693486850,
+            3949271944,
+            596196993,
+            3549867205,
+            258830323,
+            2213823033,
+            772490370,
+            2760122372,
+            1774776394,
+            2652871518,
+            566650946,
+            4142492826,
+            1728879713,
+            2882767088,
+            1783734482,
+            3629395816,
+            2517608232,
+            2874225571,
+            1861159788,
+            326777828,
+            3124490320,
+            2130389656,
+            2716951837,
+            967770486,
+            1724537150,
+            2185432712,
+            2364442137,
+            1164943284,
+            2105845187,
+            998989502,
+            3765401048,
+            2244026483,
+            1075463327,
+            1455516326,
+            1322494562,
+            910128902,
+            469688178,
+            1117454909,
+            936433444,
+            3490320968,
+            3675253459,
+            1240580251,
+            122909385,
+            2157517691,
+            634681816,
+            4142456567,
+            3825094682,
+            3061402683,
+            2540495037,
+            79693498,
+            3249098678,
+            1084186820,
+            1583128258,
+            426386531,
+            1761308591,
+            1047286709,
+            322548459,
+            995290223,
+            1845252383,
+            2603652396,
+            3431023940,
+            2942221577,
+            3202600964,
+            3727903485,
+            1712269319,
+            422464435,
+            3234572375,
+            1170764815,
+            3523960633,
+            3117677531,
+            1434042557,
+            442511882,
+            3600875718,
+            1076654713,
+            1738483198,
+            4213154764,
+            2393238008,
+            3677496056,
+            1014306527,
+            4251020053,
+            793779912,
+            2902807211,
+            842905082,
+            4246964064,
+            1395751752,
+            1040244610,
+            2656851899,
+            3396308128,
+            445077038,
+            3742853595,
+            3577915638,
+            679411651,
+            2892444358,
+            2354009459,
+            1767581616,
+            3150600392,
+            3791627101,
+            3102740896,
+            284835224,
+            4246832056,
+            1258075500,
+            768725851,
+            2589189241,
+            3069724005,
+            3532540348,
+            1274779536,
+            3789419226,
+            2764799539,
+            1660621633,
+            3471099624,
+            4011903706,
+            913787905,
+            3497959166,
+            737222580,
+            2514213453,
+            2928710040,
+            3937242737,
+            1804850592,
+            3499020752,
+            2949064160,
+            2386320175,
+            2390070455,
+            2415321851,
+            4061277028,
+            2290661394,
+            2416832540,
+            1336762016,
+            1754252060,
+            3520065937,
+            3014181293,
+            791618072,
+            3188594551,
+            3933548030,
+            2332172193,
+            3852520463,
+            3043980520,
+            413987798,
+            3465142937,
+            3030929376,
+            4245938359,
+            2093235073,
+            3534596313,
+            375366246,
+            2157278981,
+            2479649556,
+            555357303,
+            3870105701,
+            2008414854,
+            3344188149,
+            4221384143,
+            3956125452,
+            2067696032,
+            3594591187,
+            2921233993,
+            2428461,
+            544322398,
+            577241275,
+            1471733935,
+            610547355,
+            4027169054,
+            1432588573,
+            1507829418,
+            2025931657,
+            3646575487,
+            545086370,
+            48609733,
+            2200306550,
+            1653985193,
+            298326376,
+            1316178497,
+            3007786442,
+            2064951626,
+            458293330,
+            2589141269,
+            3591329599,
+            3164325604,
+            727753846,
+            2179363840,
+            146436021,
+            1461446943,
+            4069977195,
+            705550613,
+            3059967265,
+            3887724982,
+            4281599278,
+            3313849956,
+            1404054877,
+            2845806497,
+            146425753,
+            1854211946
+          ],
+          [
+            1266315497,
+            3048417604,
+            3681880366,
+            3289982499,
+            290971e4,
+            1235738493,
+            2632868024,
+            2414719590,
+            3970600049,
+            1771706367,
+            1449415276,
+            3266420449,
+            422970021,
+            1963543593,
+            2690192192,
+            3826793022,
+            1062508698,
+            1531092325,
+            1804592342,
+            2583117782,
+            2714934279,
+            4024971509,
+            1294809318,
+            4028980673,
+            1289560198,
+            2221992742,
+            1669523910,
+            35572830,
+            157838143,
+            1052438473,
+            1016535060,
+            1802137761,
+            1753167236,
+            1386275462,
+            3080475397,
+            2857371447,
+            1040679964,
+            2145300060,
+            2390574316,
+            1461121720,
+            2956646967,
+            4031777805,
+            4028374788,
+            33600511,
+            2920084762,
+            1018524850,
+            629373528,
+            3691585981,
+            3515945977,
+            2091462646,
+            2486323059,
+            586499841,
+            988145025,
+            935516892,
+            3367335476,
+            2599673255,
+            2839830854,
+            265290510,
+            3972581182,
+            2759138881,
+            3795373465,
+            1005194799,
+            847297441,
+            406762289,
+            1314163512,
+            1332590856,
+            1866599683,
+            4127851711,
+            750260880,
+            613907577,
+            1450815602,
+            3165620655,
+            3734664991,
+            3650291728,
+            3012275730,
+            3704569646,
+            1427272223,
+            778793252,
+            1343938022,
+            2676280711,
+            2052605720,
+            1946737175,
+            3164576444,
+            3914038668,
+            3967478842,
+            3682934266,
+            1661551462,
+            3294938066,
+            4011595847,
+            840292616,
+            3712170807,
+            616741398,
+            312560963,
+            711312465,
+            1351876610,
+            322626781,
+            1910503582,
+            271666773,
+            2175563734,
+            1594956187,
+            70604529,
+            3617834859,
+            1007753275,
+            1495573769,
+            4069517037,
+            2549218298,
+            2663038764,
+            504708206,
+            2263041392,
+            3941167025,
+            2249088522,
+            1514023603,
+            1998579484,
+            1312622330,
+            694541497,
+            2582060303,
+            2151582166,
+            1382467621,
+            776784248,
+            2618340202,
+            3323268794,
+            2497899128,
+            2784771155,
+            503983604,
+            4076293799,
+            907881277,
+            423175695,
+            432175456,
+            1378068232,
+            4145222326,
+            3954048622,
+            3938656102,
+            3820766613,
+            2793130115,
+            2977904593,
+            26017576,
+            3274890735,
+            3194772133,
+            1700274565,
+            1756076034,
+            4006520079,
+            3677328699,
+            720338349,
+            1533947780,
+            354530856,
+            688349552,
+            3973924725,
+            1637815568,
+            332179504,
+            3949051286,
+            53804574,
+            2852348879,
+            3044236432,
+            1282449977,
+            3583942155,
+            3416972820,
+            4006381244,
+            1617046695,
+            2628476075,
+            3002303598,
+            1686838959,
+            431878346,
+            2686675385,
+            1700445008,
+            1080580658,
+            1009431731,
+            832498133,
+            3223435511,
+            2605976345,
+            2271191193,
+            2516031870,
+            1648197032,
+            4164389018,
+            2548247927,
+            300782431,
+            375919233,
+            238389289,
+            3353747414,
+            2531188641,
+            2019080857,
+            1475708069,
+            455242339,
+            2609103871,
+            448939670,
+            3451063019,
+            1395535956,
+            2413381860,
+            1841049896,
+            1491858159,
+            885456874,
+            4264095073,
+            4001119347,
+            1565136089,
+            3898914787,
+            1108368660,
+            540939232,
+            1173283510,
+            2745871338,
+            3681308437,
+            4207628240,
+            3343053890,
+            4016749493,
+            1699691293,
+            1103962373,
+            3625875870,
+            2256883143,
+            3830138730,
+            1031889488,
+            3479347698,
+            1535977030,
+            4236805024,
+            3251091107,
+            2132092099,
+            1774941330,
+            1199868427,
+            1452454533,
+            157007616,
+            2904115357,
+            342012276,
+            595725824,
+            1480756522,
+            206960106,
+            497939518,
+            591360097,
+            863170706,
+            2375253569,
+            3596610801,
+            1814182875,
+            2094937945,
+            3421402208,
+            1082520231,
+            3463918190,
+            2785509508,
+            435703966,
+            3908032597,
+            1641649973,
+            2842273706,
+            3305899714,
+            1510255612,
+            2148256476,
+            2655287854,
+            3276092548,
+            4258621189,
+            236887753,
+            3681803219,
+            274041037,
+            1734335097,
+            3815195456,
+            3317970021,
+            1899903192,
+            1026095262,
+            4050517792,
+            356393447,
+            2410691914,
+            3873677099,
+            3682840055
+          ],
+          [
+            3913112168,
+            2491498743,
+            4132185628,
+            2489919796,
+            1091903735,
+            1979897079,
+            3170134830,
+            3567386728,
+            3557303409,
+            857797738,
+            1136121015,
+            1342202287,
+            507115054,
+            2535736646,
+            337727348,
+            3213592640,
+            1301675037,
+            2528481711,
+            1895095763,
+            1721773893,
+            3216771564,
+            62756741,
+            2142006736,
+            835421444,
+            2531993523,
+            1442658625,
+            3659876326,
+            2882144922,
+            676362277,
+            1392781812,
+            170690266,
+            3921047035,
+            1759253602,
+            3611846912,
+            1745797284,
+            664899054,
+            1329594018,
+            3901205900,
+            3045908486,
+            2062866102,
+            2865634940,
+            3543621612,
+            3464012697,
+            1080764994,
+            553557557,
+            3656615353,
+            3996768171,
+            991055499,
+            499776247,
+            1265440854,
+            648242737,
+            3940784050,
+            980351604,
+            3713745714,
+            1749149687,
+            3396870395,
+            4211799374,
+            3640570775,
+            1161844396,
+            3125318951,
+            1431517754,
+            545492359,
+            4268468663,
+            3499529547,
+            1437099964,
+            2702547544,
+            3433638243,
+            2581715763,
+            2787789398,
+            1060185593,
+            1593081372,
+            2418618748,
+            4260947970,
+            69676912,
+            2159744348,
+            86519011,
+            2512459080,
+            3838209314,
+            1220612927,
+            3339683548,
+            133810670,
+            1090789135,
+            1078426020,
+            1569222167,
+            845107691,
+            3583754449,
+            4072456591,
+            1091646820,
+            628848692,
+            1613405280,
+            3757631651,
+            526609435,
+            236106946,
+            48312990,
+            2942717905,
+            3402727701,
+            1797494240,
+            859738849,
+            992217954,
+            4005476642,
+            2243076622,
+            3870952857,
+            3732016268,
+            765654824,
+            3490871365,
+            2511836413,
+            1685915746,
+            3888969200,
+            1414112111,
+            2273134842,
+            3281911079,
+            4080962846,
+            172450625,
+            2569994100,
+            980381355,
+            4109958455,
+            2819808352,
+            2716589560,
+            2568741196,
+            3681446669,
+            3329971472,
+            1835478071,
+            660984891,
+            3704678404,
+            4045999559,
+            3422617507,
+            3040415634,
+            1762651403,
+            1719377915,
+            3470491036,
+            2693910283,
+            3642056355,
+            3138596744,
+            1364962596,
+            2073328063,
+            1983633131,
+            926494387,
+            3423689081,
+            2150032023,
+            4096667949,
+            1749200295,
+            3328846651,
+            309677260,
+            2016342300,
+            1779581495,
+            3079819751,
+            111262694,
+            1274766160,
+            443224088,
+            298511866,
+            1025883608,
+            3806446537,
+            1145181785,
+            168956806,
+            3641502830,
+            3584813610,
+            1689216846,
+            3666258015,
+            3200248200,
+            1692713982,
+            2646376535,
+            4042768518,
+            1618508792,
+            1610833997,
+            3523052358,
+            4130873264,
+            2001055236,
+            3610705100,
+            2202168115,
+            4028541809,
+            2961195399,
+            1006657119,
+            2006996926,
+            3186142756,
+            1430667929,
+            3210227297,
+            1314452623,
+            4074634658,
+            4101304120,
+            2273951170,
+            1399257539,
+            3367210612,
+            3027628629,
+            1190975929,
+            2062231137,
+            2333990788,
+            2221543033,
+            2438960610,
+            1181637006,
+            548689776,
+            2362791313,
+            3372408396,
+            3104550113,
+            3145860560,
+            296247880,
+            1970579870,
+            3078560182,
+            3769228297,
+            1714227617,
+            3291629107,
+            3898220290,
+            166772364,
+            1251581989,
+            493813264,
+            448347421,
+            195405023,
+            2709975567,
+            677966185,
+            3703036547,
+            1463355134,
+            2715995803,
+            1338867538,
+            1343315457,
+            2802222074,
+            2684532164,
+            233230375,
+            2599980071,
+            2000651841,
+            3277868038,
+            1638401717,
+            4028070440,
+            3237316320,
+            6314154,
+            819756386,
+            300326615,
+            590932579,
+            1405279636,
+            3267499572,
+            3150704214,
+            2428286686,
+            3959192993,
+            3461946742,
+            1862657033,
+            1266418056,
+            963775037,
+            2089974820,
+            2263052895,
+            1917689273,
+            448879540,
+            3550394620,
+            3981727096,
+            150775221,
+            3627908307,
+            1303187396,
+            508620638,
+            2975983352,
+            2726630617,
+            1817252668,
+            1876281319,
+            1457606340,
+            908771278,
+            3720792119,
+            3617206836,
+            2455994898,
+            1729034894,
+            1080033504
+          ],
+          [
+            976866871,
+            3556439503,
+            2881648439,
+            1522871579,
+            1555064734,
+            1336096578,
+            3548522304,
+            2579274686,
+            3574697629,
+            3205460757,
+            3593280638,
+            3338716283,
+            3079412587,
+            564236357,
+            2993598910,
+            1781952180,
+            1464380207,
+            3163844217,
+            3332601554,
+            1699332808,
+            1393555694,
+            1183702653,
+            3581086237,
+            1288719814,
+            691649499,
+            2847557200,
+            2895455976,
+            3193889540,
+            2717570544,
+            1781354906,
+            1676643554,
+            2592534050,
+            3230253752,
+            1126444790,
+            2770207658,
+            2633158820,
+            2210423226,
+            2615765581,
+            2414155088,
+            3127139286,
+            673620729,
+            2805611233,
+            1269405062,
+            4015350505,
+            3341807571,
+            4149409754,
+            1057255273,
+            2012875353,
+            2162469141,
+            2276492801,
+            2601117357,
+            993977747,
+            3918593370,
+            2654263191,
+            753973209,
+            36408145,
+            2530585658,
+            25011837,
+            3520020182,
+            2088578344,
+            530523599,
+            2918365339,
+            1524020338,
+            1518925132,
+            3760827505,
+            3759777254,
+            1202760957,
+            3985898139,
+            3906192525,
+            674977740,
+            4174734889,
+            2031300136,
+            2019492241,
+            3983892565,
+            4153806404,
+            3822280332,
+            352677332,
+            2297720250,
+            60907813,
+            90501309,
+            3286998549,
+            1016092578,
+            2535922412,
+            2839152426,
+            457141659,
+            509813237,
+            4120667899,
+            652014361,
+            1966332200,
+            2975202805,
+            55981186,
+            2327461051,
+            676427537,
+            3255491064,
+            2882294119,
+            3433927263,
+            1307055953,
+            942726286,
+            933058658,
+            2468411793,
+            3933900994,
+            4215176142,
+            1361170020,
+            2001714738,
+            2830558078,
+            3274259782,
+            1222529897,
+            1679025792,
+            2729314320,
+            3714953764,
+            1770335741,
+            151462246,
+            3013232138,
+            1682292957,
+            1483529935,
+            471910574,
+            1539241949,
+            458788160,
+            3436315007,
+            1807016891,
+            3718408830,
+            978976581,
+            1043663428,
+            3165965781,
+            1927990952,
+            4200891579,
+            2372276910,
+            3208408903,
+            3533431907,
+            1412390302,
+            2931980059,
+            4132332400,
+            1947078029,
+            3881505623,
+            4168226417,
+            2941484381,
+            1077988104,
+            1320477388,
+            886195818,
+            18198404,
+            3786409e3,
+            2509781533,
+            112762804,
+            3463356488,
+            1866414978,
+            891333506,
+            18488651,
+            661792760,
+            1628790961,
+            3885187036,
+            3141171499,
+            876946877,
+            2693282273,
+            1372485963,
+            791857591,
+            2686433993,
+            3759982718,
+            3167212022,
+            3472953795,
+            2716379847,
+            445679433,
+            3561995674,
+            3504004811,
+            3574258232,
+            54117162,
+            3331405415,
+            2381918588,
+            3769707343,
+            4154350007,
+            1140177722,
+            4074052095,
+            668550556,
+            3214352940,
+            367459370,
+            261225585,
+            2610173221,
+            4209349473,
+            3468074219,
+            3265815641,
+            314222801,
+            3066103646,
+            3808782860,
+            282218597,
+            3406013506,
+            3773591054,
+            379116347,
+            1285071038,
+            846784868,
+            2669647154,
+            3771962079,
+            3550491691,
+            2305946142,
+            453669953,
+            1268987020,
+            3317592352,
+            3279303384,
+            3744833421,
+            2610507566,
+            3859509063,
+            266596637,
+            3847019092,
+            517658769,
+            3462560207,
+            3443424879,
+            370717030,
+            4247526661,
+            2224018117,
+            4143653529,
+            4112773975,
+            2788324899,
+            2477274417,
+            1456262402,
+            2901442914,
+            1517677493,
+            1846949527,
+            2295493580,
+            3734397586,
+            2176403920,
+            1280348187,
+            1908823572,
+            3871786941,
+            846861322,
+            1172426758,
+            3287448474,
+            3383383037,
+            1655181056,
+            3139813346,
+            901632758,
+            1897031941,
+            2986607138,
+            3066810236,
+            3447102507,
+            1393639104,
+            373351379,
+            950779232,
+            625454576,
+            3124240540,
+            4148612726,
+            2007998917,
+            544563296,
+            2244738638,
+            2330496472,
+            2058025392,
+            1291430526,
+            424198748,
+            50039436,
+            29584100,
+            3605783033,
+            2429876329,
+            2791104160,
+            1057563949,
+            3255363231,
+            3075367218,
+            3463963227,
+            1469046755,
+            985887462
+          ]
+        ];
+        var BLOWFISH_CTX = {
+          pbox: [],
+          sbox: []
+        };
+        function F(ctx, x) {
+          let a = x >> 24 & 255;
+          let b = x >> 16 & 255;
+          let c = x >> 8 & 255;
+          let d = x & 255;
+          let y = ctx.sbox[0][a] + ctx.sbox[1][b];
+          y = y ^ ctx.sbox[2][c];
+          y = y + ctx.sbox[3][d];
+          return y;
+        }
+        function BlowFish_Encrypt(ctx, left, right) {
+          let Xl = left;
+          let Xr = right;
+          let temp;
+          for (let i = 0; i < N; ++i) {
+            Xl = Xl ^ ctx.pbox[i];
+            Xr = F(ctx, Xl) ^ Xr;
+            temp = Xl;
+            Xl = Xr;
+            Xr = temp;
+          }
+          temp = Xl;
+          Xl = Xr;
+          Xr = temp;
+          Xr = Xr ^ ctx.pbox[N];
+          Xl = Xl ^ ctx.pbox[N + 1];
+          return { left: Xl, right: Xr };
+        }
+        function BlowFish_Decrypt(ctx, left, right) {
+          let Xl = left;
+          let Xr = right;
+          let temp;
+          for (let i = N + 1; i > 1; --i) {
+            Xl = Xl ^ ctx.pbox[i];
+            Xr = F(ctx, Xl) ^ Xr;
+            temp = Xl;
+            Xl = Xr;
+            Xr = temp;
+          }
+          temp = Xl;
+          Xl = Xr;
+          Xr = temp;
+          Xr = Xr ^ ctx.pbox[1];
+          Xl = Xl ^ ctx.pbox[0];
+          return { left: Xl, right: Xr };
+        }
+        function BlowFishInit(ctx, key, keysize) {
+          for (let Row = 0; Row < 4; Row++) {
+            ctx.sbox[Row] = [];
+            for (let Col = 0; Col < 256; Col++) {
+              ctx.sbox[Row][Col] = ORIG_S[Row][Col];
+            }
+          }
+          let keyIndex = 0;
+          for (let index = 0; index < N + 2; index++) {
+            ctx.pbox[index] = ORIG_P[index] ^ key[keyIndex];
+            keyIndex++;
+            if (keyIndex >= keysize) {
+              keyIndex = 0;
+            }
+          }
+          let Data1 = 0;
+          let Data2 = 0;
+          let res = 0;
+          for (let i = 0; i < N + 2; i += 2) {
+            res = BlowFish_Encrypt(ctx, Data1, Data2);
+            Data1 = res.left;
+            Data2 = res.right;
+            ctx.pbox[i] = Data1;
+            ctx.pbox[i + 1] = Data2;
+          }
+          for (let i = 0; i < 4; i++) {
+            for (let j = 0; j < 256; j += 2) {
+              res = BlowFish_Encrypt(ctx, Data1, Data2);
+              Data1 = res.left;
+              Data2 = res.right;
+              ctx.sbox[i][j] = Data1;
+              ctx.sbox[i][j + 1] = Data2;
+            }
+          }
+          return true;
+        }
+        var Blowfish = C_algo.Blowfish = BlockCipher.extend({
+          _doReset: function() {
+            if (this._keyPriorReset === this._key) {
+              return;
+            }
+            var key = this._keyPriorReset = this._key;
+            var keyWords = key.words;
+            var keySize = key.sigBytes / 4;
+            BlowFishInit(BLOWFISH_CTX, keyWords, keySize);
+          },
+          encryptBlock: function(M, offset) {
+            var res = BlowFish_Encrypt(BLOWFISH_CTX, M[offset], M[offset + 1]);
+            M[offset] = res.left;
+            M[offset + 1] = res.right;
+          },
+          decryptBlock: function(M, offset) {
+            var res = BlowFish_Decrypt(BLOWFISH_CTX, M[offset], M[offset + 1]);
+            M[offset] = res.left;
+            M[offset + 1] = res.right;
+          },
+          blockSize: 64 / 32,
+          keySize: 128 / 32,
+          ivSize: 64 / 32
+        });
+        C.Blowfish = BlockCipher._createHelper(Blowfish);
+      })();
+      return CryptoJS.Blowfish;
+    });
+  }
+});
+
+// node_modules/crypto-js/index.js
+var require_crypto_js = __commonJS({
+  "node_modules/crypto-js/index.js"(exports2, module2) {
+    (function(root, factory, undef) {
+      if (typeof exports2 === "object") {
+        module2.exports = exports2 = factory(require_core(), require_x64_core(), require_lib_typedarrays(), require_enc_utf16(), require_enc_base64(), require_enc_base64url(), require_md5(), require_sha1(), require_sha256(), require_sha224(), require_sha512(), require_sha384(), require_sha3(), require_ripemd160(), require_hmac(), require_pbkdf2(), require_evpkdf(), require_cipher_core(), require_mode_cfb(), require_mode_ctr(), require_mode_ctr_gladman(), require_mode_ofb(), require_mode_ecb(), require_pad_ansix923(), require_pad_iso10126(), require_pad_iso97971(), require_pad_zeropadding(), require_pad_nopadding(), require_format_hex(), require_aes(), require_tripledes(), require_rc4(), require_rabbit(), require_rabbit_legacy(), require_blowfish());
+      } else if (typeof define === "function" && define.amd) {
+        define(["./core", "./x64-core", "./lib-typedarrays", "./enc-utf16", "./enc-base64", "./enc-base64url", "./md5", "./sha1", "./sha256", "./sha224", "./sha512", "./sha384", "./sha3", "./ripemd160", "./hmac", "./pbkdf2", "./evpkdf", "./cipher-core", "./mode-cfb", "./mode-ctr", "./mode-ctr-gladman", "./mode-ofb", "./mode-ecb", "./pad-ansix923", "./pad-iso10126", "./pad-iso97971", "./pad-zeropadding", "./pad-nopadding", "./format-hex", "./aes", "./tripledes", "./rc4", "./rabbit", "./rabbit-legacy", "./blowfish"], factory);
+      } else {
+        root.CryptoJS = factory(root.CryptoJS);
+      }
+    })(exports2, function(CryptoJS) {
+      return CryptoJS;
+    });
+  }
+});
+
+// node_modules/officecrypto-tool/src/crypto/rc4.js
+var require_rc42 = __commonJS({
+  "node_modules/officecrypto-tool/src/crypto/rc4.js"(exports2) {
+    var crypto6 = require("crypto");
+    var CryptoJS = require_crypto_js();
+    function convertPasswordToKey(password, salt, block) {
+      password = Buffer.from(password, "utf16le");
+      const h0 = crypto6.createHash("md5").update(password).digest();
+      let truncatedHash = h0.slice(0, 5);
+      let intermediateBuffer = Buffer.concat([truncatedHash, salt]);
+      intermediateBuffer = Buffer.concat(Array(16).fill(intermediateBuffer));
+      intermediateBuffer = crypto6.createHash("md5").update(intermediateBuffer).digest();
+      truncatedHash = intermediateBuffer.slice(0, 5);
+      const blockBytes = Buffer.alloc(4);
+      blockBytes.writeInt32LE(block, 0);
+      const finalBuffer = Buffer.concat([truncatedHash, blockBytes]);
+      const hFinal = crypto6.createHash("md5").update(finalBuffer).digest();
+      const key = hFinal.slice(0, 128 / 8);
+      return key;
+    }
+    exports2.verifyPassword = function verifyPw(password, salt, encryptedVerifier, encryptedVerifierHash) {
+      const block = 0;
+      const key = convertPasswordToKey(password, salt, block);
+      const cipher = CryptoJS.algo.RC4.createDecryptor(CryptoJS.lib.WordArray.create(key));
+      const verifier = cipher.finalize(CryptoJS.lib.WordArray.create(encryptedVerifier));
+      const hash = CryptoJS.MD5(verifier);
+      const verifierHash = cipher.finalize(CryptoJS.lib.WordArray.create(encryptedVerifierHash));
+      return verifierHash.toString(CryptoJS.enc.Hex) === hash.toString(CryptoJS.enc.Hex);
+    };
+    exports2.decrypt = function decrypt(password, salt, input, blocksize = 512) {
+      let start = 0;
+      let end = 0;
+      let block = 0;
+      let key = convertPasswordToKey(password, salt, block);
+      const outputChunks = [];
+      while (end < input.length) {
+        start = end;
+        end = start + blocksize;
+        if (end > input.length) end = input.length;
+        const inputChunk = input.slice(start, end);
+        const cipher = CryptoJS.algo.RC4.createDecryptor(CryptoJS.lib.WordArray.create(key));
+        let outputChunk = cipher.finalize(CryptoJS.lib.WordArray.create(inputChunk));
+        outputChunk = Buffer.from(outputChunk.toString(CryptoJS.enc.Hex), "hex");
+        outputChunks.push(outputChunk);
+        block += 1;
+        key = convertPasswordToKey(password, salt, block);
+      }
+      const output = Buffer.concat(outputChunks);
+      return output;
+    };
+  }
+});
+
+// node_modules/officecrypto-tool/src/crypto/rc4_cryptoapi.js
+var require_rc4_cryptoapi = __commonJS({
+  "node_modules/officecrypto-tool/src/crypto/rc4_cryptoapi.js"(exports2) {
+    var crypto6 = require("crypto");
+    var CryptoJS = require_crypto_js();
+    function convertPasswordToKey(password, salt, keyLength, block, algIdHash = 32772) {
+      password = Buffer.from(password, "utf16le");
+      const h0 = crypto6.createHash("sha1").update(Buffer.concat([salt, password])).digest();
+      const blockBytes = Buffer.alloc(4);
+      blockBytes.writeUInt32LE(block, 0);
+      const hFinal = crypto6.createHash("sha1").update(Buffer.concat([h0, blockBytes])).digest();
+      let key;
+      if (keyLength === 40) {
+        key = Buffer.concat([hFinal.slice(0, 5), Buffer.alloc(11)]);
+      } else {
+        key = hFinal.slice(0, keyLength / 8);
+      }
+      return key;
+    }
+    exports2.verifyPassword = function verifyPassword(password, salt, keySize, encryptedVerifier, encryptedVerifierHash, algId = 26625, block = 0) {
+      const key = convertPasswordToKey(password, salt, keySize, block);
+      const cipher = CryptoJS.algo.RC4.createDecryptor(CryptoJS.lib.WordArray.create(key));
+      const verifier = cipher.finalize(CryptoJS.lib.WordArray.create(encryptedVerifier));
+      const verifierHash = cipher.finalize(CryptoJS.lib.WordArray.create(encryptedVerifierHash));
+      const hash = CryptoJS.SHA1(verifier);
+      return verifierHash.toString(CryptoJS.enc.Hex) === hash.toString(CryptoJS.enc.Hex);
+    };
+    exports2.decrypt = function decrypt(password, salt, KeySize, input, blocksize = 512, block = 0) {
+      let start = 0;
+      let end = 0;
+      let key = convertPasswordToKey(password, salt, KeySize, block);
+      const outputChunks = [];
+      while (end < input.length) {
+        start = end;
+        end = start + blocksize;
+        if (end > input.length) end = input.length;
+        const inputChunk = input.slice(start, end);
+        const cipher = CryptoJS.algo.RC4.createDecryptor(CryptoJS.lib.WordArray.create(key));
+        let outputChunk = cipher.finalize(CryptoJS.lib.WordArray.create(inputChunk));
+        outputChunk = Buffer.from(outputChunk.toString(CryptoJS.enc.Hex), "hex");
+        outputChunks.push(outputChunk);
+        block += 1;
+        key = convertPasswordToKey(password, salt, KeySize, block);
+      }
+      const output = Buffer.concat(outputChunks);
+      return output;
+    };
+  }
+});
+
+// node_modules/officecrypto-tool/src/crypto/xor_obfuscation.js
+var require_xor_obfuscation = __commonJS({
+  "node_modules/officecrypto-tool/src/crypto/xor_obfuscation.js"(exports2) {
+    var padArray = [
+      187,
+      255,
+      255,
+      186,
+      255,
+      255,
+      185,
+      128,
+      0,
+      190,
+      15,
+      0,
+      191,
+      15,
+      0
+    ];
+    var initialCode = [
+      57840,
+      7439,
+      52380,
+      33984,
+      4364,
+      3600,
+      61902,
+      12606,
+      6258,
+      57657,
+      54287,
+      34041,
+      10252,
+      43370,
+      20163
+    ];
+    var xorMatrix = [
+      44796,
+      19929,
+      39858,
+      10053,
+      20106,
+      40212,
+      10761,
+      31585,
+      63170,
+      64933,
+      60267,
+      50935,
+      40399,
+      11199,
+      17763,
+      35526,
+      1453,
+      2906,
+      5812,
+      11624,
+      23248,
+      885,
+      1770,
+      3540,
+      7080,
+      14160,
+      28320,
+      56640,
+      55369,
+      41139,
+      20807,
+      41614,
+      21821,
+      43642,
+      17621,
+      28485,
+      56970,
+      44341,
+      19019,
+      38038,
+      14605,
+      29210,
+      60195,
+      50791,
+      40175,
+      10751,
+      21502,
+      43004,
+      24537,
+      18387,
+      36774,
+      3949,
+      7898,
+      15796,
+      31592,
+      63184,
+      47201,
+      24803,
+      49606,
+      37805,
+      14203,
+      28406,
+      56812,
+      17824,
+      35648,
+      1697,
+      3394,
+      6788,
+      13576,
+      27152,
+      43601,
+      17539,
+      35078,
+      557,
+      1114,
+      2228,
+      4456,
+      30388,
+      60776,
+      51953,
+      34243,
+      7079,
+      14158,
+      28316,
+      14128,
+      28256,
+      56512,
+      43425,
+      17251,
+      34502,
+      7597,
+      13105,
+      26210,
+      52420,
+      35241,
+      883,
+      1766,
+      3532,
+      4129,
+      8258,
+      16516,
+      33032,
+      4657,
+      9314,
+      18628
+    ];
+    exports2.verifyPassword = function verifyPassword(password, verificationBytes) {
+      let verifier = 0;
+      const passwordArray = [];
+      passwordArray.push(password.length);
+      for (const ch of password) {
+        passwordArray.push(ch.charCodeAt(0));
+      }
+      passwordArray.reverse();
+      for (const passwordByte of passwordArray) {
+        let intermidiate1;
+        let intermidiate2;
+        let intermidiate3;
+        if ((verifier & 16384) === 0) {
+          intermidiate1 = 0;
+        } else {
+          intermidiate1 = 1;
+        }
+        intermidiate2 = verifier * 2;
+        intermidiate2 = intermidiate2 & 32767;
+        intermidiate3 = intermidiate1 ^ intermidiate2;
+        verifier = intermidiate3 ^ passwordByte;
+      }
+      return (verifier ^ 52811) === verificationBytes;
+    };
+    function createXorKeyMethod1(password) {
+      let xorKey = initialCode[password.length - 1];
+      let currentElement = 104;
+      for (let i = password.length - 1; i >= 0; --i) {
+        let char = password[i].charCodeAt(0);
+        for (let j = 0; j != 7; ++j) {
+          if (char & 64) xorKey ^= xorMatrix[currentElement];
+          char *= 2;
+          --currentElement;
+        }
+      }
+      return xorKey;
+    }
+    var ror = function ror2(byte) {
+      return (byte / 2 | byte * 128) & 255;
+    };
+    var xorRor = function xorRor2(byte1, byte2) {
+      return ror(byte1 ^ byte2);
+    };
+    function cryptoCreateXorArrayMethod1(password) {
+      const xorKey = createXorKeyMethod1(password);
+      let index = password.length;
+      const obfuscationArray = [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ];
+      let temp;
+      let passwordLastChar;
+      let padIndex;
+      if (index % 2 == 1) {
+        temp = xorKey >> 8;
+        obfuscationArray[index] = xorRor(padArray[0], temp);
+        index -= 1;
+        temp = xorKey & 255;
+        passwordLastChar = password[password.length - 1].charCodeAt(0);
+        obfuscationArray[index] = xorRor(passwordLastChar, temp);
+      }
+      while (index > 0) {
+        index -= 1;
+        temp = xorKey >> 8;
+        obfuscationArray[index] = xorRor(password[index].charCodeAt(0), temp);
+        index -= 1;
+        temp = xorKey & 255;
+        obfuscationArray[index] = xorRor(password[index].charCodeAt(0), temp);
+      }
+      index = 15;
+      padIndex = 15 - password.length;
+      while (padIndex > 0) {
+        temp = xorKey >> 8;
+        obfuscationArray[index] = xorRor(padArray[padIndex], temp);
+        index -= 1;
+        padIndex -= 1;
+        temp = xorKey & 255;
+        obfuscationArray[index] = xorRor(padArray[padIndex], temp);
+        index -= 1;
+        padIndex -= 1;
+      }
+      return obfuscationArray;
+    }
+    exports2.decrypt = function decrypt(password, input, plaintext) {
+      const xorArray = cryptoCreateXorArrayMethod1(password);
+      let output = Buffer.alloc(0);
+      let dataIndex = 0;
+      while (dataIndex < plaintext.length) {
+        let count = 1;
+        if (plaintext[dataIndex] === -1 || plaintext[dataIndex] === -2) {
+          for (let j = dataIndex + 1; j < plaintext.length; j++) {
+            if (plaintext[j] >= 0) {
+              break;
+            }
+            count += 1;
+          }
+          let xorArrayIndex;
+          if (plaintext[dataIndex] === -2) {
+            xorArrayIndex = (dataIndex + count + 4) % 16;
+          } else {
+            xorArrayIndex = (dataIndex + count) % 16;
+          }
+          let tempRes = 0;
+          for (let item = 0; item < count; item++) {
+            const dataByte = input.slice(0, 1);
+            input = input.slice(1);
+            tempRes = dataByte[0] ^ xorArray[xorArrayIndex];
+            tempRes = (tempRes >> 5 | tempRes << 3) & 255;
+            const tempBuf = Buffer.alloc(1);
+            tempBuf.writeUIntLE(tempRes, 0, 1);
+            output = Buffer.concat([output, tempBuf]);
+            xorArrayIndex++;
+            xorArrayIndex %= 16;
+          }
+        } else {
+          output = Buffer.concat([output, input.slice(0, 1)]);
+          input = input.slice(1);
+        }
+        dataIndex += count;
+      }
+      return output;
+    };
+  }
+});
+
+// node_modules/officecrypto-tool/src/util/xls97.js
+var require_xls97 = __commonJS({
+  "node_modules/officecrypto-tool/src/util/xls97.js"(exports2) {
+    var CFB = require_cfb();
+    var documentRC4 = require_rc42();
+    var documentRC4CryptoAPI = require_rc4_cryptoapi();
+    var documentXOR = require_xor_obfuscation();
+    var recordNameNum = {
+      "Formula": 6,
+      "EOF": 10,
+      "CalcCount": 12,
+      "CalcMode": 13,
+      "CalcPrecision": 14,
+      "CalcRefMode": 15,
+      "CalcDelta": 16,
+      "CalcIter": 17,
+      "Protect": 18,
+      "Password": 19,
+      "Header": 20,
+      "Footer": 21,
+      "ExternSheet": 23,
+      "Lbl": 24,
+      "WinProtect": 25,
+      "VerticalPageBreaks": 26,
+      "HorizontalPageBreaks": 27,
+      "Note": 28,
+      "Selection": 29,
+      "Date1904": 34,
+      "ExternName": 35,
+      "LeftMargin": 38,
+      "RightMargin": 39,
+      "TopMargin": 40,
+      "BottomMargin": 41,
+      "PrintRowCol": 42,
+      "PrintGrid": 43,
+      "FilePass": 47,
+      "Font": 49,
+      "PrintSize": 51,
+      "Continue": 60,
+      "Window1": 61,
+      "Backup": 64,
+      "Pane": 65,
+      "CodePage": 66,
+      "Pls": 77,
+      "DCon": 80,
+      "DConRef": 81,
+      "DConName": 82,
+      "DefColWidth": 85,
+      "XCT": 89,
+      "CRN": 90,
+      "FileSharing": 91,
+      "WriteAccess": 92,
+      "Obj": 93,
+      "Uncalced": 94,
+      "CalcSaveRecalc": 95,
+      "Template": 96,
+      "Intl": 97,
+      "ObjProtect": 99,
+      "ColInfo": 125,
+      "Guts": 128,
+      "WsBool": 129,
+      "GridSet": 130,
+      "HCenter": 131,
+      "VCenter": 132,
+      "BoundSheet8": 133,
+      "WriteProtect": 134,
+      "Country": 140,
+      "HideObj": 141,
+      "Sort": 144,
+      "Palette": 146,
+      "Sync": 151,
+      "LPr": 152,
+      "DxGCol": 153,
+      "FnGroupName": 154,
+      "FilterMode": 155,
+      "BuiltInFnGroupCount": 156,
+      "AutoFilterInfo": 157,
+      "AutoFilter": 158,
+      "Scl": 160,
+      "Setup": 161,
+      "ScenMan": 174,
+      "SCENARIO": 175,
+      "SxView": 176,
+      "Sxvd": 177,
+      "SXVI": 178,
+      "SxIvd": 180,
+      "SXLI": 181,
+      "SXPI": 182,
+      "DocRoute": 184,
+      "RecipName": 185,
+      "MulRk": 189,
+      "MulBlank": 190,
+      "Mms": 193,
+      "SXDI": 197,
+      "SXDB": 198,
+      "SXFDB": 199,
+      "SXDBB": 200,
+      "SXNum": 201,
+      "SxBool": 202,
+      "SxErr": 203,
+      "SXInt": 204,
+      "SXString": 205,
+      "SXDtr": 206,
+      "SxNil": 207,
+      "SXTbl": 208,
+      "SXTBRGIITM": 209,
+      "SxTbpg": 210,
+      "ObProj": 211,
+      "SXStreamID": 213,
+      "DBCell": 215,
+      "SXRng": 216,
+      "SxIsxoper": 217,
+      "BookBool": 218,
+      "DbOrParamQry": 220,
+      "ScenarioProtect": 221,
+      "OleObjectSize": 222,
+      "XF": 224,
+      "InterfaceHdr": 225,
+      "InterfaceEnd": 226,
+      "SXVS": 227,
+      "MergeCells": 229,
+      "BkHim": 233,
+      "MsoDrawingGroup": 235,
+      "MsoDrawing": 236,
+      "MsoDrawingSelection": 237,
+      "PhoneticInfo": 239,
+      "SxRule": 240,
+      "SXEx": 241,
+      "SxFilt": 242,
+      "SxDXF": 244,
+      "SxItm": 245,
+      "SxName": 246,
+      "SxSelect": 247,
+      "SXPair": 248,
+      "SxFmla": 249,
+      "SxFormat": 251,
+      "SST": 252,
+      "LabelSst": 253,
+      "ExtSST": 255,
+      "SXVDEx": 256,
+      "SXFormula": 259,
+      "SXDBEx": 290,
+      "RRDInsDel": 311,
+      "RRDHead": 312,
+      "RRDChgCell": 315,
+      "RRTabId": 317,
+      "RRDRenSheet": 318,
+      "RRSort": 319,
+      "RRDMove": 320,
+      "RRFormat": 330,
+      "RRAutoFmt": 331,
+      "RRInsertSh": 333,
+      "RRDMoveBegin": 334,
+      "RRDMoveEnd": 335,
+      "RRDInsDelBegin": 336,
+      "RRDInsDelEnd": 337,
+      "RRDConflict": 338,
+      "RRDDefName": 339,
+      "RRDRstEtxp": 340,
+      "LRng": 351,
+      "UsesELFs": 352,
+      "DSF": 353,
+      "CUsr": 401,
+      "CbUsr": 402,
+      "UsrInfo": 403,
+      "UsrExcl": 404,
+      "FileLock": 405,
+      "RRDInfo": 406,
+      "BCUsrs": 407,
+      "UsrChk": 408,
+      "UserBView": 425,
+      "UserSViewBegin": 426,
+      "UserSViewBegin_Chart": 426,
+      "UserSViewEnd": 427,
+      "RRDUserView": 428,
+      "Qsi": 429,
+      "SupBook": 430,
+      "Prot4Rev": 431,
+      "CondFmt": 432,
+      "CF": 433,
+      "DVal": 434,
+      "DConBin": 437,
+      "TxO": 438,
+      "RefreshAll": 439,
+      "HLink": 440,
+      "Lel": 441,
+      "CodeName": 442,
+      "SXFDBType": 443,
+      "Prot4RevPass": 444,
+      "ObNoMacros": 445,
+      "Dv": 446,
+      "Excel9File": 448,
+      "RecalcId": 449,
+      "EntExU2": 450,
+      "Dimensions": 512,
+      "Blank": 513,
+      "Number": 515,
+      "Label": 516,
+      "BoolErr": 517,
+      "String": 519,
+      "Row": 520,
+      "Index": 523,
+      "Array": 545,
+      "DefaultRowHeight": 549,
+      "Table": 566,
+      "Window2": 574,
+      "RK": 638,
+      "Style": 659,
+      "BigName": 1048,
+      "Format": 1054,
+      "ContinueBigName": 1084,
+      "ShrFmla": 1212,
+      "HLinkTooltip": 2048,
+      "WebPub": 2049,
+      "QsiSXTag": 2050,
+      "DBQueryExt": 2051,
+      "ExtString": 2052,
+      "TxtQry": 2053,
+      "Qsir": 2054,
+      "Qsif": 2055,
+      "RRDTQSIF": 2056,
+      "BOF": 2057,
+      "OleDbConn": 2058,
+      "WOpt": 2059,
+      "SXViewEx": 2060,
+      "SXTH": 2061,
+      "SXPIEx": 2062,
+      "SXVDTEx": 2063,
+      "SXViewEx9": 2064,
+      "ContinueFrt": 2066,
+      "RealTimeData": 2067,
+      "ChartFrtInfo": 2128,
+      "FrtWrapper": 2129,
+      "StartBlock": 2130,
+      "EndBlock": 2131,
+      "StartObject": 2132,
+      "EndObject": 2133,
+      "CatLab": 2134,
+      "YMult": 2135,
+      "SXViewLink": 2136,
+      "PivotChartBits": 2137,
+      "FrtFontList": 2138,
+      "SheetExt": 2146,
+      "BookExt": 2147,
+      "SXAddl": 2148,
+      "CrErr": 2149,
+      "HFPicture": 2150,
+      "FeatHdr": 2151,
+      "Feat": 2152,
+      "DataLabExt": 2154,
+      "DataLabExtContents": 2155,
+      "CellWatch": 2156,
+      "FeatHdr11": 2161,
+      "Feature11": 2162,
+      "DropDownObjIds": 2164,
+      "ContinueFrt11": 2165,
+      "DConn": 2166,
+      "List12": 2167,
+      "Feature12": 2168,
+      "CondFmt12": 2169,
+      "CF12": 2170,
+      "CFEx": 2171,
+      "XFCRC": 2172,
+      "XFExt": 2173,
+      "AutoFilter12": 2174,
+      "ContinueFrt12": 2175,
+      "MDTInfo": 2180,
+      "MDXStr": 2181,
+      "MDXTuple": 2182,
+      "MDXSet": 2183,
+      "MDXProp": 2184,
+      "MDXKPI": 2185,
+      "MDB": 2186,
+      "PLV": 2187,
+      "Compat12": 2188,
+      "DXF": 2189,
+      "TableStyles": 2190,
+      "TableStyle": 2191,
+      "TableStyleElement": 2192,
+      "StyleExt": 2194,
+      "NamePublish": 2195,
+      "NameCmt": 2196,
+      "SortData": 2197,
+      "Theme": 2198,
+      "GUIDTypeLib": 2199,
+      "FnGrp12": 2200,
+      "NameFnGrp12": 2201,
+      "MTRSettings": 2202,
+      "CompressPictures": 2203,
+      "HeaderFooter": 2204,
+      "CrtLayout12": 2205,
+      "CrtMlFrt": 2206,
+      "CrtMlFrtContinue": 2207,
+      "ForceFullCalculation": 2211,
+      "ShapePropsStream": 2212,
+      "TextPropsStream": 2213,
+      "RichTextStream": 2214,
+      "CrtLayout12A": 2215,
+      "Units": 4097,
+      "Chart": 4098,
+      "Series": 4099,
+      "DataFormat": 4102,
+      "LineFormat": 4103,
+      "MarkerFormat": 4105,
+      "AreaFormat": 4106,
+      "PieFormat": 4107,
+      "AttachedLabel": 4108,
+      "SeriesText": 4109,
+      "ChartFormat": 4116,
+      "Legend": 4117,
+      "SeriesList": 4118,
+      "Bar": 4119,
+      "Line": 4120,
+      "Pie": 4121,
+      "Area": 4122,
+      "Scatter": 4123,
+      "CrtLine": 4124,
+      "Axis": 4125,
+      "Tick": 4126,
+      "ValueRange": 4127,
+      "CatSerRange": 4128,
+      "AxisLine": 4129,
+      "CrtLink": 4130,
+      "DefaultText": 4132,
+      "Text": 4133,
+      "FontX": 4134,
+      "ObjectLink": 4135,
+      "Frame": 4146,
+      "Begin": 4147,
+      "End": 4148,
+      "PlotArea": 4149,
+      "Chart3d": 4154,
+      "PicF": 4156,
+      "DropBar": 4157,
+      "Radar": 4158,
+      "Surf": 4159,
+      "RadarArea": 4160,
+      "AxisParent": 4161,
+      "LegendException": 4163,
+      "ShtProps": 4164,
+      "SerToCrt": 4165,
+      "AxesUsed": 4166,
+      "SBaseRef": 4168,
+      "SerParent": 4170,
+      "SerAuxTrend": 4171,
+      "IFmtRecord": 4174,
+      "Pos": 4175,
+      "AlRuns": 4176,
+      "BRAI": 4177,
+      "SerAuxErrBar": 4187,
+      "ClrtClient": 4188,
+      "SerFmt": 4189,
+      "Chart3DBarShape": 4191,
+      "Fbi": 4192,
+      "BopPop": 4193,
+      "AxcExt": 4194,
+      "Dat": 4195,
+      "PlotGrowth": 4196,
+      "SIIndex": 4197,
+      "GelFrame": 4198,
+      "BopPopCustom": 4199,
+      "Fbi2": 4200
+    };
+    var FORMAT = {
+      "BIFF5": 1280,
+      // 0x0005 -> 1280
+      "BIFF8": 1536
+      // 0X0006 -> 1536
+    };
+    function iterRecord(blob) {
+      const dataList = [];
+      while (true) {
+        const h = blob.read_shift(4);
+        if (!h) {
+          break;
+        }
+        blob.l = blob.l - 4;
+        const header = blob.slice(blob.l, blob.l + 4);
+        const num = blob.read_shift(2);
+        const size = blob.read_shift(2);
+        const record = blob.slice(blob.l, blob.l + size);
+        const temp = { header, num, size, record };
+        dataList.push(temp);
+        blob.l = blob.l + size;
+      }
+      return dataList;
+    }
+    function parseHeaderRC4(blob) {
+      const data = {};
+      const Salt = blob.slice(blob.l, blob.l + 16);
+      data.Salt = Salt;
+      blob.l = blob.l + 16;
+      const EncryptedVerifier = blob.slice(blob.l, blob.l + 16);
+      data.EncryptedVerifier = EncryptedVerifier;
+      blob.l = blob.l + 16;
+      const EncryptedVerifierHash = blob.slice(blob.l, blob.l + 16);
+      data.EncryptedVerifierHash = EncryptedVerifierHash;
+      return data;
+    }
+    function parseHeaderRC4CryptoAPI(blob, HeaderSize) {
+      const length = blob.l + HeaderSize;
+      const encryptionHeader = blob.slice(blob.l, length);
+      const data = {};
+      const Flags = blob.read_shift(4);
+      data.Flags = Flags;
+      const SizeExtra = blob.read_shift(4);
+      data.SizeExtra = SizeExtra;
+      const AlgID = blob.read_shift(4);
+      data.AlgID = AlgID;
+      const AlgIDHash = blob.read_shift(4);
+      data.AlgIDHash = AlgIDHash;
+      const KeySize = blob.read_shift(4);
+      data.KeySize = KeySize;
+      const ProviderType = blob.read_shift(4);
+      data.ProviderType = ProviderType;
+      const reserved1 = blob.read_shift(4);
+      data.reserved1 = reserved1;
+      const reserved2 = blob.read_shift(4);
+      data.reserved2 = reserved2;
+      const cspName = blob.read_shift(length - blob.l, "utf16le");
+      data.cspName = cspName;
+      return data;
+    }
+    function parseRC4CryptoAPIEncryptionVerifier(blob) {
+      const data = {};
+      const saltSize = blob.read_shift(4);
+      data.saltSize = saltSize;
+      const Salt = blob.slice(blob.l, blob.l + 16);
+      data.Salt = Salt;
+      blob.l = blob.l + 16;
+      const EncryptedVerifier = blob.slice(blob.l, blob.l + 16);
+      data.EncryptedVerifier = EncryptedVerifier;
+      blob.l = blob.l + 16;
+      const VerifierHashSize = blob.read_shift(4);
+      data.VerifierHashSize = VerifierHashSize;
+      const EncryptedVerifierHash = blob.slice(blob.l, blob.l + VerifierHashSize);
+      data.EncryptedVerifierHash = EncryptedVerifierHash;
+      return data;
+    }
+    exports2.decrypt = function decrypt(currCfb, blob, password, input) {
+      if (!Buffer.isBuffer(blob)) blob = Buffer.from(blob);
+      const bof = blob.read_shift(2);
+      const bofSize = blob.read_shift(2);
+      const vers = blob.read_shift(2);
+      blob.l = blob.l - 2;
+      blob.l = blob.l + bofSize;
+      const record = blob.read_shift(2);
+      let filePass = record;
+      if (record === 134) {
+        const writeProtectSize = blob.read_shift(2);
+        filePass = blob.read_shift(2);
+      }
+      if (filePass !== 47) {
+        return input;
+      }
+      const filePassSize = blob.read_shift(2);
+      const wEncryptionType = vers === FORMAT.BIFF8 ? blob.read_shift(2) : 0;
+      const data = {};
+      if (wEncryptionType === 0) {
+        const key = blob.read_shift(2);
+        const verificationBytes = blob.read_shift(2);
+        const invalid = documentXOR.verifyPassword(password, verificationBytes);
+        if (!invalid) throw new Error("The password is incorrect");
+        const output2 = rc4Decrypt(currCfb, blob, password, data);
+        return output2;
+      }
+      if (wEncryptionType !== 1) {
+        throw new Error("Unsupported encryption algorithms");
+      }
+      const vMajor = blob.read_shift(2);
+      const vMinor = blob.read_shift(2);
+      if (vMajor === 1 && vMinor === 1) {
+        const info = parseHeaderRC4(blob);
+        const { Salt, EncryptedVerifier, EncryptedVerifierHash } = info;
+        data.salt = Salt;
+        data.type = "rc4";
+        const invalid = documentRC4.verifyPassword(password, Salt, EncryptedVerifier, EncryptedVerifierHash);
+        if (!invalid) throw new Error("The password is incorrect");
+      } else if ([2, 3, 4].includes(vMajor) && vMinor === 2) {
+        const Flags = blob.read_shift(4);
+        const HeaderSize = blob.read_shift(4);
+        const info = parseHeaderRC4CryptoAPI(blob, HeaderSize);
+        const { KeySize } = info;
+        const { Salt, EncryptedVerifier, EncryptedVerifierHash } = parseRC4CryptoAPIEncryptionVerifier(blob);
+        data.salt = Salt;
+        data.type = "rc4_crypto_api";
+        data.keySize = KeySize;
+        const invalid = documentRC4CryptoAPI.verifyPassword(password, Salt, KeySize, EncryptedVerifier, EncryptedVerifierHash);
+        if (!invalid) throw new Error("The password is incorrect");
+      } else {
+        throw new Error("Unsupported encryption algorithms");
+      }
+      const output = rc4Decrypt(currCfb, blob, password, data);
+      return output;
+    };
+    function rc4Decrypt(currCfb, blob, password, data) {
+      const plainBuf = [];
+      let encryptedBuf = [];
+      blob.l = 0;
+      const dataList = iterRecord(blob);
+      for (const { header, num, size, record } of dataList) {
+        if (num === recordNameNum.FilePass) {
+          plainBuf.push(0, 0, ...header.slice(2), ...Array(size).fill(0));
+          encryptedBuf.push(Buffer.alloc(4 + size));
+        } else if ([
+          recordNameNum.BOF,
+          recordNameNum.FilePass,
+          recordNameNum.UsrExcl,
+          recordNameNum.FileLock,
+          recordNameNum.InterfaceHdr,
+          recordNameNum.RRDInfo,
+          recordNameNum.RRDHead
+        ].includes(num)) {
+          plainBuf.push(...header, ...record);
+          encryptedBuf.push(Buffer.alloc(4 + size));
+        } else if (num === recordNameNum.BoundSheet8) {
+          const lbPlyPos = record.slice(0, 4);
+          const restSize = size - 4;
+          plainBuf.push(...header, ...lbPlyPos, ...Array(restSize).fill(-2));
+          encryptedBuf.push(Buffer.concat([Buffer.alloc(4), Buffer.alloc(4), record.slice(4)]));
+        } else {
+          plainBuf.push(...header, ...Array(size).fill(-1));
+          encryptedBuf.push(Buffer.concat([Buffer.alloc(4), record]));
+        }
+      }
+      encryptedBuf = Buffer.concat(encryptedBuf);
+      const { salt, keySize, type } = data;
+      let dec;
+      const blocksize = 1024;
+      if (type === "rc4") {
+        dec = documentRC4.decrypt(password, salt, encryptedBuf, blocksize);
+      } else if (type === "rc4_crypto_api") {
+        dec = documentRC4CryptoAPI.decrypt(password, salt, keySize, encryptedBuf, blocksize);
+      } else {
+        dec = documentXOR.decrypt(password, encryptedBuf, plainBuf);
+      }
+      for (let i = 0; i < plainBuf.length; i++) {
+        const c = plainBuf[i];
+        if (c !== -1 && c !== -2) {
+          dec.writeUInt8(c, i);
+        }
+      }
+      let output = CFB.utils.cfb_new();
+      CFB.utils.cfb_add(output, "Workbook", dec);
+      const ETExtData = CFB.find(currCfb, "ETExtData");
+      if (ETExtData) {
+        CFB.utils.cfb_add(output, "ETExtData", ETExtData.content);
+      }
+      const CompObj = CFB.find(currCfb, "CompObj");
+      if (CompObj) {
+        CFB.utils.cfb_add(output, "CompObj", CompObj.content);
+      }
+      const SummaryInformation = CFB.find(currCfb, "SummaryInformation");
+      if (SummaryInformation) {
+        CFB.utils.cfb_add(output, "SummaryInformation", SummaryInformation.content);
+      }
+      const DocumentSummaryInformation = CFB.find(currCfb, "DocumentSummaryInformation");
+      if (DocumentSummaryInformation) {
+        CFB.utils.cfb_add(output, "DocumentSummaryInformation", DocumentSummaryInformation.content);
+      }
+      CFB.utils.cfb_del(output, "Sh33tJ5");
+      output = CFB.write(output);
+      if (!Buffer.isBuffer(output)) output = Buffer.from(output);
+      return output;
+    }
+  }
+});
+
+// node_modules/officecrypto-tool/src/util/doc97.js
+var require_doc97 = __commonJS({
+  "node_modules/officecrypto-tool/src/util/doc97.js"(exports2) {
+    var CFB = require_cfb();
+    var documentRC4 = require_rc42();
+    var documentRC4CryptoAPI = require_rc4_cryptoapi();
+    var getBit = (bits, i) => (bits & 1 << i) >> i;
+    var getBitSlice = (bits, i, w) => (bits & 2 ** w - 1 << i) >> i;
+    var setBit = (bits, i, v) => bits & ~(1 << i) | v << i;
+    var setBitSlice = (bits, i, w, v) => bits & ~(2 ** w - 1 << i) | (v & 2 ** w - 1) << i;
+    var parseFibBase = exports2.parseFibBase = function parseFibBase2(blob) {
+      const wIdent = blob.read_shift(2);
+      const nFib = blob.read_shift(2);
+      const unused = blob.read_shift(2);
+      const lid = blob.read_shift(2);
+      const pnNext = blob.read_shift(2);
+      const buffer1 = blob.read_shift(2);
+      const fDot = getBit(buffer1, 0);
+      const fGlsy = getBit(buffer1, 1);
+      const fComplex = getBit(buffer1, 2);
+      const fHasPic = getBit(buffer1, 3);
+      const cQuickSaves = getBitSlice(buffer1, 4, 4);
+      const fEncrypted = getBit(buffer1, 8);
+      const fWhichTblStm = getBit(buffer1, 9);
+      const fReadOnlyRecommended = getBit(buffer1, 10);
+      const fWriteReservation = getBit(buffer1, 11);
+      const fExtChar = getBit(buffer1, 12);
+      const fLoadOverride = getBit(buffer1, 13);
+      const fFarEast = getBit(buffer1, 14);
+      const fObfuscation = getBit(buffer1, 15);
+      const nFibBack = blob.read_shift(2);
+      const IKey = blob.read_shift(4);
+      const envr = blob.read_shift(1);
+      const buffer2 = blob.read_shift(1);
+      const fMac = getBit(buffer2, 0);
+      const fEmptySpecial = getBit(buffer2, 1);
+      const fLoadOverridePage = getBit(buffer2, 2);
+      const reserved1 = getBit(buffer2, 3);
+      const reserved2 = getBit(buffer2, 4);
+      const fSpare0 = getBitSlice(buffer2, 5, 3);
+      const reserved3 = blob.read_shift(2);
+      const reserved4 = blob.read_shift(2);
+      const reserved5 = blob.read_shift(4);
+      const reserved6 = blob.read_shift(4);
+      let tableName = "1Table";
+      if (fWhichTblStm === 0) {
+        tableName = "0Table";
+      }
+      const fibBase = {
+        wIdent,
+        nFib,
+        unused,
+        lid,
+        pnNext,
+        fDot,
+        fGlsy,
+        fComplex,
+        fHasPic,
+        cQuickSaves,
+        fEncrypted,
+        fWhichTblStm,
+        fReadOnlyRecommended,
+        fWriteReservation,
+        fExtChar,
+        fLoadOverride,
+        fFarEast,
+        fObfuscation,
+        nFibBack,
+        IKey,
+        envr,
+        fMac,
+        fEmptySpecial,
+        fLoadOverridePage,
+        reserved1,
+        reserved2,
+        fSpare0,
+        reserved3,
+        reserved4,
+        reserved5,
+        reserved6,
+        tableName
+      };
+      return fibBase;
+    };
+    var buildFibBase = function buildFibBase2(fibBase) {
+      const blob = Buffer.alloc(32);
+      CFB.utils.prep_blob(blob, 0);
+      blob.write_shift(2, fibBase.wIdent);
+      blob.write_shift(2, fibBase.nFib);
+      blob.write_shift(2, fibBase.unused);
+      blob.write_shift(2, fibBase.lid);
+      blob.write_shift(2, fibBase.pnNext);
+      let buf = 65535;
+      buf = setBit(buf, 0, fibBase.fDot);
+      buf = setBit(buf, 1, fibBase.fGlsy);
+      buf = setBit(buf, 2, fibBase.fComplex);
+      buf = setBit(buf, 3, fibBase.fHasPic);
+      buf = setBitSlice(buf, 4, 4, fibBase.cQuickSaves);
+      buf = setBit(buf, 8, fibBase.fEncrypted);
+      buf = setBit(buf, 9, fibBase.fWhichTblStm);
+      buf = setBit(buf, 10, fibBase.fReadOnlyRecommended);
+      buf = setBit(buf, 11, fibBase.fWriteReservation);
+      buf = setBit(buf, 12, fibBase.fExtChar);
+      buf = setBit(buf, 13, fibBase.fLoadOverride);
+      buf = setBit(buf, 14, fibBase.fFarEast);
+      buf = setBit(buf, 15, fibBase.fObfuscation);
+      blob.write_shift(2, buf);
+      blob.write_shift(2, fibBase.nFibBack);
+      blob.write_shift(4, fibBase.IKey);
+      blob.write_shift(1, fibBase.envr);
+      buf = 255;
+      buf = setBit(buf, 0, fibBase.fMac);
+      buf = setBit(buf, 1, fibBase.fEmptySpecial);
+      buf = setBit(buf, 2, fibBase.fLoadOverridePage);
+      buf = setBit(buf, 3, fibBase.reserved1);
+      buf = setBit(buf, 4, fibBase.reserved2);
+      buf = setBitSlice(buf, 5, 3, fibBase.fSpare0);
+      blob.write_shift(1, buf);
+      blob.write_shift(2, fibBase.reserved3);
+      blob.write_shift(2, fibBase.reserved4);
+      blob.write_shift(4, fibBase.reserved5);
+      blob.write_shift(4, fibBase.reserved6);
+      return blob;
+    };
+    function parseHeaderRC4(blob) {
+      const data = {};
+      const Salt = blob.slice(blob.l, blob.l + 16);
+      data.Salt = Salt;
+      blob.l = blob.l + 16;
+      const EncryptedVerifier = blob.slice(blob.l, blob.l + 16);
+      data.EncryptedVerifier = EncryptedVerifier;
+      blob.l = blob.l + 16;
+      const EncryptedVerifierHash = blob.slice(blob.l, blob.l + 16);
+      data.EncryptedVerifierHash = EncryptedVerifierHash;
+      return data;
+    }
+    function parseHeaderRC4CryptoAPI(blob, HeaderSize) {
+      const length = blob.l + HeaderSize;
+      const encryptionHeader = blob.slice(blob.l, length);
+      const data = {};
+      const Flags = blob.read_shift(4);
+      data.Flags = Flags;
+      const SizeExtra = blob.read_shift(4);
+      data.SizeExtra = SizeExtra;
+      const AlgID = blob.read_shift(4);
+      data.AlgID = AlgID;
+      const AlgIDHash = blob.read_shift(4);
+      data.AlgIDHash = AlgIDHash;
+      const KeySize = blob.read_shift(4);
+      data.KeySize = KeySize;
+      const ProviderType = blob.read_shift(4);
+      data.ProviderType = ProviderType;
+      const reserved1 = blob.read_shift(4);
+      data.reserved1 = reserved1;
+      const reserved2 = blob.read_shift(4);
+      data.reserved2 = reserved2;
+      const cspName = blob.read_shift(length - blob.l, "utf16le");
+      data.cspName = cspName;
+      return data;
+    }
+    function parseRC4CryptoAPIEncryptionVerifier(blob) {
+      const data = {};
+      const saltSize = blob.read_shift(4);
+      data.saltSize = saltSize;
+      const Salt = blob.slice(blob.l, blob.l + 16);
+      data.Salt = Salt;
+      blob.l = blob.l + 16;
+      const EncryptedVerifier = blob.slice(blob.l, blob.l + 16);
+      data.EncryptedVerifier = EncryptedVerifier;
+      blob.l = blob.l + 16;
+      const VerifierHashSize = blob.read_shift(4);
+      data.VerifierHashSize = VerifierHashSize;
+      const EncryptedVerifierHash = blob.slice(blob.l, blob.l + VerifierHashSize);
+      data.EncryptedVerifierHash = EncryptedVerifierHash;
+      return data;
+    }
+    exports2.decrypt = function decrypt(currCfb, blob, password, input) {
+      if (!Buffer.isBuffer(blob)) blob = Buffer.from(blob);
+      const fibBase = parseFibBase(blob);
+      const fEncrypted = fibBase.fEncrypted;
+      if (fEncrypted === 0) {
+        return input;
+      }
+      const fObfuscation = fibBase.fObfuscation;
+      if (fObfuscation === 1) {
+        throw new Error("The XOR obfuscation algorithm is not supported at this time");
+      }
+      const tableName = fibBase.tableName;
+      const TableWorkbook = CFB.find(currCfb, tableName);
+      let tableBlob = TableWorkbook.content;
+      if (!Buffer.isBuffer(tableBlob)) {
+        tableBlob = Buffer.from(tableBlob);
+        CFB.utils.prep_blob(tableBlob, 0);
+      }
+      const vMajor = tableBlob.read_shift(2);
+      const vMinor = tableBlob.read_shift(2);
+      const data = {};
+      if (vMajor === 1 && vMinor === 1) {
+        const info = parseHeaderRC4(tableBlob);
+        const { Salt, EncryptedVerifier, EncryptedVerifierHash } = info;
+        data.salt = Salt;
+        data.type = "rc4";
+        const invalid = documentRC4.verifyPassword(password, Salt, EncryptedVerifier, EncryptedVerifierHash);
+        if (!invalid) throw new Error("The password is incorrect");
+      } else if ([2, 3, 4].includes(vMajor) && vMinor === 2) {
+        const Flags = tableBlob.read_shift(4);
+        const HeaderSize = tableBlob.read_shift(4);
+        const info = parseHeaderRC4CryptoAPI(tableBlob, HeaderSize);
+        const { KeySize } = info;
+        const { Salt, EncryptedVerifier, EncryptedVerifierHash } = parseRC4CryptoAPIEncryptionVerifier(tableBlob);
+        data.salt = Salt;
+        data.type = "rc4_crypto_api";
+        data.keySize = KeySize;
+        const invalid = documentRC4CryptoAPI.verifyPassword(password, Salt, KeySize, EncryptedVerifier, EncryptedVerifierHash);
+        if (!invalid) throw new Error("The password is incorrect");
+      } else {
+        throw new Error("Unsupported encryption algorithms");
+      }
+      const output = rc4Decrypt(currCfb, blob, password, data, fibBase);
+      return output;
+    };
+    function rc4Decrypt(currCfb, wordBlob, password, data, fibBase) {
+      fibBase.fEncrypted = 0;
+      fibBase.fObfuscation = 0;
+      fibBase.IKey = 0;
+      const newFibBase = buildFibBase(fibBase);
+      const FIB_LENGTH = 68;
+      const buffer = wordBlob.slice(wordBlob.l, FIB_LENGTH);
+      const encryptedBuf = wordBlob;
+      const { salt, keySize, type } = data;
+      let dec;
+      if (type === "rc4") {
+        dec = documentRC4.decrypt(password, salt, encryptedBuf);
+      } else {
+        dec = documentRC4CryptoAPI.decrypt(password, salt, keySize, encryptedBuf);
+      }
+      dec = dec.slice(FIB_LENGTH);
+      const newWordDocumentBuffer = Buffer.concat([newFibBase, buffer, dec]);
+      let tableDec;
+      const tableName = fibBase.tableName;
+      const TableWorkbook = CFB.find(currCfb, tableName);
+      const tableEncryptedBuf = TableWorkbook.content;
+      if (type === "rc4") {
+        tableDec = documentRC4.decrypt(password, salt, tableEncryptedBuf);
+      } else {
+        tableDec = documentRC4CryptoAPI.decrypt(password, salt, keySize, tableEncryptedBuf);
+      }
+      let dataDec;
+      const DataWorkbook = CFB.find(currCfb, "Data");
+      if (DataWorkbook) {
+        const dataEncryptedBuf = DataWorkbook.content;
+        if (dataEncryptedBuf) {
+          if (type === "rc4") {
+            dataDec = documentRC4.decrypt(password, salt, dataEncryptedBuf);
+          } else {
+            dataDec = documentRC4CryptoAPI.decrypt(password, salt, keySize, dataEncryptedBuf);
+          }
+        }
+      }
+      let output = CFB.utils.cfb_new();
+      CFB.utils.cfb_add(output, "WordDocument", newWordDocumentBuffer);
+      CFB.utils.cfb_add(output, tableName, tableDec);
+      if (DataWorkbook) {
+        if (dataDec) {
+          CFB.utils.cfb_add(output, "Data", dataDec);
+        } else {
+          CFB.utils.cfb_add(output, "Data", DataWorkbook.content);
+        }
+      }
+      const CompObj = CFB.find(currCfb, "CompObj");
+      if (CompObj) {
+        CFB.utils.cfb_add(output, "CompObj", CompObj.content);
+      }
+      const SummaryInformation = CFB.find(currCfb, "SummaryInformation");
+      if (SummaryInformation) {
+        CFB.utils.cfb_add(output, "SummaryInformation", SummaryInformation.content);
+      }
+      const DocumentSummaryInformation = CFB.find(currCfb, "DocumentSummaryInformation");
+      if (DocumentSummaryInformation) {
+        CFB.utils.cfb_add(output, "DocumentSummaryInformation", DocumentSummaryInformation.content);
+      }
+      CFB.utils.cfb_del(output, "Sh33tJ5");
+      output = CFB.write(output);
+      if (!Buffer.isBuffer(output)) output = Buffer.from(output);
+      return output;
+    }
+  }
+});
+
+// node_modules/officecrypto-tool/src/util/ppt97.js
+var require_ppt97 = __commonJS({
+  "node_modules/officecrypto-tool/src/util/ppt97.js"(exports2) {
+    var CFB = require_cfb();
+    var documentRC4CryptoAPI = require_rc4_cryptoapi();
+    var getBitSlice = (bits, i, w) => (bits & 2 ** w - 1 << i) >> i;
+    var setBitSlice = (bits, i, w, v) => bits & ~(2 ** w - 1 << i) | (v & 2 ** w - 1) << i;
+    var parseRecordHeader = function parseRecordHeader2(blob) {
+      CFB.utils.prep_blob(blob, 0);
+      const buf = blob.read_shift(2);
+      const recVer = getBitSlice(buf, 0, 4);
+      const recInstance = getBitSlice(buf, 4, 12);
+      const recType = blob.read_shift(2);
+      const recLen = blob.read_shift(4);
+      return {
+        recVer,
+        recInstance,
+        recType,
+        recLen
+      };
+    };
+    var parseCurrentUserAtom = function parseCurrentUserAtom2(blob) {
+      const start = blob.l;
+      const buf = blob.slice(blob.l, blob.l + 8);
+      const recordHeader = parseRecordHeader(buf);
+      blob.l = blob.l + 8;
+      const size = blob.read_shift(4);
+      const headerToken = blob.readUInt32LE(blob.l);
+      blob.l = blob.l + 4;
+      const offsetToCurrentEdit = blob.read_shift(4);
+      const lenUserName = blob.read_shift(2);
+      const docFileVersion = blob.read_shift(2);
+      const majorVersion = blob.read_shift(1);
+      const minorVersion = blob.read_shift(1);
+      const unused = blob.slice(blob.l, blob.l + 2);
+      blob.l = blob.l + 2;
+      const ansiUserName = blob.slice(blob.l, blob.l + lenUserName);
+      blob.l = blob.l + lenUserName;
+      const relVersion = blob.read_shift(4);
+      const unicodeUserName = blob.slice(blob.l, blob.l + 2 * lenUserName);
+      blob.l = blob.l + 2 * lenUserName;
+      return {
+        rh: recordHeader,
+        size,
+        headerToken,
+        offsetToCurrentEdit,
+        lenUserName,
+        docFileVersion,
+        majorVersion,
+        minorVersion,
+        unused,
+        ansiUserName,
+        relVersion,
+        unicodeUserName,
+        buffer: blob.slice(start, blob.l)
+      };
+    };
+    var parseCurrentUser = exports2.parseCurrentUser = function parseCurrentUser2(blob) {
+      return { currentUserAtom: parseCurrentUserAtom(blob) };
+    };
+    var parseUserEditAtom = exports2.parseUserEditAtom = function parseUserEditAtom2(blob) {
+      const start = blob.l;
+      let buf = blob.slice(blob.l, blob.l + 8);
+      const recordHeader = parseRecordHeader(buf);
+      blob.l = blob.l + 8;
+      const lastSlideIdRef = blob.read_shift(4);
+      const version = blob.read_shift(2);
+      const minorVersion = blob.read_shift(1);
+      const majorVersion = blob.read_shift(1);
+      const offsetLastEdit = blob.read_shift(4);
+      const offsetPersistDirectory = blob.read_shift(4);
+      const docPersistIdRef = blob.read_shift(4);
+      const persistIdSeed = blob.read_shift(4);
+      const lastView = blob.read_shift(2);
+      const unused = blob.slice(blob.l, blob.l + 2);
+      blob.l = blob.l + 2;
+      buf = blob.slice(blob.l, blob.l + 4);
+      let encryptSessionPersistIdRef = null;
+      if (buf.byteLength === 4) {
+        encryptSessionPersistIdRef = blob.read_shift(4);
+      }
+      return {
+        rh: recordHeader,
+        lastSlideIdRef,
+        version,
+        majorVersion,
+        minorVersion,
+        offsetLastEdit,
+        offsetPersistDirectory,
+        docPersistIdRef,
+        persistIdSeed,
+        lastView,
+        unused,
+        encryptSessionPersistIdRef,
+        buffer: blob.slice(start, blob.l)
+      };
+    };
+    var parsePersistDirectoryEntry = function parsePersistDirectoryEntry2(blob) {
+      const buf = blob.read_shift(4);
+      const persistId = getBitSlice(buf, 0, 20);
+      const cPersist = getBitSlice(buf, 20, 12);
+      const sizeRgPersistOffset = 4 * cPersist;
+      const rgPersistOffsetBlob = blob.slice(blob.l, blob.l + sizeRgPersistOffset);
+      blob.l = blob.l + sizeRgPersistOffset;
+      CFB.utils.prep_blob(rgPersistOffsetBlob, 0);
+      const rgPersistOffset = [];
+      let pos = 0;
+      while (pos < sizeRgPersistOffset) {
+        const persistOffsetEntry = rgPersistOffsetBlob.read_shift(4);
+        rgPersistOffset.push(persistOffsetEntry);
+        pos += 4;
+      }
+      return {
+        persistId,
+        cPersist,
+        rgPersistOffset
+      };
+    };
+    var parsePersistDirectoryAtom = function parsePersistDirectoryAtom2(blob) {
+      const start = blob.l;
+      const buf = blob.slice(blob.l, blob.l + 8);
+      const recordHeader = parseRecordHeader(buf);
+      blob.l = blob.l + 8;
+      const rgPersistDirEntryBlob = blob.slice(blob.l, blob.l + recordHeader.recLen);
+      blob.l = blob.l + recordHeader.recLen;
+      CFB.utils.prep_blob(rgPersistDirEntryBlob, 0);
+      const rgPersistDirEntry = [];
+      let pos = 0;
+      while (pos < recordHeader.recLen) {
+        const persistDirectoryEntry = parsePersistDirectoryEntry(rgPersistDirEntryBlob);
+        const sizePersistDirectoryEntry = 4 + 4 * persistDirectoryEntry.rgPersistOffset.length;
+        rgPersistDirEntry.push(persistDirectoryEntry);
+        pos += sizePersistDirectoryEntry;
+      }
+      return {
+        rh: recordHeader,
+        rgPersistDirEntry,
+        buffer: blob.slice(start, blob.l)
+      };
+    };
+    var constructPersistObjectDirectory = function constructPersistObjectDirectory2(currentUserBlob, powerPointBlob) {
+      const currentUser = parseCurrentUser(currentUserBlob);
+      const { currentUserAtom } = currentUser;
+      powerPointBlob.l = currentUserAtom.offsetToCurrentEdit;
+      const persistDirectoryAtomStack = [];
+      for (let index = 0; index < 1; index++) {
+        const userEditAtom = parseUserEditAtom(powerPointBlob);
+        powerPointBlob.l = userEditAtom.offsetPersistDirectory;
+        const persistDirectoryAtom = parsePersistDirectoryAtom(powerPointBlob);
+        persistDirectoryAtomStack.push(persistDirectoryAtom);
+        if (userEditAtom.offsetLastEdit === 0) {
+          break;
+        } else {
+          powerPointBlob.l = userEditAtom.offsetLastEdit;
+        }
+      }
+      const persistObjectDirectory = {};
+      while (persistDirectoryAtomStack.length > 0) {
+        const { rgPersistDirEntry } = persistDirectoryAtomStack.pop();
+        for (const { rgPersistOffset, persistId } of rgPersistDirEntry) {
+          for (const i in rgPersistOffset) {
+            persistObjectDirectory[persistId + Number(i)] = rgPersistOffset[i];
+          }
+        }
+      }
+      return persistObjectDirectory;
+    };
+    var parseCryptSession10Container = function parseCryptSession10Container2(blob) {
+      const buf = blob.slice(blob.l, blob.l + 8);
+      const recordHeader = parseRecordHeader(buf);
+      blob.l = blob.l + 8;
+      const data = blob.slice(blob.l, blob.l + recordHeader.recLen);
+      return {
+        rh: recordHeader,
+        data
+      };
+    };
+    function parseHeaderRC4CryptoAPI(blob, HeaderSize) {
+      const length = blob.l + HeaderSize;
+      const encryptionHeader = blob.slice(blob.l, length);
+      const data = {};
+      const Flags = blob.read_shift(4);
+      data.Flags = Flags;
+      const SizeExtra = blob.read_shift(4);
+      data.SizeExtra = SizeExtra;
+      const AlgID = blob.read_shift(4);
+      data.AlgID = AlgID;
+      const AlgIDHash = blob.read_shift(4);
+      data.AlgIDHash = AlgIDHash;
+      const KeySize = blob.read_shift(4);
+      data.KeySize = KeySize;
+      const ProviderType = blob.read_shift(4);
+      data.ProviderType = ProviderType;
+      const reserved1 = blob.read_shift(4);
+      data.reserved1 = reserved1;
+      const reserved2 = blob.read_shift(4);
+      data.reserved2 = reserved2;
+      const cspName = blob.read_shift(length - blob.l, "utf16le");
+      data.cspName = cspName;
+      return data;
+    }
+    function parseRC4CryptoAPIEncryptionVerifier(blob) {
+      const data = {};
+      const saltSize = blob.read_shift(4);
+      data.saltSize = saltSize;
+      const Salt = blob.slice(blob.l, blob.l + 16);
+      data.Salt = Salt;
+      blob.l = blob.l + 16;
+      const EncryptedVerifier = blob.slice(blob.l, blob.l + 16);
+      data.EncryptedVerifier = EncryptedVerifier;
+      blob.l = blob.l + 16;
+      const VerifierHashSize = blob.read_shift(4);
+      data.VerifierHashSize = VerifierHashSize;
+      const EncryptedVerifierHash = blob.slice(blob.l, blob.l + VerifierHashSize);
+      data.EncryptedVerifierHash = EncryptedVerifierHash;
+      return data;
+    }
+    var packCurrentUser = function packCurrentUser2(currentUser) {
+      const { buffer, headerToken } = currentUser.currentUserAtom;
+      const buf1 = buffer.slice(0, 12);
+      const buf3 = buffer.slice(16);
+      const blob = Buffer.alloc(4);
+      CFB.utils.prep_blob(blob, 0);
+      blob.write_shift(4, headerToken);
+      const newCurrentUserBuffer = Buffer.concat([buf1, blob, buf3]);
+      return newCurrentUserBuffer;
+    };
+    var packUserEditAtom = function packUserEditAtom2(userEditAtom) {
+      const { buffer, rh, encryptSessionPersistIdRef } = userEditAtom;
+      const buf1 = buffer.slice(0, 4);
+      const recLenBlob = Buffer.alloc(4);
+      CFB.utils.prep_blob(recLenBlob, 0);
+      recLenBlob.write_shift(4, rh.recLen);
+      const buf3 = buffer.slice(8, 36);
+      const encryptSessionPersistIdRefBlob = Buffer.alloc(4);
+      CFB.utils.prep_blob(encryptSessionPersistIdRefBlob, 0);
+      encryptSessionPersistIdRefBlob.write_shift(4, encryptSessionPersistIdRef);
+      const buf5 = buffer.slice(40);
+      const newUserEditAtomBuffer = Buffer.concat([buf1, recLenBlob, buf3, encryptSessionPersistIdRefBlob, buf5]);
+      return newUserEditAtomBuffer;
+    };
+    var packPersistDirectoryEntry = function packPersistDirectoryEntry2(entry, size) {
+      const { persistId, cPersist, rgPersistOffset } = entry;
+      const blob = Buffer.alloc(size);
+      CFB.utils.prep_blob(blob, 0);
+      let buf = 4294967295;
+      buf = setBitSlice(buf, 0, 20, persistId);
+      buf = setBitSlice(buf, 20, 12, cPersist);
+      blob.write_shift(4, buf);
+      for (let index = 0; index < rgPersistOffset.length; index++) {
+        const element = rgPersistOffset[index];
+        blob.write_shift(4, element);
+      }
+      return blob;
+    };
+    var packPersistDirectoryAtom = function packPersistDirectoryAtom2(persistDirectoryAtom) {
+      const { buffer, rgPersistDirEntry, rh } = persistDirectoryAtom;
+      const buf1 = buffer.slice(0, 8);
+      const size = rh.recLen;
+      const entryBufferList = rgPersistDirEntry.map((entry) => {
+        return packPersistDirectoryEntry(entry, size);
+      });
+      const newPersistDirectoryAtomBuffer = Buffer.concat([buf1, ...entryBufferList]);
+      return newPersistDirectoryAtomBuffer;
+    };
+    exports2.decrypt = function decrypt(currCfb, powerPointBlob, password, input) {
+      if (!Buffer.isBuffer(powerPointBlob)) powerPointBlob = Buffer.from(powerPointBlob);
+      const CurrentUser = CFB.find(currCfb, "Current User");
+      if (!CurrentUser) {
+        throw new Error("Current User does not exist");
+      }
+      let currentUserBlob = CurrentUser.content;
+      if (!Buffer.isBuffer(currentUserBlob)) {
+        currentUserBlob = Buffer.from(currentUserBlob);
+        CFB.utils.prep_blob(currentUserBlob, 0);
+      }
+      const persistObjectDirectory = constructPersistObjectDirectory(currentUserBlob, powerPointBlob);
+      currentUserBlob.l = 0;
+      const currentUser = parseCurrentUser(currentUserBlob);
+      powerPointBlob.l = currentUser.currentUserAtom.offsetToCurrentEdit;
+      const userEditAtom = parseUserEditAtom(powerPointBlob);
+      const cryptSession10ContainerOffset = persistObjectDirectory[userEditAtom.encryptSessionPersistIdRef];
+      powerPointBlob.l = cryptSession10ContainerOffset;
+      const cryptSession10Container = parseCryptSession10Container(powerPointBlob);
+      const vMajor = powerPointBlob.read_shift(2);
+      const vMinor = powerPointBlob.read_shift(2);
+      if (![2, 3, 4].includes(vMajor) && vMinor !== 2) {
+        throw new Error("Unsupported encryption algorithms");
+      }
+      const data = {};
+      const Flags = powerPointBlob.read_shift(4);
+      const HeaderSize = powerPointBlob.read_shift(4);
+      const info = parseHeaderRC4CryptoAPI(powerPointBlob, HeaderSize);
+      const { KeySize } = info;
+      const { Salt, EncryptedVerifier, EncryptedVerifierHash } = parseRC4CryptoAPIEncryptionVerifier(powerPointBlob);
+      data.salt = Salt;
+      data.type = "rc4_crypto_api";
+      data.keySize = KeySize;
+      const invalid = documentRC4CryptoAPI.verifyPassword(password, Salt, KeySize, EncryptedVerifier, EncryptedVerifierHash);
+      if (!invalid) throw new Error("The password is incorrect");
+      currentUser.currentUserAtom.headerToken = 3817979999;
+      const newCurrentUserBuffer = packCurrentUser(currentUser);
+      const powerPointDecBuf = Buffer.alloc(powerPointBlob.byteLength);
+      userEditAtom.encryptSessionPersistIdRef = 0;
+      userEditAtom.rh.recLen = userEditAtom.rh.recLen - 4;
+      const newUserEditAtomBuffer = packUserEditAtom(userEditAtom);
+      const offsetToCurrentEdit = currentUser.currentUserAtom.offsetToCurrentEdit;
+      newUserEditAtomBuffer.copy(powerPointDecBuf, offsetToCurrentEdit, 0, newUserEditAtomBuffer.byteLength);
+      powerPointBlob.l = userEditAtom.offsetPersistDirectory;
+      const persistDirectoryAtom = parsePersistDirectoryAtom(powerPointBlob);
+      persistDirectoryAtom.rgPersistDirEntry[0].cPersist = persistDirectoryAtom.rgPersistDirEntry[0].cPersist - 1;
+      const newPersistDirectoryAtomBuffer = packPersistDirectoryAtom(persistDirectoryAtom);
+      const offsetPersistDirectory = userEditAtom.offsetPersistDirectory;
+      newPersistDirectoryAtomBuffer.copy(powerPointDecBuf, offsetPersistDirectory, 0, newPersistDirectoryAtomBuffer.byteLength);
+      let i = 1;
+      for (const key in persistObjectDirectory) {
+        const offset = persistObjectDirectory[key];
+        powerPointBlob.l = offset;
+        const buf = powerPointBlob.slice(powerPointBlob.l, powerPointBlob.l + 8);
+        const rh = parseRecordHeader(buf);
+        if (rh.recType === 12052) {
+          const buffer = Buffer.alloc(8 + rh.recLen, 0);
+          buffer.copy(powerPointDecBuf, offset, 0, buffer.byteLength);
+          continue;
+        }
+        if ([4085, 6002].includes(rh.recType)) {
+          continue;
+        }
+        i++;
+        const recLen = persistObjectDirectory[i] - offset - 8;
+        const encryptedBuf = powerPointBlob.slice(offset, offset + 8 + recLen);
+        const blocksize = data.keySize * (Math.floor((8 + recLen) / data.keySize) + 1);
+        const dec = documentRC4CryptoAPI.decrypt(password, data.salt, data.keySize, encryptedBuf, blocksize, Number(key));
+        dec.copy(powerPointDecBuf, offset, 0, dec.byteLength);
+      }
+      let output = CFB.utils.cfb_new();
+      CFB.utils.cfb_add(output, "Current User", newCurrentUserBuffer);
+      CFB.utils.cfb_add(output, "PowerPoint Document", powerPointDecBuf);
+      const Pictures = CFB.find(currCfb, "Pictures");
+      if (Pictures) {
+        CFB.utils.cfb_add(output, "Pictures", Pictures.content);
+      }
+      const SummaryInformation = CFB.find(currCfb, "SummaryInformation");
+      if (SummaryInformation) {
+        CFB.utils.cfb_add(output, "SummaryInformation", SummaryInformation.content);
+      }
+      const DocumentSummaryInformation = CFB.find(currCfb, "DocumentSummaryInformation");
+      if (DocumentSummaryInformation) {
+        CFB.utils.cfb_add(output, "DocumentSummaryInformation", DocumentSummaryInformation.content);
+      }
+      CFB.utils.cfb_del(output, "Sh33tJ5");
+      output = CFB.write(output);
+      if (!Buffer.isBuffer(output)) output = Buffer.from(output);
+      return output;
+    };
+  }
+});
+
+// node_modules/officecrypto-tool/index.js
+var require_officecrypto_tool = __commonJS({
+  "node_modules/officecrypto-tool/index.js"(exports2) {
+    "use strict";
+    var CFB = require_cfb();
+    var common = require_common();
+    var ecma376Standard = require_ecma376_standard();
+    var ecma376Agile = require_ecma376_agile();
+    var xls97File = require_xls97();
+    var doc97File = require_doc97();
+    var ppt97File = require_ppt97();
+    async function decrypt(input, options) {
+      if (!Buffer.isBuffer(input)) {
+        if (ArrayBuffer.isView(input) || input instanceof ArrayBuffer) {
+          input = Buffer.from(input);
+        } else {
+          throw new Error("The input must be a buffer");
+        }
+      }
+      if (!options || !options.password) throw new Error("options.password is required");
+      const cfb = CFB.read(input, { type: "buffer" });
+      const encryptionInfo = CFB.find(cfb, "/EncryptionInfo");
+      const password = options.password;
+      let output;
+      if (encryptionInfo) {
+        const encryptedPackage = CFB.find(cfb, "/EncryptedPackage");
+        const einfo = common.parseEncryptionInfo(encryptionInfo.content);
+        if (einfo.type === "standard") {
+          const { Flags, AlgID, AlgIDHash, KeySize, ProviderType } = einfo.h;
+          const { Salt, Verifier, VerifierHash } = einfo.v;
+          const saltSize = 16;
+          const key = ecma376Standard.convertPasswordToKey(password, AlgID, AlgIDHash, ProviderType, KeySize, saltSize, Salt);
+          const valid = ecma376Standard.verifyKey(key, Verifier, VerifierHash);
+          if (!valid) throw new Error("The password is incorrect");
+          output = ecma376Standard.decrypt(key, encryptedPackage.content);
+          return output;
+        }
+        if (einfo.type === "agile") {
+          const data = {
+            encryptionInfoBuffer: encryptionInfo.content,
+            encryptedPackageBuffer: encryptedPackage.content
+          };
+          output = await ecma376Agile.decrypt(data, password);
+          return output;
+        }
+        if (einfo.type === "extensible") {
+        }
+        throw new Error("Unsupported encryption algorithms");
+      }
+      const Workbook = CFB.find(cfb, "Workbook") || CFB.find(cfb, "Book");
+      if (Workbook) {
+        let workbookContent = Workbook.content;
+        if (!Buffer.isBuffer(workbookContent)) {
+          workbookContent = Buffer.from(workbookContent);
+          CFB.utils.prep_blob(workbookContent, 0);
+        }
+        output = xls97File.decrypt(cfb, workbookContent, password, input);
+        return output;
+      }
+      const WordWorkbook = CFB.find(cfb, "WordDocument");
+      if (WordWorkbook) {
+        let wordWorkbookContent = WordWorkbook.content;
+        if (!Buffer.isBuffer(wordWorkbookContent)) {
+          wordWorkbookContent = Buffer.from(wordWorkbookContent);
+          CFB.utils.prep_blob(wordWorkbookContent, 0);
+        }
+        output = doc97File.decrypt(cfb, wordWorkbookContent, password, input);
+        return output;
+      }
+      const PowerPointBook = CFB.find(cfb, "PowerPoint Document");
+      if (PowerPointBook) {
+        let powerPointBookContent = PowerPointBook.content;
+        if (!Buffer.isBuffer(powerPointBookContent)) {
+          powerPointBookContent = Buffer.from(powerPointBookContent);
+          CFB.utils.prep_blob(powerPointBookContent, 0);
+        }
+        output = ppt97File.decrypt(cfb, powerPointBookContent, password, input);
+        return output;
+      }
+      if (!encryptionInfo) return input;
+      throw new Error("Unsupported encryption algorithms");
+    }
+    function encrypt(input, options) {
+      if (!Buffer.isBuffer(input)) {
+        if (ArrayBuffer.isView(input) || input instanceof ArrayBuffer) {
+          input = Buffer.from(input);
+        } else {
+          throw new Error("The input must be a buffer");
+        }
+      }
+      if (!options || !options.password) throw new Error("options.password is required");
+      const maxFieldLength = 255;
+      if (options.password.length > maxFieldLength) throw new Error(`The maximum password length is ${maxFieldLength}`);
+      let output;
+      if (options.hasOwnProperty("type") && !["standard"].includes(options.type)) {
+        throw new Error(`options.type must be ['standard']`);
+      }
+      if (options.type === "standard") {
+        output = ecma376Standard.encryptStandard(input, options.password);
+      } else {
+        output = ecma376Agile.encrypt(input, options.password);
+      }
+      return output;
+    }
+    function isEncrypted(input) {
+      if (!Buffer.isBuffer(input)) {
+        if (ArrayBuffer.isView(input) || input instanceof ArrayBuffer) {
+          input = Buffer.from(input);
+        } else {
+          throw new Error("The input must be a buffer");
+        }
+      }
+      const cfb = CFB.read(input, { type: "buffer" });
+      const encryptionInfo = CFB.find(cfb, "/EncryptionInfo");
+      if (encryptionInfo) return true;
+      const Workbook = CFB.find(cfb, "Workbook") || CFB.find(cfb, "Book");
+      if (Workbook) {
+        let blob = Workbook.content;
+        if (!Buffer.isBuffer(blob)) {
+          blob = Buffer.from(blob);
+          CFB.utils.prep_blob(blob, 0);
+        }
+        const bof = blob.read_shift(2);
+        const bofSize = blob.read_shift(2);
+        blob.l = blob.l + bofSize;
+        const record = blob.read_shift(2);
+        let filePass = record;
+        if (record === 134) {
+          const writeProtectSize = blob.read_shift(2);
+          filePass = blob.read_shift(2);
+        }
+        if (filePass === 47) {
+          return true;
+        }
+      }
+      const WordDocument = CFB.find(cfb, "WordDocument");
+      if (WordDocument) {
+        let blob = WordDocument.content;
+        if (!Buffer.isBuffer(blob)) {
+          blob = Buffer.from(blob);
+          CFB.utils.prep_blob(blob, 0);
+        }
+        const fibBase = doc97File.parseFibBase(blob);
+        const fEncrypted = fibBase.fEncrypted;
+        if (fEncrypted === 1) {
+          return true;
+        }
+      }
+      const PowerPointBook = CFB.find(cfb, "PowerPoint Document");
+      if (PowerPointBook) {
+        let blob = PowerPointBook.content;
+        if (!Buffer.isBuffer(blob)) {
+          blob = Buffer.from(blob);
+          CFB.utils.prep_blob(blob, 0);
+        }
+        const CurrentUser = CFB.find(cfb, "Current User");
+        let currentUserBlob = CurrentUser.content;
+        if (!Buffer.isBuffer(currentUserBlob)) {
+          currentUserBlob = Buffer.from(currentUserBlob);
+          CFB.utils.prep_blob(currentUserBlob, 0);
+        }
+        const currentUser = ppt97File.parseCurrentUser(currentUserBlob);
+        blob.l = currentUser.currentUserAtom.offsetToCurrentEdit;
+        const userEditAtom = ppt97File.parseUserEditAtom(blob);
+        if (userEditAtom.rh.recLen === 32) {
+          return true;
+        }
+      }
+      return false;
+    }
+    exports2.decrypt = decrypt;
+    exports2.encrypt = encrypt;
+    exports2.isEncrypted = isEncrypted;
+  }
+});
+
+// bank-statement-parser.cjs
+var require_bank_statement_parser = __commonJS({
+  "bank-statement-parser.cjs"(exports2, module2) {
+    var XLSX15 = require_xlsx();
+    var officecrypto = require_officecrypto_tool();
+    var ACCOUNTS = [
+      { key: /4522|HDFC/i, ledger: "HDFC Bank 4522" },
+      { key: /0221/, ledger: "Canara Bank 0221" },
+      { key: /0184/, ledger: "Canara Bank 0184" },
+      { key: /1287|IDFC FIRST bank 287/i, ledger: "IDFC Bank 1287" },
+      { key: /10125965736|Ahana/i, ledger: "IDFC Bank 5736 (Ahana)" },
+      { key: /Kotak|434/i, ledger: "Kotak Mahindra Bank 434" }
+    ];
+    var ACCOUNT_OPTIONS = ACCOUNTS.map((a) => a.ledger);
+    var MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+    var DATE_PART = "\\d{2}-[A-Za-z]{3}-\\d{2,4}|\\d{2}[/-]\\d{2}[/-]\\d{2,4}";
+    var DATE_LINE_RE = new RegExp(`^(${DATE_PART})$`);
+    var ROW_RE = new RegExp(`^(${DATE_PART})(?:\\s+(?:${DATE_PART}))?\\s+(.*)$`);
+    var MONEY_RE = /(?<![\d,.])(?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{2}(?!\d)/g;
+    var FOOTER_RE = /page|statement|customer|account|balance|particulars|generated|end of|transaction|date|opening|total|closing/i;
+    function detectAccount(hint) {
+      const hit = ACCOUNTS.find((a) => a.key.test(hint || ""));
+      return hit ? hit.ledger : null;
+    }
+    function toIso(v) {
+      if (v === "" || v === null || v === void 0) return null;
+      if (typeof v === "number") {
+        const d = XLSX15.SSF.parse_date_code(v);
+        if (!d) return null;
+        return `${d.y}-${String(d.m).padStart(2, "0")}-${String(d.d).padStart(2, "0")}`;
+      }
+      const s = String(v).trim();
+      let m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+      m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
+      if (m) {
+        const y = m[3].length === 2 ? "20" + m[3] : m[3];
+        return `${y}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+      }
+      m = s.match(/^(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{2,4})/);
+      if (m && MONTHS[m[2].toLowerCase()] !== void 0) {
+        const y = m[3].length === 2 ? "20" + m[3] : m[3];
+        return `${y}-${String(MONTHS[m[2].toLowerCase()] + 1).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+      }
+      return null;
+    }
+    function num(v) {
+      if (v === "" || v === null || v === void 0) return 0;
+      if (typeof v === "number") return v;
+      const n = parseFloat(String(v).replace(/[,\s]/g, ""));
+      return isNaN(n) ? 0 : n;
+    }
+    function applyMoney(t, money) {
+      if (money.length >= 3) {
+        t.amount = Math.max(num(money[money.length - 3]), num(money[money.length - 2]));
+        t.balance = num(money[money.length - 1]);
+      } else if (money.length === 2) {
+        t.amount = num(money[0]);
+        t.balance = num(money[1]);
+      }
+    }
+    function readExcelSheet(ws) {
+      const rows = XLSX15.utils.sheet_to_json(ws, { header: 1, defval: "", raw: true });
+      const hi = rows.findIndex(
+        (r) => r.some((c) => /^(transaction\s*)?date$/i.test(String(c).trim())) && r.some((c) => /(withdraw|debit)/i.test(String(c))) && r.some((c) => /(deposit|credit)/i.test(String(c)))
+      );
+      if (hi < 0) return null;
+      const h = rows[hi].map((c) => String(c).trim());
+      const col = (re) => h.findIndex((c) => re.test(c));
+      const dateC = col(/^(transaction\s*)?date$/i);
+      const narrC = col(/(narration|particulars|description)/i);
+      const drC = col(/(withdraw|debit)/i);
+      const crC = col(/(deposit|credit)/i);
+      const balC = col(/balance/i);
+      const out = [];
+      for (let i = hi + 1; i < rows.length; i++) {
+        const r = rows[i];
+        const date = toIso(r[dateC]);
+        if (!date) continue;
+        const dr = num(r[drC]);
+        const cr = num(r[crC]);
+        if (dr === 0 && cr === 0) continue;
+        out.push({
+          date,
+          narration: String(r[narrC] ?? "").replace(/\s+/g, " ").trim(),
+          dr,
+          cr,
+          balance: balC >= 0 && r[balC] !== "" ? num(r[balC]) : null,
+          status: "ok"
+        });
+      }
+      return out;
+    }
+    function checkChain(tx, opening) {
+      let prev = opening ?? null;
+      for (const t of tx) {
+        if (t.balance === null || t.balance === void 0) {
+          t.status = "unclassified";
+          continue;
+        }
+        if (prev === null) {
+          t.status = "unclassified";
+        } else if (Math.abs(prev + t.amount - t.balance) < 0.01) {
+          t.cr = t.amount;
+          t.dr = 0;
+          t.status = "ok";
+        } else if (Math.abs(prev - t.amount - t.balance) < 0.01) {
+          t.dr = t.amount;
+          t.cr = 0;
+          t.status = "ok";
+        } else {
+          t.status = "mismatch";
+        }
+        prev = t.balance;
+      }
+      return tx;
+    }
+    function parseStatementText(text) {
+      const lines = String(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const tx = [];
+      let opening = null;
+      let pending = null;
+      for (const line of lines) {
+        if (/opening\s*balance/i.test(line) && tx.length === 0) {
+          const m = line.match(MONEY_RE);
+          if (m) opening = num(m[m.length - 1]);
+          continue;
+        }
+        if (DATE_LINE_RE.test(line)) {
+          pending = { date: toIso(line), narration: "", dr: 0, cr: 0, amount: 0, balance: null, status: "unclassified" };
+          if (pending.date) tx.push(pending);
+          continue;
+        }
+        const row = line.match(ROW_RE);
+        if (row) {
+          const money2 = row[2].match(MONEY_RE) || [];
+          const narration = row[2].replace(MONEY_RE, " ").replace(/\s+/g, " ").trim();
+          const date = toIso(row[1]);
+          if (!date) continue;
+          if (/\bB\/F\b/i.test(narration) && money2.length) {
+            opening = num(money2[money2.length - 1]);
+            pending = null;
+            continue;
+          }
+          const t = { date, narration, dr: 0, cr: 0, amount: 0, balance: null, status: "unclassified" };
+          applyMoney(t, money2);
+          tx.push(t);
+          pending = t.balance === null ? t : null;
+          continue;
+        }
+        if (!pending || FOOTER_RE.test(line)) continue;
+        const current = pending;
+        const money = line.match(MONEY_RE) || [];
+        const rest = line.replace(MONEY_RE, " ").replace(/\s+/g, " ").trim();
+        if (money.length >= 2) {
+          applyMoney(current, money);
+          pending = null;
+        }
+        if (rest) current.narration = (current.narration + " " + rest).trim();
+      }
+      return { tx: checkChain(tx, opening), opening };
+    }
+    function summarise(transactions) {
+      const counts = { ok: 0, mismatch: 0, unclassified: 0 };
+      transactions.forEach((t) => counts[t.status] = (counts[t.status] || 0) + 1);
+      const dates = transactions.map((t) => t.date).sort();
+      return { counts, from: dates[0] || "", to: dates[dates.length - 1] || "" };
+    }
+    async function parseStatementBuffer2(buffer, fileName, hint, password) {
+      const name = hint || fileName || "";
+      const account = detectAccount(name);
+      const base = { file: fileName, account, accountOptions: ACCOUNT_OPTIONS };
+      if (/\.pdf$/i.test(fileName)) {
+        const { PDFParse, PasswordException } = require("pdf-parse");
+        const parser = new PDFParse({ data: buffer, password: password || void 0 });
+        try {
+          const { text } = await parser.getText();
+          const { tx } = parseStatementText(text);
+          const transactions = tx.map(({ amount, ...t }) => t);
+          return { ...base, source: "pdf", sheet: null, transactions, ...summarise(transactions) };
+        } catch (err) {
+          if (PasswordException && err instanceof PasswordException) {
+            const e = new Error(password ? "Password is incorrect" : "This PDF is password protected");
+            e.code = password ? "PASSWORD_INCORRECT" : "PASSWORD_REQUIRED";
+            throw e;
+          }
+          throw err;
+        } finally {
+          await parser.destroy?.();
+        }
+      }
+      if (/\.xlsx$/i.test(fileName) && buffer.subarray(0, 4).equals(Buffer.from([208, 207, 17, 224]))) {
+        if (!password) {
+          const e = new Error("This Excel file is password protected");
+          e.code = "PASSWORD_REQUIRED";
+          throw e;
+        }
+        try {
+          buffer = await officecrypto.decrypt(buffer, { password });
+        } catch (err) {
+          const wrong = /password|key|verif/i.test(err.message || "");
+          const e = new Error(wrong ? "Password is incorrect" : `Could not open Excel: ${err.message}`);
+          e.code = wrong ? "PASSWORD_INCORRECT" : "EXCEL_DECRYPT_FAILED";
+          throw e;
+        }
+      }
+      const wb = XLSX15.read(buffer, { type: "buffer", cellDates: false });
+      let best = null;
+      for (const sheet of wb.SheetNames) {
+        const tx = readExcelSheet(wb.Sheets[sheet]);
+        if (tx && (!best || tx.length > best.tx.length)) best = { sheet, tx };
+      }
+      if (!best) return { ...base, source: "excel", sheet: null, transactions: [], counts: { ok: 0, mismatch: 0, unclassified: 0 }, from: "", to: "" };
+      for (let i = 1; i < best.tx.length; i++) {
+        const p = best.tx[i - 1];
+        const c = best.tx[i];
+        if (p.balance === null || c.balance === null) continue;
+        if (Math.abs(Math.round((p.balance + c.cr - c.dr) * 100) / 100 - c.balance) > 0.05) c.status = "mismatch";
+      }
+      return { ...base, source: "excel", sheet: best.sheet, transactions: best.tx, ...summarise(best.tx) };
+    }
+    module2.exports = { ACCOUNT_OPTIONS, detectAccount, parseStatementBuffer: parseStatementBuffer2, parseStatementText, checkChain, toIso };
+  }
+});
+
+// src/server_lib/incomeTaxEngine.js
+var incomeTaxEngine_exports = {};
+__export(incomeTaxEngine_exports, {
+  calculateNonIndividualTax: () => calculateNonIndividualTax,
+  calculateTaxLiability: () => calculateTaxLiability,
+  compareRegimes: () => compareRegimes
+});
+function toBigInt(value) {
+  if (value instanceof Decimal) {
+    return value._value;
+  }
+  if (typeof value === "bigint") {
+    return value * SCALE;
+  }
+  const str = String(value).trim();
+  if (str === "" || str === "NaN" || str === "Infinity" || str === "-Infinity") {
+    return 0n;
+  }
+  const negative = str.startsWith("-");
+  const abs = negative ? str.slice(1) : str;
+  const parts = abs.split(".");
+  const intPart = parts[0] || "0";
+  let fracPart = parts[1] || "";
+  if (fracPart.length > INTERNAL_PRECISION) {
+    const roundDigit = parseInt(fracPart[INTERNAL_PRECISION], 10);
+    fracPart = fracPart.slice(0, INTERNAL_PRECISION);
+    if (roundDigit >= 5) {
+      const fracNum = BigInt(fracPart) + 1n;
+      if (fracNum >= SCALE) {
+        const intNum = BigInt(intPart) + 1n;
+        const result = intNum * SCALE;
+        return negative ? -result : result;
+      }
+      fracPart = fracNum.toString().padStart(INTERNAL_PRECISION, "0");
+    }
+  } else {
+    fracPart = fracPart.padEnd(INTERNAL_PRECISION, "0");
+  }
+  const combined = BigInt(intPart) * SCALE + BigInt(fracPart);
+  return negative ? -combined : combined;
+}
+function D(value) {
+  if (value instanceof Decimal) return value;
+  return new Decimal(value);
+}
+function makeRule(regime, age, lower, upper, rate, fy) {
+  ruleId++;
+  return {
+    id: `SLAB_${ruleId}`,
+    regime_type: regime,
+    age_category: age,
+    lower_limit: lower,
+    upper_limit: upper,
+    rate_percent: rate,
+    financial_year: fy
+  };
+}
+function getAllTaxBracketRules(fy) {
+  ruleId = 0;
+  const rules = [];
+  if (fy === "FY2023-24") {
+    for (const age of [AgeCategory.NORMAL, AgeCategory.SENIOR, AgeCategory.SUPER_SENIOR]) {
+      rules.push(
+        makeRule(RegimeType.NEW, age, 0, 3e5, 0, fy),
+        makeRule(RegimeType.NEW, age, 300001, 6e5, 5, fy),
+        makeRule(RegimeType.NEW, age, 600001, 9e5, 10, fy),
+        makeRule(RegimeType.NEW, age, 900001, 12e5, 15, fy),
+        makeRule(RegimeType.NEW, age, 1200001, 15e5, 20, fy),
+        makeRule(RegimeType.NEW, age, 1500001, Infinity, 30, fy)
+      );
+    }
+  } else if (fy === "FY2024-25") {
+    for (const age of [AgeCategory.NORMAL, AgeCategory.SENIOR, AgeCategory.SUPER_SENIOR]) {
+      rules.push(
+        makeRule(RegimeType.NEW, age, 0, 3e5, 0, fy),
+        makeRule(RegimeType.NEW, age, 300001, 7e5, 5, fy),
+        makeRule(RegimeType.NEW, age, 700001, 1e6, 10, fy),
+        makeRule(RegimeType.NEW, age, 1000001, 12e5, 15, fy),
+        makeRule(RegimeType.NEW, age, 1200001, 15e5, 20, fy),
+        makeRule(RegimeType.NEW, age, 1500001, Infinity, 30, fy)
+      );
+    }
+  } else {
+    for (const age of [AgeCategory.NORMAL, AgeCategory.SENIOR, AgeCategory.SUPER_SENIOR]) {
+      rules.push(
+        makeRule(RegimeType.NEW, age, 0, 4e5, 0, fy),
+        makeRule(RegimeType.NEW, age, 400001, 8e5, 5, fy),
+        makeRule(RegimeType.NEW, age, 800001, 12e5, 10, fy),
+        makeRule(RegimeType.NEW, age, 1200001, 16e5, 15, fy),
+        makeRule(RegimeType.NEW, age, 1600001, 2e6, 20, fy),
+        makeRule(RegimeType.NEW, age, 2000001, 24e5, 25, fy),
+        makeRule(RegimeType.NEW, age, 2400001, Infinity, 30, fy)
+      );
+    }
+  }
+  rules.push(
+    makeRule(RegimeType.OLD, AgeCategory.NORMAL, 0, 25e4, 0, fy),
+    makeRule(RegimeType.OLD, AgeCategory.NORMAL, 250001, 5e5, 5, fy),
+    makeRule(RegimeType.OLD, AgeCategory.NORMAL, 500001, 1e6, 20, fy),
+    makeRule(RegimeType.OLD, AgeCategory.NORMAL, 1000001, Infinity, 30, fy)
+  );
+  rules.push(
+    makeRule(RegimeType.OLD, AgeCategory.SENIOR, 0, 3e5, 0, fy),
+    makeRule(RegimeType.OLD, AgeCategory.SENIOR, 300001, 5e5, 5, fy),
+    makeRule(RegimeType.OLD, AgeCategory.SENIOR, 500001, 1e6, 20, fy),
+    makeRule(RegimeType.OLD, AgeCategory.SENIOR, 1000001, Infinity, 30, fy)
+  );
+  rules.push(
+    makeRule(RegimeType.OLD, AgeCategory.SUPER_SENIOR, 0, 5e5, 0, fy),
+    makeRule(RegimeType.OLD, AgeCategory.SUPER_SENIOR, 500001, 1e6, 20, fy),
+    makeRule(RegimeType.OLD, AgeCategory.SUPER_SENIOR, 1000001, Infinity, 30, fy)
+  );
+  return rules;
+}
+function getRebate87AConfig(fy = "FY2025-26", regime = RegimeType.NEW) {
+  if (regime === RegimeType.OLD) {
+    return REBATE_87A_OLD;
+  }
+  if (fy === "FY2023-24" || fy === "FY2024-25") {
+    return {
+      incomeThreshold: 7e5,
+      maxRebate: 25e3
+    };
+  }
+  return REBATE_87A_NEW;
+}
+function resolveAgeCategory(age) {
+  if (age >= 80) return AgeCategory.SUPER_SENIOR;
+  if (age >= 60) return AgeCategory.SENIOR;
+  return AgeCategory.NORMAL;
+}
+function aggregateIncome(incomeRecords, profile, regime) {
+  const warnings = [];
+  let salary = ZERO;
+  let grossSalaryTotal = ZERO;
+  let standardDeductionAmount = ZERO;
+  let houseProperty = ZERO;
+  let business = ZERO;
+  let capitalGains = ZERO;
+  let otherSources = ZERO;
+  let stcg111A = ZERO;
+  let ltcg112A = ZERO;
+  let ltcg112 = ZERO;
+  let casualIncome = ZERO;
+  let agriculturalIncome = ZERO;
+  let deemedIncome115BBE = ZERO;
+  let cryptoVda = ZERO;
+  const ltcg112Details = [];
+  for (const record of incomeRecords) {
+    if (record.is_foreign_income) {
+      if (profile.residential_status === "NR") {
+        warnings.push(`Excluded foreign income of ${record.net_amount} for NR (Section 5)`);
+        continue;
+      } else if (profile.residential_status === "RNOR") {
+        if (!record.is_business_controlled_in_india) {
+          warnings.push(`Excluded foreign income of ${record.net_amount} for RNOR (Section 5)`);
+          continue;
+        }
+      }
+    }
+    const netAmt = D(record.net_amount);
+    let resolvedType = record.income_type;
+    const sec = (record.section_code || "").trim().toUpperCase();
+    const desc = (record.description || "").trim().toLowerCase();
+    const type = (record.income_type || "").trim().toUpperCase();
+    if (sec === "112A" || sec === "SEC_112A") {
+      resolvedType = IncomeType.LTCG_112A;
+    } else if (sec === "112" || sec === "SEC_112") {
+      resolvedType = IncomeType.LTCG_112;
+    } else if (type === "CRYPTO_VDA" || type === "CRYPTO" || type === "VDA" || sec === "194S" || sec === "115BBH" || desc.includes("crypto") || desc.includes("vda")) {
+      resolvedType = "CRYPTO_VDA";
+    }
+    switch (resolvedType) {
+      case IncomeType.SALARY:
+        grossSalaryTotal = grossSalaryTotal.add(netAmt);
+        break;
+      case IncomeType.HOUSE_PROPERTY:
+        houseProperty = houseProperty.add(netAmt);
+        break;
+      case IncomeType.BUSINESS:
+        business = business.add(netAmt);
+        break;
+      case IncomeType.CAPITAL_GAINS:
+        capitalGains = capitalGains.add(netAmt);
+        break;
+      case IncomeType.OTHER_SOURCES:
+        otherSources = otherSources.add(netAmt);
+        break;
+      // ── Special Rate Incomes ─────────────────────────────
+      case IncomeType.STCG_111A:
+        stcg111A = stcg111A.add(netAmt);
+        break;
+      case IncomeType.LTCG_112A:
+        ltcg112A = ltcg112A.add(netAmt);
+        break;
+      case IncomeType.LTCG_112:
+        ltcg112 = ltcg112.add(netAmt);
+        ltcg112Details.push({
+          amount: netAmt,
+          useIndexation: record.use_indexation === true
+        });
+        break;
+      case IncomeType.CASUAL_INCOME:
+        casualIncome = casualIncome.add(netAmt);
+        break;
+      case IncomeType.AGRICULTURAL_INCOME:
+        agriculturalIncome = agriculturalIncome.add(netAmt);
+        break;
+      case IncomeType.DEEMED_INCOME_115BBE:
+        deemedIncome115BBE = deemedIncome115BBE.add(netAmt);
+        break;
+      case IncomeType.CRYPTO_VDA:
+        cryptoVda = cryptoVda.add(netAmt);
+        break;
+      default:
+        warnings.push(`Unknown income type "${record.income_type}" for record ${record.id}. Treated as Other Sources.`);
+        otherSources = otherSources.add(netAmt);
+    }
+  }
+  if (grossSalaryTotal.gt(ZERO)) {
+    let stdDedLimit = ZERO;
+    if (regime === RegimeType.NEW) {
+      stdDedLimit = D(75e3);
+    } else if (regime === RegimeType.OLD) {
+      stdDedLimit = D(5e4);
+    }
+    standardDeductionAmount = Decimal.min(grossSalaryTotal, stdDedLimit);
+    salary = grossSalaryTotal.sub(standardDeductionAmount);
+  }
+  if (houseProperty.isNegative()) {
+    const maxHPLossSetOff = D(2e5);
+    if (houseProperty.abs().gt(maxHPLossSetOff)) {
+      warnings.push(
+        `House property loss \u20B9${houseProperty.abs().toINR()} exceeds \u20B92L set-off limit. Only \u20B92L can be set off against other income. Remaining carries forward.`
+      );
+      houseProperty = maxHPLossSetOff.neg();
+    }
+  }
+  const ltcg112AExemption = Decimal.min(
+    D(SPECIAL_RATES.LTCG_112A_EXEMPTION),
+    Decimal.max(ltcg112A, ZERO)
+  );
+  const ltcg112ANetTaxable = Decimal.max(ltcg112A.sub(ltcg112AExemption), ZERO);
+  const grossNormalIncome = salary.add(houseProperty).add(business).add(capitalGains).add(otherSources);
+  const totalSpecialIncome = stcg111A.add(ltcg112A).add(ltcg112).add(casualIncome).add(cryptoVda).add(deemedIncome115BBE);
+  const grossTotalIncome = grossNormalIncome.add(totalSpecialIncome);
+  return {
+    incomeBreakdown: {
+      salary,
+      houseProperty,
+      business,
+      capitalGains,
+      otherSources,
+      stcg111A,
+      ltcg112A,
+      ltcg112,
+      casualIncome,
+      agriculturalIncome,
+      deemedIncome115BBE,
+      cryptoVda
+    },
+    grossTotalIncome,
+    grossNormalIncome,
+    totalSpecialIncome,
+    ltcg112AExemption,
+    ltcg112ANetTaxable,
+    ltcg112Details,
+    warnings,
+    standardDeductionAmount
+  };
+}
+function applyDeductions(deductionRecords, grossNormalIncome, regime) {
+  const warnings = [];
+  const breakdown = [];
+  const aggregateGroupUsed = {};
+  let totalDeductions = ZERO;
+  for (const record of deductionRecords) {
+    const claimed = D(record.claimed_amount);
+    const limitConfig = DEDUCTION_LIMITS.find((d) => d.sectionCode === record.section_code);
+    if (!limitConfig) {
+      warnings.push(
+        `Unknown deduction section "${record.section_code}" for record ${record.id}. Skipped.`
+      );
+      breakdown.push({
+        sectionCode: record.section_code,
+        claimed,
+        allowed: ZERO,
+        statutoryLimit: ZERO,
+        reason: "Unknown section code \u2014 not in statutory database"
+      });
+      continue;
+    }
+    if (regime === RegimeType.NEW && !limitConfig.allowedInNewRegime) {
+      breakdown.push({
+        sectionCode: record.section_code,
+        claimed,
+        allowed: ZERO,
+        statutoryLimit: D(limitConfig.maxLimit === Infinity ? 0 : limitConfig.maxLimit),
+        reason: `Not allowed under New Regime (Section 115BAC)`
+      });
+      continue;
+    }
+    let maxAllowed = limitConfig.maxLimit === Infinity ? claimed : Decimal.min(claimed, D(limitConfig.maxLimit));
+    if (limitConfig.aggregateGroup) {
+      const groupKey = limitConfig.aggregateGroup;
+      const groupCap = D(AGGREGATE_CAPS[groupKey] || Infinity);
+      const groupUsed = aggregateGroupUsed[groupKey] || ZERO;
+      const groupRemaining = Decimal.max(groupCap.sub(groupUsed), ZERO);
+      maxAllowed = Decimal.min(maxAllowed, groupRemaining);
+      aggregateGroupUsed[groupKey] = groupUsed.add(maxAllowed);
+    }
+    const allowed = Decimal.min(claimed, maxAllowed).clampMin(0);
+    breakdown.push({
+      sectionCode: record.section_code,
+      claimed,
+      allowed,
+      statutoryLimit: D(limitConfig.maxLimit === Infinity ? 999999999 : limitConfig.maxLimit),
+      reason: allowed.eq(claimed) ? "Full claim allowed" : `Capped at statutory limit (${limitConfig.description})`
+    });
+    totalDeductions = totalDeductions.add(allowed);
+  }
+  const netTaxableNormalIncome = Decimal.max(grossNormalIncome.sub(totalDeductions), ZERO);
+  return {
+    deductionBreakdown: breakdown,
+    totalDeductions,
+    netTaxableNormalIncome,
+    warnings
+  };
+}
+function computeSlabTax(taxableIncome, slabs) {
+  let tax = ZERO;
+  const details = [];
+  const sortedSlabs = [...slabs].sort((a, b) => a.lower_limit - b.lower_limit);
+  for (const slab of sortedSlabs) {
+    const lower = D(slab.lower_limit);
+    const rate = D(slab.rate_percent);
+    let amountInSlab = ZERO;
+    if (taxableIncome.gt(lower)) {
+      const slabStart = slab.lower_limit === 0 ? ZERO : D(slab.lower_limit - 1);
+      const slabEnd = slab.upper_limit === Infinity ? taxableIncome : Decimal.min(D(slab.upper_limit), taxableIncome);
+      amountInSlab = Decimal.max(slabEnd.sub(slabStart), ZERO);
+    }
+    const taxInSlab = amountInSlab.percent(rate);
+    details.push({
+      lowerLimit: D(slab.lower_limit),
+      upperLimit: slab.upper_limit === Infinity ? D(999999999999) : D(slab.upper_limit),
+      taxableInSlab: amountInSlab,
+      rate,
+      taxInSlab
+    });
+    tax = tax.add(taxInSlab);
+  }
+  return { tax, details };
+}
+function applyRebate87A(totalComputedTax, taxOnLTCG112A, netTaxableNormalIncome, totalSpecialIncome, regime, fy) {
+  const warnings = [];
+  const totalNetTaxableIncome = netTaxableNormalIncome.add(totalSpecialIncome);
+  const config = getRebate87AConfig(fy, regime);
+  const threshold = D(config.incomeThreshold);
+  const maxRebate = D(config.maxRebate);
+  let rebate87AEligible = false;
+  let rebate87AAmount = ZERO;
+  let marginalRelief87A = ZERO;
+  if (totalNetTaxableIncome.lte(threshold)) {
+    rebate87AEligible = true;
+    const taxExcluding112A = Decimal.max(totalComputedTax.sub(taxOnLTCG112A), ZERO);
+    rebate87AAmount = Decimal.min(taxExcluding112A, maxRebate);
+    if (taxOnLTCG112A.isPositive()) {
+      warnings.push(
+        `Rebate u/s 87A of ${rebate87AAmount.toINR()} applied only to non-112A tax. Tax on LTCG u/s 112A (${taxOnLTCG112A.toINR()}) is excluded from rebate computation.`
+      );
+    }
+  } else if (regime === RegimeType.NEW) {
+    const excessOverThreshold = totalNetTaxableIncome.sub(threshold);
+    if (totalComputedTax.gt(excessOverThreshold)) {
+      const taxExcluding112A = Decimal.max(totalComputedTax.sub(taxOnLTCG112A), ZERO);
+      if (taxExcluding112A.gt(excessOverThreshold)) {
+        rebate87AEligible = true;
+        const uncappedRebate = taxExcluding112A.sub(excessOverThreshold);
+        rebate87AAmount = Decimal.min(uncappedRebate, taxExcluding112A);
+        marginalRelief87A = rebate87AAmount;
+        warnings.push(
+          `Marginal Relief on 87A applied: Income ${totalNetTaxableIncome.toINR()} exceeds \u20B912L threshold by ${excessOverThreshold.toINR()}. Tax capped to not exceed the excess.`
+        );
+      }
+    }
+  }
+  const taxAfterRebate = Decimal.max(totalComputedTax.sub(rebate87AAmount), ZERO);
+  return {
+    totalNetTaxableIncome,
+    rebate87AEligible,
+    rebate87AAmount,
+    marginalRelief87A,
+    taxAfterRebate,
+    warnings
+  };
+}
+function getSurchargeRate(totalIncome, brackets) {
+  for (const bracket of brackets) {
+    if (totalIncome.gt(bracket.incomeThreshold)) {
+      return D(bracket.rate);
+    }
+  }
+  return ZERO;
+}
+function getLowerSurchargeRate(currentRate, brackets) {
+  const sortedByThreshold = [...brackets].sort((a, b) => a.incomeThreshold - b.incomeThreshold);
+  for (let i = sortedByThreshold.length - 1; i >= 0; i--) {
+    if (D(sortedByThreshold[i].rate).eq(currentRate)) {
+      if (i > 0) {
+        return {
+          rate: D(sortedByThreshold[i - 1].rate),
+          threshold: D(sortedByThreshold[i].incomeThreshold)
+        };
+      } else {
+        return {
+          rate: ZERO,
+          threshold: D(sortedByThreshold[i].incomeThreshold)
+        };
+      }
+    }
+  }
+  return { rate: ZERO, threshold: ZERO };
+}
+function computeTaxAtIncome(income, regime, ageCategory, slabRules) {
+  const applicableSlabs = slabRules.filter(
+    (s) => s.regime_type === regime && s.age_category === ageCategory
+  );
+  const { tax } = computeSlabTax(income, applicableSlabs);
+  return tax;
+}
+function applySurcharge(taxAfterRebate, taxOnNormalIncome, taxOnSpecialIncome, totalNetTaxableIncome, netTaxableNormalIncome, regime, ageCategory, slabRules, taxOnDeemedIncome115BBE = ZERO) {
+  const warnings = [];
+  if (taxAfterRebate.isZero()) {
+    return {
+      applicableSurchargeRate: ZERO,
+      surchargeOnNormalTax: ZERO,
+      surchargeOnSpecialTax: ZERO,
+      surchargeOnSpecialTaxCapped: ZERO,
+      totalSurchargeBeforeMR: ZERO,
+      marginalReliefOnSurcharge: ZERO,
+      totalSurchargeAfterMR: ZERO,
+      taxAfterSurcharge: ZERO,
+      warnings
+    };
+  }
+  const brackets = regime === RegimeType.OLD ? SURCHARGE_BRACKETS_OLD : SURCHARGE_BRACKETS_NEW;
+  const applicableSurchargeRate = getSurchargeRate(totalNetTaxableIncome, brackets);
+  if (applicableSurchargeRate.isZero()) {
+    return {
+      applicableSurchargeRate: ZERO,
+      surchargeOnNormalTax: ZERO,
+      surchargeOnSpecialTax: ZERO,
+      surchargeOnSpecialTaxCapped: ZERO,
+      totalSurchargeBeforeMR: ZERO,
+      marginalReliefOnSurcharge: ZERO,
+      totalSurchargeAfterMR: ZERO,
+      taxAfterSurcharge: taxAfterRebate,
+      warnings
+    };
+  }
+  const normalTaxPortion = Decimal.min(taxOnNormalIncome, taxAfterRebate);
+  const surchargeOnNormalTax = normalTaxPortion.percent(applicableSurchargeRate);
+  const specialTaxPortion = Decimal.max(taxAfterRebate.sub(normalTaxPortion).sub(taxOnDeemedIncome115BBE), ZERO);
+  const uncappedSpecialSurcharge = specialTaxPortion.percent(applicableSurchargeRate);
+  const cappedRate = Decimal.min(applicableSurchargeRate, D(SPECIAL_INCOME_SURCHARGE_CAP));
+  const cappedSpecialSurcharge = specialTaxPortion.percent(cappedRate);
+  if (applicableSurchargeRate.gt(SPECIAL_INCOME_SURCHARGE_CAP) && specialTaxPortion.isPositive()) {
+    warnings.push(
+      `Surcharge on special income tax (\u20B9${specialTaxPortion.toFixed(0)}) capped at 15% (instead of ${applicableSurchargeRate.toFixed(0)}%) as per statutory provision.`
+    );
+  }
+  const surchargeOn115BBE = taxOnDeemedIncome115BBE.percent(25);
+  const totalSurchargeBeforeMR = surchargeOnNormalTax.add(cappedSpecialSurcharge).add(surchargeOn115BBE);
+  let marginalReliefOnSurcharge = ZERO;
+  const { rate: lowerRate, threshold } = getLowerSurchargeRate(applicableSurchargeRate, brackets);
+  if (threshold.isPositive()) {
+    const excessIncome = totalNetTaxableIncome.sub(threshold);
+    const taxPlusSurchargeActual = taxAfterRebate.add(totalSurchargeBeforeMR);
+    const taxAtThreshold = computeTaxAtIncome(threshold, regime, ageCategory, slabRules);
+    const surchargeAtThreshold = lowerRate.isZero() ? ZERO : taxAtThreshold.percent(lowerRate);
+    const taxPlusSurchargeAtThreshold = taxAtThreshold.add(surchargeAtThreshold);
+    const additionalTaxBurden = taxPlusSurchargeActual.sub(taxPlusSurchargeAtThreshold);
+    if (additionalTaxBurden.gt(excessIncome)) {
+      marginalReliefOnSurcharge = additionalTaxBurden.sub(excessIncome);
+      warnings.push(
+        `Marginal Relief on Surcharge applied: Income exceeds ${threshold.toINR()} threshold by ${excessIncome.toINR()}. Additional tax burden of ${additionalTaxBurden.toINR()} reduced by ${marginalReliefOnSurcharge.toINR()} to cap at excess income.`
+      );
+    }
+  }
+  const totalSurchargeAfterMR = Decimal.max(totalSurchargeBeforeMR.sub(marginalReliefOnSurcharge), ZERO);
+  const taxAfterSurcharge = taxAfterRebate.add(totalSurchargeAfterMR);
+  return {
+    applicableSurchargeRate,
+    surchargeOnNormalTax,
+    surchargeOnSpecialTax: uncappedSpecialSurcharge,
+    surchargeOnSpecialTaxCapped: cappedSpecialSurcharge,
+    totalSurchargeBeforeMR,
+    marginalReliefOnSurcharge,
+    totalSurchargeAfterMR,
+    taxAfterSurcharge,
+    warnings
+  };
+}
+function applyCess(taxAfterSurcharge) {
+  const cessRate = D(HEC_RATE);
+  const cessAmount = taxAfterSurcharge.percent(cessRate);
+  return { cessRate, cessAmount };
+}
+function calculateNonIndividualTax(profile, incomeRecords, deductionRecords) {
+  const entityType = profile.entity_type;
+  const step1 = aggregateIncome(incomeRecords, profile);
+  const totalDeductions = ZERO;
+  const netTaxableNormalIncome = step1.grossNormalIncome;
+  const totalNetTaxableIncome = step1.grossTotalIncome;
+  let baseRate = 30;
+  if (entityType === "DOMESTIC_COMPANY") {
+    const prov = profile.corporate_tax_section || "NORMAL";
+    if (prov === "SEC_115BAA") {
+      baseRate = 22;
+    } else if (prov === "SEC_115BAB") {
+      baseRate = 15;
+    } else {
+      baseRate = profile.company_turnover_under_400cr ? 25 : 30;
+    }
+  } else if (entityType === "FOREIGN_COMPANY") {
+    baseRate = 35;
+  }
+  const taxOnNormalIncome = netTaxableNormalIncome.percent(D(baseRate));
+  const taxOnSTCG111A = step1.incomeBreakdown.stcg111A.percent(D(20));
+  const taxOnLTCG112A = step1.ltcg112ANetTaxable.percent(D(12.5));
+  const taxOnLTCG112 = step1.incomeBreakdown.ltcg112.percent(D(12.5));
+  const taxOnCasualIncome = step1.incomeBreakdown.casualIncome.percent(D(30));
+  const taxOnCryptoVda = (step1.incomeBreakdown.cryptoVda || ZERO).percent(D(30));
+  const taxOnDeemedIncome115BBE = (step1.incomeBreakdown.deemedIncome115BBE || ZERO).percent(D(60));
+  const totalTaxOnSpecialIncome = taxOnSTCG111A.add(taxOnLTCG112A).add(taxOnLTCG112).add(taxOnCasualIncome).add(taxOnCryptoVda).add(taxOnDeemedIncome115BBE);
+  const totalComputedTax = taxOnNormalIncome.add(totalTaxOnSpecialIncome);
+  const rebate87AAmount = ZERO;
+  const taxAfterRebate = totalComputedTax;
+  let applicableSurchargeRate = ZERO;
+  let surchargeAmount = ZERO;
+  let marginalReliefOnSurcharge = ZERO;
+  const incomeVal = totalNetTaxableIncome.toNumber();
+  if (entityType === "PARTNERSHIP_FIRM" || entityType === "LLP") {
+    if (incomeVal > 1e7) {
+      applicableSurchargeRate = D(12);
+      const grossSurcharge = taxAfterRebate.percent(D(12));
+      const thresholdVal = 1e7;
+      const taxAtThreshold = D(thresholdVal).percent(D(baseRate));
+      const limitVal = taxAtThreshold.add(totalNetTaxableIncome.sub(D(thresholdVal)));
+      const actualTotal = taxAfterRebate.add(grossSurcharge);
+      if (actualTotal.gt(limitVal)) {
+        marginalReliefOnSurcharge = actualTotal.sub(limitVal);
+        surchargeAmount = Decimal.max(ZERO, grossSurcharge.sub(marginalReliefOnSurcharge));
+      } else {
+        surchargeAmount = grossSurcharge;
+      }
+    }
+  } else if (entityType === "DOMESTIC_COMPANY") {
+    const prov = profile.corporate_tax_section || "NORMAL";
+    if (prov === "SEC_115BAA" || prov === "SEC_115BAB") {
+      applicableSurchargeRate = D(10);
+      surchargeAmount = taxAfterRebate.percent(D(10));
+    } else {
+      if (incomeVal > 1e8) {
+        applicableSurchargeRate = D(12);
+        const grossSurcharge = taxAfterRebate.percent(D(12));
+        const thresholdVal = 1e8;
+        const taxAtThreshold = D(thresholdVal).percent(D(baseRate));
+        const surchargeAtThreshold = taxAtThreshold.percent(D(7));
+        const limitVal = taxAtThreshold.add(surchargeAtThreshold).add(totalNetTaxableIncome.sub(D(thresholdVal)));
+        const actualTotal = taxAfterRebate.add(grossSurcharge);
+        if (actualTotal.gt(limitVal)) {
+          marginalReliefOnSurcharge = actualTotal.sub(limitVal);
+          surchargeAmount = Decimal.max(ZERO, grossSurcharge.sub(marginalReliefOnSurcharge));
+        } else {
+          surchargeAmount = grossSurcharge;
+        }
+      } else if (incomeVal > 1e7) {
+        applicableSurchargeRate = D(7);
+        const grossSurcharge = taxAfterRebate.percent(D(7));
+        const thresholdVal = 1e7;
+        const taxAtThreshold = D(thresholdVal).percent(D(baseRate));
+        const limitVal = taxAtThreshold.add(totalNetTaxableIncome.sub(D(thresholdVal)));
+        const actualTotal = taxAfterRebate.add(grossSurcharge);
+        if (actualTotal.gt(limitVal)) {
+          marginalReliefOnSurcharge = actualTotal.sub(limitVal);
+          surchargeAmount = Decimal.max(ZERO, grossSurcharge.sub(marginalReliefOnSurcharge));
+        } else {
+          surchargeAmount = grossSurcharge;
+        }
+      }
+    }
+  } else if (entityType === "FOREIGN_COMPANY") {
+    if (incomeVal > 1e8) {
+      applicableSurchargeRate = D(5);
+      const grossSurcharge = taxAfterRebate.percent(D(5));
+      const thresholdVal = 1e8;
+      const taxAtThreshold = D(thresholdVal).percent(D(baseRate));
+      const surchargeAtThreshold = taxAtThreshold.percent(D(2));
+      const limitVal = taxAtThreshold.add(surchargeAtThreshold).add(totalNetTaxableIncome.sub(D(thresholdVal)));
+      const actualTotal = taxAfterRebate.add(grossSurcharge);
+      if (actualTotal.gt(limitVal)) {
+        marginalReliefOnSurcharge = actualTotal.sub(limitVal);
+        surchargeAmount = Decimal.max(ZERO, grossSurcharge.sub(marginalReliefOnSurcharge));
+      } else {
+        surchargeAmount = grossSurcharge;
+      }
+    } else if (incomeVal > 1e7) {
+      applicableSurchargeRate = D(2);
+      const grossSurcharge = taxAfterRebate.percent(D(2));
+      const thresholdVal = 1e7;
+      const taxAtThreshold = D(thresholdVal).percent(D(baseRate));
+      const limitVal = taxAtThreshold.add(totalNetTaxableIncome.sub(D(thresholdVal)));
+      const actualTotal = taxAfterRebate.add(grossSurcharge);
+      if (actualTotal.gt(limitVal)) {
+        marginalReliefOnSurcharge = actualTotal.sub(limitVal);
+        surchargeAmount = Decimal.max(ZERO, grossSurcharge.sub(marginalReliefOnSurcharge));
+      } else {
+        surchargeAmount = grossSurcharge;
+      }
+    }
+  }
+  if (step1.incomeBreakdown.deemedIncome115BBE && step1.incomeBreakdown.deemedIncome115BBE.gt(0)) {
+    const taxOnDeemedIncome115BBE2 = step1.incomeBreakdown.deemedIncome115BBE.percent(D(60));
+    const additional115BBESurcharge = taxOnDeemedIncome115BBE2.percent(D(25));
+    const previouslyAppliedSC = taxOnDeemedIncome115BBE2.percent(applicableSurchargeRate);
+    surchargeAmount = surchargeAmount.sub(previouslyAppliedSC).add(additional115BBESurcharge);
+  }
+  const taxAfterSurcharge = taxAfterRebate.add(surchargeAmount);
+  const cessAmount = taxAfterSurcharge.percent(D(4));
+  const totalTaxLiability = taxAfterSurcharge.add(cessAmount).roundToInt();
+  const effectiveTaxRate = totalNetTaxableIncome.isZero() ? ZERO : totalTaxLiability.div(totalNetTaxableIncome).mul(100);
+  const companyTypeStr = entityType === "DOMESTIC_COMPANY" ? "Domestic Corporate" : entityType === "FOREIGN_COMPANY" ? "Foreign Corporate" : "Partnership/LLP";
+  const computationNotes = [
+    {
+      section: entityType === "DOMESTIC_COMPANY" ? `u/s 115BAA/115BAB/Normal` : entityType === "FOREIGN_COMPANY" ? "Foreign Company Rate" : `FIRM/LLP Flat Rate`,
+      rationale: `${companyTypeStr} tax computed at a flat rate of ${baseRate}% on net taxable income.`,
+      lineItem: "Flat Rate Taxation",
+      applicableSection: entityType === "DOMESTIC_COMPANY" || entityType === "FOREIGN_COMPANY" ? "Corporate Tax" : "Flat Tax",
+      regime: "Both",
+      rationaleString: `${companyTypeStr} tax computed at a flat rate of ${baseRate}% on net taxable income.`
+    }
+  ];
+  if (surchargeAmount.gt(0)) {
+    computationNotes.push({
+      section: "Surcharge",
+      rationale: `Surcharge applied at ${applicableSurchargeRate}% as total income exceeds the threshold.`,
+      lineItem: "Surcharge",
+      applicableSection: "Surcharge",
+      regime: "Both",
+      rationaleString: `Surcharge applied at ${applicableSurchargeRate}% as total income exceeds the threshold.`
+    });
+  }
+  if (marginalReliefOnSurcharge.gt(0)) {
+    computationNotes.push({
+      section: "Marginal Relief",
+      rationale: `Marginal relief of \u20B9${new Intl.NumberFormat("en-IN").format(marginalReliefOnSurcharge.toNumber())} applied to restrict tax increase.`,
+      lineItem: "Marginal Relief",
+      applicableSection: "Marginal Relief",
+      regime: "Both",
+      rationaleString: `Marginal relief of \u20B9${new Intl.NumberFormat("en-IN").format(marginalReliefOnSurcharge.toNumber())} applied to restrict tax increase.`
+    });
+  }
+  const slabBreakdown = [
+    {
+      slabRange: `Flat Rate Tax (${baseRate}%)`,
+      ratePercentage: baseRate,
+      taxableAmountInSlab: totalNetTaxableIncome.toNumber(),
+      taxGenerated: taxOnNormalIncome.toNumber()
+    }
+  ];
+  const surchargeDetails = {
+    baseTaxAmount: taxAfterRebate.toNumber(),
+    appliedRate: applicableSurchargeRate.toNumber(),
+    grossSurcharge: taxAfterRebate.percent(applicableSurchargeRate).toNumber(),
+    marginalReliefSubtracted: marginalReliefOnSurcharge.toNumber(),
+    netSurcharge: surchargeAmount.toNumber()
+  };
+  const cessDetails = {
+    taxPlusSurcharge: taxAfterSurcharge.toNumber(),
+    ratePercentage: 4,
+    cessAmount: cessAmount.toNumber()
+  };
+  const calculationSheet = {
+    slabBreakdown,
+    surchargeDetails,
+    cessDetails
+  };
+  return {
+    profileId: profile.profile_id,
+    financialYear: profile.financial_year,
+    assessmentYear: profile.assessment_year,
+    regimeType: RegimeType.NEW,
+    ageCategory: AgeCategory.NORMAL,
+    standardDeductionAmount: step1.standardDeductionAmount,
+    incomeBreakdown: step1.incomeBreakdown,
+    grossTotalIncome: step1.grossTotalIncome,
+    grossNormalIncome: step1.grossNormalIncome,
+    totalSpecialIncome: step1.totalSpecialIncome,
+    ltcg112AExemption: step1.ltcg112AExemption,
+    ltcg112ANetTaxable: step1.ltcg112ANetTaxable,
+    deductionBreakdown: [],
+    totalDeductions,
+    netTaxableNormalIncome,
+    slabComputationDetails: [],
+    taxOnNormalIncome,
+    taxOnSTCG111A,
+    taxOnLTCG112A,
+    taxOnLTCG112,
+    taxOnCasualIncome,
+    taxOnCryptoVda,
+    totalTaxOnSpecialIncome,
+    totalComputedTax,
+    totalNetTaxableIncome,
+    rebate87AEligible: false,
+    rebate87AAmount,
+    marginalRelief87A: ZERO,
+    taxAfterRebate,
+    applicableSurchargeRate,
+    surchargeOnNormalTax: surchargeAmount,
+    surchargeOnSpecialTax: ZERO,
+    surchargeOnSpecialTaxCapped: ZERO,
+    totalSurchargeBeforeMR: taxAfterRebate.percent(applicableSurchargeRate),
+    marginalReliefOnSurcharge,
+    totalSurchargeAfterMR: surchargeAmount,
+    surchargeAmount,
+    taxAfterSurcharge,
+    cessRate: D(4),
+    cessAmount,
+    totalTaxLiability,
+    effectiveTaxRate,
+    computedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    engineVersion: "1.0.0",
+    warnings: step1.warnings,
+    computationNotes,
+    calculationSheet
+  };
+}
+function calculateTaxLiability(profile, incomeRecords, deductionRecords, slabRules) {
+  const allWarnings = [];
+  const entityType = profile.entity_type || "INDIVIDUAL";
+  if (entityType !== "INDIVIDUAL" && entityType !== "HUF" && entityType !== "AOP_BOI") {
+    return calculateNonIndividualTax(profile, incomeRecords, deductionRecords);
+  }
+  const regime = profile.opted_for_new_regime ? RegimeType.NEW : RegimeType.OLD;
+  const ageForResolution = entityType === "HUF" || entityType === "AOP_BOI" ? 35 : profile.age;
+  const ageCategory = resolveAgeCategory(ageForResolution);
+  const rules = slabRules || getAllTaxBracketRules(profile.financial_year);
+  const step1 = aggregateIncome(incomeRecords, profile, regime);
+  allWarnings.push(...step1.warnings);
+  const filteredDeductions = deductionRecords.filter((d) => d.section_code !== "16ia");
+  const step2 = applyDeductions(filteredDeductions, step1.grossNormalIncome, regime);
+  allWarnings.push(...step2.warnings);
+  const incomes = incomeRecords;
+  const netTaxableIncome = step2.netTaxableNormalIncome.toNumber() + step1.incomeBreakdown.stcg111A.toNumber() + step1.incomeBreakdown.ltcg112A.toNumber() + step1.incomeBreakdown.ltcg112.toNumber() + step1.incomeBreakdown.casualIncome.toNumber() + (step1.incomeBreakdown.cryptoVda ? step1.incomeBreakdown.cryptoVda.toNumber() : 0) + (step1.incomeBreakdown.deemedIncome115BBE ? step1.incomeBreakdown.deemedIncome115BBE.toNumber() : 0);
+  let specialIncomeTotal = 0;
+  let taxOnSpecialIncome = 0;
+  const ltcg112_amount = step1.incomeBreakdown.ltcg112.toNumber();
+  const stcg111a_amount = step1.incomeBreakdown.stcg111A.toNumber();
+  const casual_income_amount = step1.incomeBreakdown.casualIncome.toNumber();
+  const crypto_vda_amount = step1.incomeBreakdown.cryptoVda ? step1.incomeBreakdown.cryptoVda.toNumber() : 0;
+  const agricultural_income_amount = step1.incomeBreakdown.agriculturalIncome ? step1.incomeBreakdown.agriculturalIncome.toNumber() : 0;
+  const deemed_income_115bbe_amount = step1.incomeBreakdown.deemedIncome115BBE ? step1.incomeBreakdown.deemedIncome115BBE.toNumber() : 0;
+  const ltcg112a_amount = step1.incomeBreakdown.ltcg112A.toNumber();
+  specialIncomeTotal = ltcg112a_amount + ltcg112_amount + stcg111a_amount + casual_income_amount + crypto_vda_amount + deemed_income_115bbe_amount;
+  const normalIncomeBase = Math.max(0, netTaxableIncome - specialIncomeTotal);
+  const applicableSlabs = rules.filter(
+    (s) => s.regime_type === regime && s.age_category === ageCategory
+  );
+  let taxOnNormalIncomeDecimal = ZERO;
+  let slabDetails = [];
+  const basicExemptionSlab = applicableSlabs.find((s) => s.lower_limit === 0);
+  const basicExemption = basicExemptionSlab ? basicExemptionSlab.upper_limit : 0;
+  if (agricultural_income_amount > 5e3 && normalIncomeBase > basicExemption) {
+    const step1Tax = computeSlabTax(D(normalIncomeBase + agricultural_income_amount), applicableSlabs).tax;
+    const step2Tax = computeSlabTax(D(basicExemption + agricultural_income_amount), applicableSlabs).tax;
+    taxOnNormalIncomeDecimal = Decimal.max(step1Tax.sub(step2Tax), ZERO);
+    slabDetails = computeSlabTax(D(normalIncomeBase), applicableSlabs).details;
+  } else {
+    const res = computeSlabTax(D(normalIncomeBase), applicableSlabs);
+    taxOnNormalIncomeDecimal = res.tax;
+    slabDetails = res.details;
+  }
+  const taxOnNormalIncome = taxOnNormalIncomeDecimal.toNumber();
+  const resStatus = String(profile.residential_status || "ROR");
+  const isResident = resStatus !== "NR" && resStatus !== "NON_RESIDENT";
+  let exemptionShortfall = isResident ? Math.max(0, basicExemption - normalIncomeBase) : 0;
+  let taxableLtcg112 = ltcg112_amount;
+  if (exemptionShortfall > 0 && taxableLtcg112 > 0) {
+    const offset112 = Math.min(exemptionShortfall, taxableLtcg112);
+    taxableLtcg112 -= offset112;
+    exemptionShortfall -= offset112;
+  }
+  let taxableLtcg112a = Math.max(0, ltcg112a_amount - 125e3);
+  if (exemptionShortfall > 0 && taxableLtcg112a > 0) {
+    const offset112a = Math.min(exemptionShortfall, taxableLtcg112a);
+    taxableLtcg112a -= offset112a;
+    exemptionShortfall -= offset112a;
+  }
+  let taxableStcg111a = stcg111a_amount;
+  if (exemptionShortfall > 0 && taxableStcg111a > 0) {
+    const offset111a = Math.min(exemptionShortfall, taxableStcg111a);
+    taxableStcg111a -= offset111a;
+    exemptionShortfall -= offset111a;
+  }
+  taxOnSpecialIncome += taxableLtcg112a * 0.125;
+  taxOnSpecialIncome += taxableLtcg112 * 0.125;
+  taxOnSpecialIncome += taxableStcg111a * 0.2;
+  taxOnSpecialIncome += casual_income_amount * 0.3;
+  taxOnSpecialIncome += crypto_vda_amount * 0.3;
+  taxOnSpecialIncome += deemed_income_115bbe_amount * 0.6;
+  const totalComputedTax = D(taxOnNormalIncome).add(D(taxOnSpecialIncome));
+  const step3 = {
+    slabDetails,
+    taxOnNormalIncome: D(taxOnNormalIncome),
+    taxOnSTCG111A: D(taxableStcg111a * 0.2),
+    taxOnLTCG112A: D(taxableLtcg112a * 0.125),
+    taxOnLTCG112: D(taxableLtcg112 * 0.125),
+    taxOnCasualIncome: D(casual_income_amount * 0.3),
+    taxOnCryptoVda: D(crypto_vda_amount * 0.3),
+    taxOnDeemedIncome115BBE: D(deemed_income_115bbe_amount * 0.6),
+    totalTaxOnSpecialIncome: D(taxOnSpecialIncome),
+    totalComputedTax
+  };
+  const step4 = applyRebate87A(
+    step3.totalComputedTax,
+    step3.taxOnLTCG112A,
+    step2.netTaxableNormalIncome,
+    step1.totalSpecialIncome,
+    regime,
+    profile.financial_year
+  );
+  allWarnings.push(...step4.warnings);
+  const step5 = applySurcharge(
+    step4.taxAfterRebate,
+    step3.taxOnNormalIncome,
+    step3.totalTaxOnSpecialIncome,
+    step4.totalNetTaxableIncome,
+    step2.netTaxableNormalIncome,
+    regime,
+    ageCategory,
+    rules,
+    step3.taxOnDeemedIncome115BBE || D(0)
+  );
+  allWarnings.push(...step5.warnings);
+  const step6 = applyCess(step5.taxAfterSurcharge);
+  const rawTaxLiability = step5.taxAfterSurcharge.add(step6.cessAmount).toNumber();
+  const totalTaxLiability = D(Math.round(rawTaxLiability / 10) * 10);
+  const effectiveTaxRate = step1.grossTotalIncome.isZero() ? ZERO : totalTaxLiability.div(step1.grossTotalIncome).mul(100);
+  const computationNotes = [];
+  const hasSalary = incomeRecords.some((r) => r.income_type === IncomeType.SALARY && r.gross_amount > 0);
+  if (hasSalary) {
+    const amtStr = regime === RegimeType.NEW ? "\u20B975,000" : "\u20B950,000";
+    computationNotes.push({
+      section: "u/s 16(ia)",
+      rationale: `Standard deduction of ${amtStr} applied against salary income under ${regime} regime.`,
+      lineItem: "Salary Standard Deduction",
+      applicableSection: "u/s 16(ia)",
+      regime: regime === RegimeType.NEW ? "New" : "Old",
+      rationaleString: `Standard deduction of ${amtStr} applied against salary income under ${regime} regime.`
+    });
+  }
+  const hasOldRegimeDeductions = deductionRecords.some(
+    (d) => ["80C", "80D", "80CCD1B", "80TTA", "80TTB"].includes(d.section_code) && d.claimed_amount > 0
+  );
+  if (regime === RegimeType.NEW && hasOldRegimeDeductions) {
+    computationNotes.push({
+      section: "Chapter VI-A",
+      rationale: "Deductions under 80C, 80D, etc., have been ignored as they are not allowable under the New Tax Regime (Section 115BAC).",
+      lineItem: "Chapter VI-A Deductions",
+      applicableSection: "Chapter VI-A",
+      regime: "New",
+      rationaleString: "Deductions under 80C, 80D, etc., have been ignored as they are not allowable under the New Tax Regime (Section 115BAC)."
+    });
+  }
+  const record80C = deductionRecords.find((d) => d.section_code === "80C");
+  if (record80C && regime === RegimeType.OLD) {
+    const allowed80C = step2.deductionBreakdown.find((b) => b.sectionCode === "80C")?.allowed || ZERO;
+    const claimed80C = D(record80C.claimed_amount);
+    if (claimed80C.gt(15e4)) {
+      computationNotes.push({
+        section: "u/s 80C",
+        rationale: "Deduction claimed under Section 80C has been restricted to the maximum statutory threshold of \u20B91,50,000 as per provisions of Section 80CCE.",
+        lineItem: "Section 80C Deduction",
+        applicableSection: "u/s 80C",
+        regime: "Old",
+        rationaleString: "Deduction claimed under Section 80C has been restricted to the maximum statutory threshold of \u20B91,50,000 as per provisions of Section 80CCE."
+      });
+    } else {
+      const fmt80C = new Intl.NumberFormat("en-IN").format(allowed80C.toNumber());
+      computationNotes.push({
+        section: "u/s 80C",
+        rationale: `Deduction u/s 80C of \u20B9${fmt80C} is fully allowed based on eligible tax-saving investments.`,
+        lineItem: "Section 80C Deduction",
+        applicableSection: "u/s 80C",
+        regime: "Old",
+        rationaleString: `Deduction u/s 80C of \u20B9${fmt80C} is fully allowed based on eligible tax-saving investments.`
+      });
+    }
+  }
+  const hpInterestRecord = deductionRecords.find((d) => d.section_code === "24b");
+  if (hpInterestRecord) {
+    if (regime === RegimeType.NEW) {
+      computationNotes.push({
+        section: "u/s 24(b)",
+        rationale: "Interest on self-occupied property u/s 24(b) is set to zero as set-off of house property loss is disallowed under Section 115BAC.",
+        lineItem: "House Property Interest",
+        applicableSection: "u/s 24(b)",
+        regime: "New",
+        rationaleString: "Interest on self-occupied property u/s 24(b) is set to zero as set-off of house property loss is disallowed under Section 115BAC."
+      });
+    } else {
+      computationNotes.push({
+        section: "u/s 24(b)",
+        rationale: "Interest deduction of up to \u20B92,00,000 is allowed on self-occupied property u/s 24(b) under the Old Tax Regime.",
+        lineItem: "House Property Interest",
+        applicableSection: "u/s 24(b)",
+        regime: "Old",
+        rationaleString: "Interest deduction of up to \u20B92,00,000 is allowed on self-occupied property u/s 24(b) under the Old Tax Regime."
+      });
+    }
+  }
+  const record80D = deductionRecords.find((d) => d.section_code === "80D");
+  if (record80D && regime === RegimeType.OLD) {
+    const allowed80D = step2.deductionBreakdown.find((b) => b.sectionCode === "80D")?.allowed || ZERO;
+    const fmt80D = new Intl.NumberFormat("en-IN").format(allowed80D.toNumber());
+    computationNotes.push({
+      section: "u/s 80D",
+      rationale: `Health insurance premium deduction of \u20B9${fmt80D} allowed under the Old Tax Regime.`,
+      lineItem: "Section 80D Health Insurance",
+      applicableSection: "u/s 80D",
+      regime: "Old",
+      rationaleString: `Health insurance premium deduction of \u20B9${fmt80D} allowed under the Old Tax Regime.`
+    });
+  }
+  if (step4.rebate87AAmount.gt(0)) {
+    const rebateAmount = new Intl.NumberFormat("en-IN").format(step4.rebate87AAmount.toNumber());
+    computationNotes.push({
+      section: "u/s 87A",
+      rationale: `Tax rebate of \u20B9${rebateAmount} applied as total taxable income falls within the allowable limit.`,
+      lineItem: "Rebate u/s 87A",
+      applicableSection: "u/s 87A",
+      regime: regime === RegimeType.NEW ? "New" : "Old",
+      rationaleString: `Tax rebate of \u20B9${rebateAmount} applied as total taxable income falls within the allowable limit.`
+    });
+  }
+  if (step5.totalSurchargeAfterMR.gt(0)) {
+    computationNotes.push({
+      section: "Surcharge",
+      rationale: "Surcharge applied at applicable rates because total income exceeds the statutory threshold.",
+      lineItem: "Surcharge Application",
+      applicableSection: "Surcharge",
+      regime: regime === RegimeType.NEW ? "New" : "Old",
+      rationaleString: "Surcharge applied at applicable rates because total income exceeds the statutory threshold."
+    });
+  }
+  if (step5.marginalReliefOnSurcharge.gt(0)) {
+    const reliefAmount = new Intl.NumberFormat("en-IN").format(step5.marginalReliefOnSurcharge.toNumber());
+    computationNotes.push({
+      section: "Marginal Relief",
+      rationale: `Marginal relief of \u20B9${reliefAmount} applied to restrict the tax increase to the incremental income above the threshold.`,
+      lineItem: "Surcharge Marginal Relief",
+      applicableSection: "Marginal Relief",
+      regime: regime === RegimeType.NEW ? "New" : "Old",
+      rationaleString: `Marginal relief of \u20B9${reliefAmount} applied to restrict the tax increase to the incremental income above the threshold.`
+    });
+  }
+  if (step1.incomeBreakdown.stcg111A.gt(0)) {
+    computationNotes.push({
+      section: "Sec 111A",
+      rationale: "STCG on listed equity shares is taxed at a flat rate of 20% u/s 111A, without any progressive slab benefits.",
+      lineItem: "Short-Term Capital Gains",
+      applicableSection: "Sec 111A",
+      regime: "Both",
+      rationaleString: "STCG on listed equity shares is taxed at a flat rate of 20% u/s 111A, without any progressive slab benefits."
+    });
+  }
+  if (step1.incomeBreakdown.ltcg112A.gt(0)) {
+    computationNotes.push({
+      section: "Sec 112A",
+      rationale: "LTCG on listed equity shares is exempt up to \u20B91.25 Lakhs, with the excess taxed at a flat rate of 12.5% u/s 112A.",
+      lineItem: "Long-Term Capital Gains",
+      applicableSection: "Sec 112A",
+      regime: "Both",
+      rationaleString: "LTCG on listed equity shares is exempt up to \u20B91.25 Lakhs, with the excess taxed at a flat rate of 12.5% u/s 112A."
+    });
+  }
+  if (step1.incomeBreakdown.casualIncome.gt(0)) {
+    computationNotes.push({
+      section: "Sec 115BB",
+      rationale: "Winnings from lottery/gambling/crypto are taxed at a flat 30% u/s 115BB/115BBH. No deductions or slab exemptions are allowed against this income.",
+      lineItem: "Casual Income",
+      applicableSection: "Sec 115BB",
+      regime: "Both",
+      rationaleString: "Winnings from lottery/gambling/crypto are taxed at a flat 30% u/s 115BB/115BBH. No deductions or slab exemptions are allowed against this income."
+    });
+  }
+  const slabBreakdown = step3.slabDetails.map((detail) => {
+    const isInfinity = detail.upperLimit.gt(1e11);
+    const range = isInfinity ? `\u20B9${new Intl.NumberFormat("en-IN").format(detail.lowerLimit.toNumber())}+` : `\u20B9${new Intl.NumberFormat("en-IN").format(detail.lowerLimit.toNumber())} - \u20B9${new Intl.NumberFormat("en-IN").format(detail.upperLimit.toNumber())}`;
+    return {
+      slabRange: range,
+      ratePercentage: detail.rate.toNumber(),
+      taxableAmountInSlab: detail.taxableInSlab.toNumber(),
+      taxGenerated: detail.taxInSlab.toNumber()
+    };
+  });
+  if (step1.incomeBreakdown.stcg111A.gt(0)) {
+    slabBreakdown.push({
+      slabRange: "STCG u/s 111A (Listed Shares)",
+      ratePercentage: 20,
+      taxableAmountInSlab: step1.incomeBreakdown.stcg111A.toNumber(),
+      taxGenerated: step3.taxOnSTCG111A.toNumber()
+    });
+  }
+  if (step1.incomeBreakdown.ltcg112A.gt(0)) {
+    const exemption = 125e3;
+    const taxableAmt = Math.max(step1.incomeBreakdown.ltcg112A.toNumber() - exemption, 0);
+    slabBreakdown.push({
+      slabRange: "LTCG u/s 112A (excl. \u20B91.25L)",
+      ratePercentage: 12.5,
+      taxableAmountInSlab: taxableAmt,
+      taxGenerated: step3.taxOnLTCG112A.toNumber()
+    });
+  }
+  if (step1.incomeBreakdown.ltcg112.gt(0)) {
+    slabBreakdown.push({
+      slabRange: "LTCG u/s 112 (Other Assets)",
+      ratePercentage: 12.5,
+      taxableAmountInSlab: step1.incomeBreakdown.ltcg112.toNumber(),
+      taxGenerated: step3.taxOnLTCG112.toNumber()
+    });
+  }
+  if (step1.incomeBreakdown.casualIncome.gt(0)) {
+    slabBreakdown.push({
+      slabRange: "Casual Winnings u/s 115BB",
+      ratePercentage: 30,
+      taxableAmountInSlab: step1.incomeBreakdown.casualIncome.toNumber(),
+      taxGenerated: step3.taxOnCasualIncome.toNumber()
+    });
+  }
+  if (step1.incomeBreakdown.cryptoVda && step1.incomeBreakdown.cryptoVda.gt(0)) {
+    slabBreakdown.push({
+      slabRange: "Crypto / VDA u/s 115BBH",
+      ratePercentage: 30,
+      taxableAmountInSlab: step1.incomeBreakdown.cryptoVda.toNumber(),
+      taxGenerated: (step3.taxOnCryptoVda || ZERO).toNumber()
+    });
+  }
+  const surchargeDetails = {
+    baseTaxAmount: step4.taxAfterRebate.toNumber(),
+    appliedRate: step5.applicableSurchargeRate.toNumber(),
+    grossSurcharge: step5.totalSurchargeBeforeMR.toNumber(),
+    marginalReliefSubtracted: step5.marginalReliefOnSurcharge.toNumber(),
+    netSurcharge: step5.totalSurchargeAfterMR.toNumber()
+  };
+  const cessDetails = {
+    taxPlusSurcharge: step5.taxAfterSurcharge.toNumber(),
+    ratePercentage: step6.cessRate.toNumber(),
+    cessAmount: step6.cessAmount.toNumber()
+  };
+  const calculationSheet = {
+    slabBreakdown,
+    surchargeDetails,
+    cessDetails
+  };
+  const assessment = {
+    // Profile
+    profileId: profile.profile_id,
+    financialYear: profile.financial_year,
+    assessmentYear: profile.assessment_year,
+    regimeType: regime,
+    ageCategory,
+    // Step 1
+    standardDeductionAmount: step1.standardDeductionAmount,
+    incomeBreakdown: step1.incomeBreakdown,
+    grossTotalIncome: step1.grossTotalIncome,
+    grossNormalIncome: step1.grossNormalIncome,
+    totalSpecialIncome: step1.totalSpecialIncome,
+    ltcg112AExemption: step1.ltcg112AExemption,
+    ltcg112ANetTaxable: step1.ltcg112ANetTaxable,
+    // Step 2
+    deductionBreakdown: step2.deductionBreakdown,
+    totalDeductions: step2.totalDeductions,
+    netTaxableNormalIncome: step2.netTaxableNormalIncome,
+    // Step 3
+    slabComputationDetails: step3.slabDetails,
+    taxOnNormalIncome: step3.taxOnNormalIncome,
+    taxOnSTCG111A: step3.taxOnSTCG111A,
+    taxOnLTCG112A: step3.taxOnLTCG112A,
+    taxOnLTCG112: step3.taxOnLTCG112,
+    taxOnCasualIncome: step3.taxOnCasualIncome,
+    taxOnCryptoVda: step3.taxOnCryptoVda,
+    taxOnDeemedIncome115BBE: step3.taxOnDeemedIncome115BBE,
+    totalTaxOnSpecialIncome: step3.totalTaxOnSpecialIncome,
+    totalComputedTax: step3.totalComputedTax,
+    // Step 4
+    totalNetTaxableIncome: step4.totalNetTaxableIncome,
+    rebate87AEligible: step4.rebate87AEligible,
+    rebate87AAmount: step4.rebate87AAmount,
+    marginalRelief87A: step4.marginalRelief87A,
+    taxAfterRebate: step4.taxAfterRebate,
+    // Step 5
+    applicableSurchargeRate: step5.applicableSurchargeRate,
+    surchargeOnNormalTax: step5.surchargeOnNormalTax,
+    surchargeOnSpecialTax: step5.surchargeOnSpecialTax,
+    surchargeOnSpecialTaxCapped: step5.surchargeOnSpecialTaxCapped,
+    totalSurchargeBeforeMR: step5.totalSurchargeBeforeMR,
+    marginalReliefOnSurcharge: step5.marginalReliefOnSurcharge,
+    totalSurchargeAfterMR: step5.totalSurchargeAfterMR,
+    surchargeAmount: step5.totalSurchargeAfterMR,
+    taxAfterSurcharge: step5.taxAfterSurcharge,
+    // Step 6
+    cessRate: step6.cessRate,
+    cessAmount: step6.cessAmount,
+    // Final
+    totalTaxLiability,
+    effectiveTaxRate,
+    // Metadata
+    computedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    engineVersion: ENGINE_VERSION,
+    warnings: allWarnings,
+    computationNotes,
+    calculationSheet
+  };
+  return assessment;
+}
+function compareRegimes(profile, incomeRecords, deductionRecords) {
+  const entityType = profile.entity_type || "INDIVIDUAL";
+  if (entityType !== "INDIVIDUAL" && entityType !== "HUF" && entityType !== "AOP_BOI") {
+    const assessment = calculateNonIndividualTax(profile, incomeRecords, deductionRecords);
+    return {
+      oldRegimeAssessment: assessment,
+      newRegimeAssessment: assessment,
+      recommendation: "NEW",
+      savings: ZERO
+    };
+  }
+  const oldProfile = { ...profile, opted_for_new_regime: false };
+  const newProfile = { ...profile, opted_for_new_regime: true };
+  const oldAssessment = calculateTaxLiability(oldProfile, incomeRecords, deductionRecords);
+  const newAssessment = calculateTaxLiability(newProfile, incomeRecords, deductionRecords);
+  const oldTax = oldAssessment.totalTaxLiability;
+  const newTax = newAssessment.totalTaxLiability;
+  const recommendation = newTax.lte(oldTax) ? "NEW" : "OLD";
+  const savings = oldTax.gt(newTax) ? oldTax.sub(newTax) : newTax.sub(oldTax);
+  return {
+    oldRegimeAssessment: oldAssessment,
+    newRegimeAssessment: newAssessment,
+    recommendation,
+    savings
+  };
+}
+var INTERNAL_PRECISION, SCALE, Decimal, ZERO, IncomeType, RegimeType, AgeCategory, ruleId, DEDUCTION_LIMITS, SURCHARGE_BRACKETS_OLD, SURCHARGE_BRACKETS_NEW, SPECIAL_INCOME_SURCHARGE_CAP, REBATE_87A_NEW, REBATE_87A_OLD, SPECIAL_RATES, HEC_RATE, AGGREGATE_CAPS, ENGINE_VERSION;
+var init_incomeTaxEngine = __esm({
+  "src/server_lib/incomeTaxEngine.js"() {
+    INTERNAL_PRECISION = 4;
+    SCALE = BigInt(10 ** INTERNAL_PRECISION);
+    Decimal = class _Decimal {
+      /** @internal Scaled BigInt value (actual × 10^INTERNAL_PRECISION) */
+      _value;
+      constructor(value) {
+        if (value instanceof _Decimal) {
+          this._value = value._value;
+        } else if (typeof value === "bigint") {
+          this._value = value;
+        } else {
+          this._value = toBigInt(value);
+        }
+      }
+      // ── Factory ──────────────────────────────────────────────
+      /** Create from a raw scaled BigInt (internal use) */
+      static _fromRaw(raw) {
+        const d = Object.create(_Decimal.prototype);
+        d._value = raw;
+        return d;
+      }
+      static ZERO = _Decimal._fromRaw(0n);
+      // ── Arithmetic ───────────────────────────────────────────
+      add(other) {
+        const o = other instanceof _Decimal ? other._value : toBigInt(other);
+        return _Decimal._fromRaw(this._value + o);
+      }
+      sub(other) {
+        const o = other instanceof _Decimal ? other._value : toBigInt(other);
+        return _Decimal._fromRaw(this._value - o);
+      }
+      mul(other) {
+        const o = other instanceof _Decimal ? other._value : toBigInt(other);
+        const raw = this._value * o / SCALE;
+        return _Decimal._fromRaw(raw);
+      }
+      div(other) {
+        const o = other instanceof _Decimal ? other._value : toBigInt(other);
+        if (o === 0n) {
+          throw new Error("Decimal division by zero");
+        }
+        const raw = this._value * SCALE / o;
+        return _Decimal._fromRaw(raw);
+      }
+      /** Negate */
+      neg() {
+        return _Decimal._fromRaw(-this._value);
+      }
+      /** Absolute value */
+      abs() {
+        return _Decimal._fromRaw(this._value < 0n ? -this._value : this._value);
+      }
+      /** Returns the percentage: this * (percent / 100) */
+      percent(rate) {
+        return this.mul(rate).div(100);
+      }
+      /** Floor to nearest integer (towards zero) */
+      floor() {
+        const truncated = this._value / SCALE * SCALE;
+        if (this._value < 0n && truncated !== this._value) {
+          return _Decimal._fromRaw(truncated - SCALE);
+        }
+        return _Decimal._fromRaw(truncated);
+      }
+      /** Round to nearest integer */
+      roundToInt() {
+        const half = SCALE / 2n;
+        if (this._value >= 0n) {
+          return _Decimal._fromRaw((this._value + half) / SCALE * SCALE);
+        } else {
+          return _Decimal._fromRaw((this._value - half) / SCALE * SCALE);
+        }
+      }
+      // ── Comparison ───────────────────────────────────────────
+      gt(other) {
+        const o = other instanceof _Decimal ? other._value : toBigInt(other);
+        return this._value > o;
+      }
+      gte(other) {
+        const o = other instanceof _Decimal ? other._value : toBigInt(other);
+        return this._value >= o;
+      }
+      lt(other) {
+        const o = other instanceof _Decimal ? other._value : toBigInt(other);
+        return this._value < o;
+      }
+      lte(other) {
+        const o = other instanceof _Decimal ? other._value : toBigInt(other);
+        return this._value <= o;
+      }
+      eq(other) {
+        const o = other instanceof _Decimal ? other._value : toBigInt(other);
+        return this._value === o;
+      }
+      isZero() {
+        return this._value === 0n;
+      }
+      isNegative() {
+        return this._value < 0n;
+      }
+      isPositive() {
+        return this._value > 0n;
+      }
+      // ── Static helpers ───────────────────────────────────────
+      static max(...values) {
+        let result = values[0];
+        for (let i = 1; i < values.length; i++) {
+          if (values[i]._value > result._value) result = values[i];
+        }
+        return result;
+      }
+      static min(...values) {
+        let result = values[0];
+        for (let i = 1; i < values.length; i++) {
+          if (values[i]._value < result._value) result = values[i];
+        }
+        return result;
+      }
+      /** Clamp value to be at least `floor` (typically 0) */
+      clampMin(floor) {
+        const f = floor instanceof _Decimal ? floor._value : toBigInt(floor);
+        return this._value < f ? _Decimal._fromRaw(f) : this;
+      }
+      // ── Output ───────────────────────────────────────────────
+      toNumber() {
+        const intPart = this._value / SCALE;
+        const fracPart = this._value % SCALE;
+        const sign = this._value < 0n ? -1 : 1;
+        const absInt = intPart < 0n ? -intPart : intPart;
+        const absFrac = fracPart < 0n ? -fracPart : fracPart;
+        return sign * (Number(absInt) + Number(absFrac) / Number(SCALE));
+      }
+      toFixed(decimals = 2) {
+        const negative = this._value < 0n;
+        const abs = negative ? -this._value : this._value;
+        const intPart = abs / SCALE;
+        const fracPart = abs % SCALE;
+        const fracStr = fracPart.toString().padStart(INTERNAL_PRECISION, "0");
+        let outputFrac;
+        if (decimals <= 0) {
+          const roundDigit = parseInt(fracStr[0], 10);
+          const finalInt = roundDigit >= 5 ? intPart + 1n : intPart;
+          const prefix2 = negative ? "-" : "";
+          return `${prefix2}${finalInt}`;
+        } else if (decimals >= INTERNAL_PRECISION) {
+          outputFrac = fracStr.padEnd(decimals, "0");
+        } else {
+          const roundDigit = parseInt(fracStr[decimals], 10);
+          let truncated = fracStr.slice(0, decimals);
+          if (roundDigit >= 5) {
+            const incremented = (parseInt(truncated, 10) + 1).toString().padStart(decimals, "0");
+            if (incremented.length > decimals) {
+              const newInt = intPart + 1n;
+              const prefix2 = negative ? "-" : "";
+              return `${prefix2}${newInt}.${"0".repeat(decimals)}`;
+            }
+            truncated = incremented;
+          }
+          outputFrac = truncated;
+        }
+        const prefix = negative ? "-" : "";
+        if (outputFrac) {
+          return `${prefix}${intPart}.${outputFrac}`;
+        }
+        return `${prefix}${intPart}`;
+      }
+      toString() {
+        return this.toFixed(2);
+      }
+      /** Format as Indian currency string (e.g., "₹12,34,567.00") */
+      toINR() {
+        const num = this.toFixed(2);
+        const [intPart, fracPart] = num.split(".");
+        const negative = intPart.startsWith("-");
+        const absInt = negative ? intPart.slice(1) : intPart;
+        let formatted;
+        if (absInt.length <= 3) {
+          formatted = absInt;
+        } else {
+          const last3 = absInt.slice(-3);
+          const remaining = absInt.slice(0, -3);
+          const groups = [];
+          for (let i = remaining.length; i > 0; i -= 2) {
+            const start = Math.max(0, i - 2);
+            groups.unshift(remaining.slice(start, i));
+          }
+          formatted = groups.join(",") + "," + last3;
+        }
+        const prefix = negative ? "-\u20B9" : "\u20B9";
+        return `${prefix}${formatted}.${fracPart}`;
+      }
+    };
+    ZERO = Decimal.ZERO;
+    IncomeType = {
+      SALARY: "SALARY",
+      HOUSE_PROPERTY: "HOUSE_PROPERTY",
+      BUSINESS: "BUSINESS",
+      CAPITAL_GAINS: "CAPITAL_GAINS",
+      OTHER_SOURCES: "OTHER_SOURCES",
+      STCG_111A: "STCG_111A",
+      LTCG_112A: "LTCG_112A",
+      LTCG_112: "LTCG_112",
+      CASUAL_INCOME: "CASUAL_INCOME",
+      AGRICULTURAL_INCOME: "AGRICULTURAL_INCOME",
+      DEEMED_INCOME_115BBE: "DEEMED_INCOME_115BBE",
+      CRYPTO_VDA: "CRYPTO_VDA"
+    };
+    RegimeType = {
+      OLD: "OLD",
+      NEW: "NEW"
+    };
+    AgeCategory = {
+      NORMAL: "NORMAL",
+      SENIOR: "SENIOR",
+      SUPER_SENIOR: "SUPER_SENIOR"
+    };
+    ruleId = 0;
+    DEDUCTION_LIMITS = [
+      // ── Standard Deduction from Salary (Sec 16(ia)) ──────────
+      {
+        sectionCode: "16ia",
+        maxLimit: 75e3,
+        description: "Standard Deduction from Salary Income",
+        allowedInNewRegime: true,
+        aggregateGroup: null
+      },
+      // ── Section 80C / 80CCC / 80CCD(1) — Aggregate cap ₹1.5L ─
+      {
+        sectionCode: "80C",
+        maxLimit: 15e4,
+        description: "Life Insurance, PPF, ELSS, Tuition Fees, etc.",
+        allowedInNewRegime: false,
+        aggregateGroup: "80C_AGGREGATE"
+      },
+      {
+        sectionCode: "80CCC",
+        maxLimit: 15e4,
+        description: "Pension Fund Contribution",
+        allowedInNewRegime: false,
+        aggregateGroup: "80C_AGGREGATE"
+      },
+      {
+        sectionCode: "80CCD1",
+        maxLimit: 15e4,
+        description: "Employee NPS Contribution (own, within 80C limit)",
+        allowedInNewRegime: false,
+        aggregateGroup: "80C_AGGREGATE"
+      },
+      // ── Section 80CCD(1B) — Additional NPS ₹50,000 ───────────
+      {
+        sectionCode: "80CCD1B",
+        maxLimit: 5e4,
+        description: "Additional NPS Contribution (over 80C limit)",
+        allowedInNewRegime: false,
+        aggregateGroup: null
+      },
+      // ── Section 80CCD(2) — Employer NPS (no cap, 14% of salary) ─
+      {
+        sectionCode: "80CCD2",
+        maxLimit: Infinity,
+        description: "Employer NPS Contribution (up to 14% of salary)",
+        allowedInNewRegime: true,
+        // ✅ Allowed in New Regime
+        aggregateGroup: null
+      },
+      // ── Section 80D — Medical Insurance ───────────────────────
+      {
+        sectionCode: "80D",
+        maxLimit: 1e5,
+        description: "Medical Insurance Premium (self + family + parents)",
+        allowedInNewRegime: false,
+        aggregateGroup: null
+      },
+      // ── Section 80DD — Disabled Dependent ─────────────────────
+      {
+        sectionCode: "80DD",
+        maxLimit: 125e3,
+        description: "Maintenance of Disabled Dependent (\u20B975K/\u20B91.25L)",
+        allowedInNewRegime: false,
+        aggregateGroup: null
+      },
+      // ── Section 80DDB — Medical Treatment ─────────────────────
+      {
+        sectionCode: "80DDB",
+        maxLimit: 1e5,
+        description: "Medical Treatment of Specified Diseases",
+        allowedInNewRegime: false,
+        aggregateGroup: null
+      },
+      // ── Section 80E — Education Loan Interest ─────────────────
+      {
+        sectionCode: "80E",
+        maxLimit: Infinity,
+        description: "Interest on Education Loan (no cap, 8 AYs)",
+        allowedInNewRegime: false,
+        aggregateGroup: null
+      },
+      // ── Section 80EEA — Interest on Housing Loan (Affordable) ─
+      {
+        sectionCode: "80EEA",
+        maxLimit: 15e4,
+        description: "Interest on Housing Loan for Affordable Housing",
+        allowedInNewRegime: false,
+        aggregateGroup: null
+      },
+      // ── Section 80G — Donations ───────────────────────────────
+      {
+        sectionCode: "80G",
+        maxLimit: Infinity,
+        description: "Donations to Charitable Institutions (various limits)",
+        allowedInNewRegime: false,
+        aggregateGroup: null
+      },
+      // ── Section 80GG — Rent Paid (no HRA) ─────────────────────
+      {
+        sectionCode: "80GG",
+        maxLimit: 6e4,
+        description: "Rent Paid (when no HRA received) \u2014 \u20B95,000/month",
+        allowedInNewRegime: false,
+        aggregateGroup: null
+      },
+      // ── Section 80TTA — Savings Interest (non-senior) ─────────
+      {
+        sectionCode: "80TTA",
+        maxLimit: 1e4,
+        description: "Interest on Savings Account (non-senior citizens)",
+        allowedInNewRegime: false,
+        aggregateGroup: null
+      },
+      // ── Section 80TTB — Interest Income (senior citizens) ─────
+      {
+        sectionCode: "80TTB",
+        maxLimit: 5e4,
+        description: "Interest on Deposits (senior citizens only)",
+        allowedInNewRegime: false,
+        aggregateGroup: null
+      },
+      // ── Section 80U — Person with Disability ──────────────────
+      {
+        sectionCode: "80U",
+        maxLimit: 125e3,
+        description: "Person with Disability (\u20B975K/\u20B91.25L)",
+        allowedInNewRegime: false,
+        aggregateGroup: null
+      },
+      // ── Section 24(b) — Interest on Housing Loan (Self-Occupied) ─
+      {
+        sectionCode: "24b",
+        maxLimit: 2e5,
+        description: "Interest on Housing Loan for Self-Occupied Property",
+        allowedInNewRegime: false,
+        // ❌ NOT allowed in New Regime
+        aggregateGroup: null
+      }
+    ];
+    SURCHARGE_BRACKETS_OLD = [
+      { incomeThreshold: 5e7, rate: 37 },
+      { incomeThreshold: 2e7, rate: 25 },
+      { incomeThreshold: 1e7, rate: 15 },
+      { incomeThreshold: 5e6, rate: 10 }
+    ];
+    SURCHARGE_BRACKETS_NEW = [
+      { incomeThreshold: 2e7, rate: 25 },
+      { incomeThreshold: 1e7, rate: 15 },
+      { incomeThreshold: 5e6, rate: 10 }
+    ];
+    SPECIAL_INCOME_SURCHARGE_CAP = 15;
+    REBATE_87A_NEW = {
+      incomeThreshold: 12e5,
+      maxRebate: 6e4
+    };
+    REBATE_87A_OLD = {
+      incomeThreshold: 5e5,
+      maxRebate: 12500
+    };
+    SPECIAL_RATES = {
+      /** STCG u/s 111A — 20% from FY 2024-25 onward (Budget 2024) */
+      STCG_111A: 20,
+      /** LTCG u/s 112A — 12.5% on amount exceeding exemption */
+      LTCG_112A: 12.5,
+      /** LTCG u/s 112A exemption threshold */
+      LTCG_112A_EXEMPTION: 125e3,
+      /** LTCG u/s 112 — 12.5% (without indexation, FY 2025-26 default) */
+      LTCG_112_WITHOUT_INDEXATION: 12.5,
+      /** LTCG u/s 112 — 20% (with indexation, only for pre-23-Jul-2024 assets) */
+      LTCG_112_WITH_INDEXATION: 20,
+      /** Casual Income (Lottery, Crypto u/s 115BBH, Game Shows) — 30% flat */
+      CASUAL_INCOME: 30
+    };
+    HEC_RATE = 4;
+    AGGREGATE_CAPS = {
+      "80C_AGGREGATE": 15e4
+    };
+    ENGINE_VERSION = "1.0.0";
+  }
+});
+
+// node_modules/delayed-stream/lib/delayed_stream.js
+var require_delayed_stream = __commonJS({
+  "node_modules/delayed-stream/lib/delayed_stream.js"(exports2, module2) {
+    var Stream = require("stream").Stream;
+    var util = require("util");
+    module2.exports = DelayedStream;
+    function DelayedStream() {
+      this.source = null;
+      this.dataSize = 0;
+      this.maxDataSize = 1024 * 1024;
+      this.pauseStream = true;
+      this._maxDataSizeExceeded = false;
+      this._released = false;
+      this._bufferedEvents = [];
+    }
+    util.inherits(DelayedStream, Stream);
+    DelayedStream.create = function(source, options) {
+      var delayedStream = new this();
+      options = options || {};
+      for (var option in options) {
+        delayedStream[option] = options[option];
+      }
+      delayedStream.source = source;
+      var realEmit = source.emit;
+      source.emit = function() {
+        delayedStream._handleEmit(arguments);
+        return realEmit.apply(source, arguments);
+      };
+      source.on("error", function() {
+      });
+      if (delayedStream.pauseStream) {
+        source.pause();
+      }
+      return delayedStream;
+    };
+    Object.defineProperty(DelayedStream.prototype, "readable", {
+      configurable: true,
+      enumerable: true,
+      get: function() {
+        return this.source.readable;
+      }
+    });
+    DelayedStream.prototype.setEncoding = function() {
+      return this.source.setEncoding.apply(this.source, arguments);
+    };
+    DelayedStream.prototype.resume = function() {
+      if (!this._released) {
+        this.release();
+      }
+      this.source.resume();
+    };
+    DelayedStream.prototype.pause = function() {
+      this.source.pause();
+    };
+    DelayedStream.prototype.release = function() {
+      this._released = true;
+      this._bufferedEvents.forEach(function(args) {
+        this.emit.apply(this, args);
+      }.bind(this));
+      this._bufferedEvents = [];
+    };
+    DelayedStream.prototype.pipe = function() {
+      var r = Stream.prototype.pipe.apply(this, arguments);
+      this.resume();
+      return r;
+    };
+    DelayedStream.prototype._handleEmit = function(args) {
+      if (this._released) {
+        this.emit.apply(this, args);
+        return;
+      }
+      if (args[0] === "data") {
+        this.dataSize += args[1].length;
+        this._checkIfMaxDataSizeExceeded();
+      }
+      this._bufferedEvents.push(args);
+    };
+    DelayedStream.prototype._checkIfMaxDataSizeExceeded = function() {
+      if (this._maxDataSizeExceeded) {
+        return;
+      }
+      if (this.dataSize <= this.maxDataSize) {
+        return;
+      }
+      this._maxDataSizeExceeded = true;
+      var message = "DelayedStream#maxDataSize of " + this.maxDataSize + " bytes exceeded.";
+      this.emit("error", new Error(message));
+    };
+  }
+});
+
+// node_modules/combined-stream/lib/combined_stream.js
+var require_combined_stream = __commonJS({
+  "node_modules/combined-stream/lib/combined_stream.js"(exports2, module2) {
+    var util = require("util");
+    var Stream = require("stream").Stream;
+    var DelayedStream = require_delayed_stream();
+    module2.exports = CombinedStream;
+    function CombinedStream() {
+      this.writable = false;
+      this.readable = true;
+      this.dataSize = 0;
+      this.maxDataSize = 2 * 1024 * 1024;
+      this.pauseStreams = true;
+      this._released = false;
+      this._streams = [];
+      this._currentStream = null;
+      this._insideLoop = false;
+      this._pendingNext = false;
+    }
+    util.inherits(CombinedStream, Stream);
+    CombinedStream.create = function(options) {
+      var combinedStream = new this();
+      options = options || {};
+      for (var option in options) {
+        combinedStream[option] = options[option];
+      }
+      return combinedStream;
+    };
+    CombinedStream.isStreamLike = function(stream) {
+      return typeof stream !== "function" && typeof stream !== "string" && typeof stream !== "boolean" && typeof stream !== "number" && !Buffer.isBuffer(stream);
+    };
+    CombinedStream.prototype.append = function(stream) {
+      var isStreamLike = CombinedStream.isStreamLike(stream);
+      if (isStreamLike) {
+        if (!(stream instanceof DelayedStream)) {
+          var newStream = DelayedStream.create(stream, {
+            maxDataSize: Infinity,
+            pauseStream: this.pauseStreams
+          });
+          stream.on("data", this._checkDataSize.bind(this));
+          stream = newStream;
+        }
+        this._handleErrors(stream);
+        if (this.pauseStreams) {
+          stream.pause();
+        }
+      }
+      this._streams.push(stream);
+      return this;
+    };
+    CombinedStream.prototype.pipe = function(dest, options) {
+      Stream.prototype.pipe.call(this, dest, options);
+      this.resume();
+      return dest;
+    };
+    CombinedStream.prototype._getNext = function() {
+      this._currentStream = null;
+      if (this._insideLoop) {
+        this._pendingNext = true;
+        return;
+      }
+      this._insideLoop = true;
+      try {
+        do {
+          this._pendingNext = false;
+          this._realGetNext();
+        } while (this._pendingNext);
+      } finally {
+        this._insideLoop = false;
+      }
+    };
+    CombinedStream.prototype._realGetNext = function() {
+      var stream = this._streams.shift();
+      if (typeof stream == "undefined") {
+        this.end();
+        return;
+      }
+      if (typeof stream !== "function") {
+        this._pipeNext(stream);
+        return;
+      }
+      var getStream = stream;
+      getStream(function(stream2) {
+        var isStreamLike = CombinedStream.isStreamLike(stream2);
+        if (isStreamLike) {
+          stream2.on("data", this._checkDataSize.bind(this));
+          this._handleErrors(stream2);
+        }
+        this._pipeNext(stream2);
+      }.bind(this));
+    };
+    CombinedStream.prototype._pipeNext = function(stream) {
+      this._currentStream = stream;
+      var isStreamLike = CombinedStream.isStreamLike(stream);
+      if (isStreamLike) {
+        stream.on("end", this._getNext.bind(this));
+        stream.pipe(this, { end: false });
+        return;
+      }
+      var value = stream;
+      this.write(value);
+      this._getNext();
+    };
+    CombinedStream.prototype._handleErrors = function(stream) {
+      var self2 = this;
+      stream.on("error", function(err) {
+        self2._emitError(err);
+      });
+    };
+    CombinedStream.prototype.write = function(data) {
+      this.emit("data", data);
+    };
+    CombinedStream.prototype.pause = function() {
+      if (!this.pauseStreams) {
+        return;
+      }
+      if (this.pauseStreams && this._currentStream && typeof this._currentStream.pause == "function") this._currentStream.pause();
+      this.emit("pause");
+    };
+    CombinedStream.prototype.resume = function() {
+      if (!this._released) {
+        this._released = true;
+        this.writable = true;
+        this._getNext();
+      }
+      if (this.pauseStreams && this._currentStream && typeof this._currentStream.resume == "function") this._currentStream.resume();
+      this.emit("resume");
+    };
+    CombinedStream.prototype.end = function() {
+      this._reset();
+      this.emit("end");
+    };
+    CombinedStream.prototype.destroy = function() {
+      this._reset();
+      this.emit("close");
+    };
+    CombinedStream.prototype._reset = function() {
+      this.writable = false;
+      this._streams = [];
+      this._currentStream = null;
+    };
+    CombinedStream.prototype._checkDataSize = function() {
+      this._updateDataSize();
+      if (this.dataSize <= this.maxDataSize) {
+        return;
+      }
+      var message = "DelayedStream#maxDataSize of " + this.maxDataSize + " bytes exceeded.";
+      this._emitError(new Error(message));
+    };
+    CombinedStream.prototype._updateDataSize = function() {
+      this.dataSize = 0;
+      var self2 = this;
+      this._streams.forEach(function(stream) {
+        if (!stream.dataSize) {
+          return;
+        }
+        self2.dataSize += stream.dataSize;
+      });
+      if (this._currentStream && this._currentStream.dataSize) {
+        this.dataSize += this._currentStream.dataSize;
+      }
+    };
+    CombinedStream.prototype._emitError = function(err) {
+      this._reset();
+      this.emit("error", err);
+    };
+  }
+});
+
+// node_modules/asynckit/lib/defer.js
+var require_defer = __commonJS({
+  "node_modules/asynckit/lib/defer.js"(exports2, module2) {
+    module2.exports = defer;
+    function defer(fn) {
+      var nextTick = typeof setImmediate == "function" ? setImmediate : typeof process == "object" && typeof process.nextTick == "function" ? process.nextTick : null;
+      if (nextTick) {
+        nextTick(fn);
+      } else {
+        setTimeout(fn, 0);
+      }
+    }
+  }
+});
+
+// node_modules/asynckit/lib/async.js
+var require_async = __commonJS({
+  "node_modules/asynckit/lib/async.js"(exports2, module2) {
+    var defer = require_defer();
+    module2.exports = async;
+    function async(callback) {
+      var isAsync = false;
+      defer(function() {
+        isAsync = true;
+      });
+      return function async_callback(err, result) {
+        if (isAsync) {
+          callback(err, result);
+        } else {
+          defer(function nextTick_callback() {
+            callback(err, result);
+          });
+        }
+      };
+    }
+  }
+});
+
+// node_modules/asynckit/lib/abort.js
+var require_abort = __commonJS({
+  "node_modules/asynckit/lib/abort.js"(exports2, module2) {
+    module2.exports = abort;
+    function abort(state) {
+      Object.keys(state.jobs).forEach(clean.bind(state));
+      state.jobs = {};
+    }
+    function clean(key) {
+      if (typeof this.jobs[key] == "function") {
+        this.jobs[key]();
+      }
+    }
+  }
+});
+
+// node_modules/asynckit/lib/iterate.js
+var require_iterate = __commonJS({
+  "node_modules/asynckit/lib/iterate.js"(exports2, module2) {
+    var async = require_async();
+    var abort = require_abort();
+    module2.exports = iterate;
+    function iterate(list, iterator, state, callback) {
+      var key = state["keyedList"] ? state["keyedList"][state.index] : state.index;
+      state.jobs[key] = runJob(iterator, key, list[key], function(error, output) {
+        if (!(key in state.jobs)) {
+          return;
+        }
+        delete state.jobs[key];
+        if (error) {
+          abort(state);
+        } else {
+          state.results[key] = output;
+        }
+        callback(error, state.results);
+      });
+    }
+    function runJob(iterator, key, item, callback) {
+      var aborter;
+      if (iterator.length == 2) {
+        aborter = iterator(item, async(callback));
+      } else {
+        aborter = iterator(item, key, async(callback));
+      }
+      return aborter;
+    }
+  }
+});
+
+// node_modules/asynckit/lib/state.js
+var require_state = __commonJS({
+  "node_modules/asynckit/lib/state.js"(exports2, module2) {
+    module2.exports = state;
+    function state(list, sortMethod) {
+      var isNamedList = !Array.isArray(list), initState = {
+        index: 0,
+        keyedList: isNamedList || sortMethod ? Object.keys(list) : null,
+        jobs: {},
+        results: isNamedList ? {} : [],
+        size: isNamedList ? Object.keys(list).length : list.length
+      };
+      if (sortMethod) {
+        initState.keyedList.sort(isNamedList ? sortMethod : function(a, b) {
+          return sortMethod(list[a], list[b]);
+        });
+      }
+      return initState;
+    }
+  }
+});
+
+// node_modules/asynckit/lib/terminator.js
+var require_terminator = __commonJS({
+  "node_modules/asynckit/lib/terminator.js"(exports2, module2) {
+    var abort = require_abort();
+    var async = require_async();
+    module2.exports = terminator;
+    function terminator(callback) {
+      if (!Object.keys(this.jobs).length) {
+        return;
+      }
+      this.index = this.size;
+      abort(this);
+      async(callback)(null, this.results);
+    }
+  }
+});
+
+// node_modules/asynckit/parallel.js
+var require_parallel = __commonJS({
+  "node_modules/asynckit/parallel.js"(exports2, module2) {
+    var iterate = require_iterate();
+    var initState = require_state();
+    var terminator = require_terminator();
+    module2.exports = parallel;
+    function parallel(list, iterator, callback) {
+      var state = initState(list);
+      while (state.index < (state["keyedList"] || list).length) {
+        iterate(list, iterator, state, function(error, result) {
+          if (error) {
+            callback(error, result);
+            return;
+          }
+          if (Object.keys(state.jobs).length === 0) {
+            callback(null, state.results);
+            return;
+          }
+        });
+        state.index++;
+      }
+      return terminator.bind(state, callback);
+    }
+  }
+});
+
+// node_modules/asynckit/serialOrdered.js
+var require_serialOrdered = __commonJS({
+  "node_modules/asynckit/serialOrdered.js"(exports2, module2) {
+    var iterate = require_iterate();
+    var initState = require_state();
+    var terminator = require_terminator();
+    module2.exports = serialOrdered;
+    module2.exports.ascending = ascending;
+    module2.exports.descending = descending;
+    function serialOrdered(list, iterator, sortMethod, callback) {
+      var state = initState(list, sortMethod);
+      iterate(list, iterator, state, function iteratorHandler(error, result) {
+        if (error) {
+          callback(error, result);
+          return;
+        }
+        state.index++;
+        if (state.index < (state["keyedList"] || list).length) {
+          iterate(list, iterator, state, iteratorHandler);
+          return;
+        }
+        callback(null, state.results);
+      });
+      return terminator.bind(state, callback);
+    }
+    function ascending(a, b) {
+      return a < b ? -1 : a > b ? 1 : 0;
+    }
+    function descending(a, b) {
+      return -1 * ascending(a, b);
+    }
+  }
+});
+
+// node_modules/asynckit/serial.js
+var require_serial = __commonJS({
+  "node_modules/asynckit/serial.js"(exports2, module2) {
+    var serialOrdered = require_serialOrdered();
+    module2.exports = serial;
+    function serial(list, iterator, callback) {
+      return serialOrdered(list, iterator, null, callback);
+    }
+  }
+});
+
+// node_modules/asynckit/index.js
+var require_asynckit = __commonJS({
+  "node_modules/asynckit/index.js"(exports2, module2) {
+    module2.exports = {
+      parallel: require_parallel(),
+      serial: require_serial(),
+      serialOrdered: require_serialOrdered()
+    };
+  }
+});
+
+// node_modules/es-object-atoms/index.js
+var require_es_object_atoms = __commonJS({
+  "node_modules/es-object-atoms/index.js"(exports2, module2) {
+    "use strict";
+    module2.exports = Object;
+  }
+});
+
+// node_modules/es-errors/index.js
+var require_es_errors = __commonJS({
+  "node_modules/es-errors/index.js"(exports2, module2) {
+    "use strict";
+    module2.exports = Error;
+  }
+});
+
+// node_modules/es-errors/eval.js
+var require_eval = __commonJS({
+  "node_modules/es-errors/eval.js"(exports2, module2) {
+    "use strict";
+    module2.exports = EvalError;
+  }
+});
+
+// node_modules/es-errors/range.js
+var require_range = __commonJS({
+  "node_modules/es-errors/range.js"(exports2, module2) {
+    "use strict";
+    module2.exports = RangeError;
+  }
+});
+
+// node_modules/es-errors/ref.js
+var require_ref = __commonJS({
+  "node_modules/es-errors/ref.js"(exports2, module2) {
+    "use strict";
+    module2.exports = ReferenceError;
+  }
+});
+
+// node_modules/es-errors/syntax.js
+var require_syntax = __commonJS({
+  "node_modules/es-errors/syntax.js"(exports2, module2) {
+    "use strict";
+    module2.exports = SyntaxError;
+  }
+});
+
+// node_modules/es-errors/type.js
+var require_type = __commonJS({
+  "node_modules/es-errors/type.js"(exports2, module2) {
+    "use strict";
+    module2.exports = TypeError;
+  }
+});
+
+// node_modules/es-errors/uri.js
+var require_uri = __commonJS({
+  "node_modules/es-errors/uri.js"(exports2, module2) {
+    "use strict";
+    module2.exports = URIError;
+  }
+});
+
+// node_modules/math-intrinsics/abs.js
+var require_abs = __commonJS({
+  "node_modules/math-intrinsics/abs.js"(exports2, module2) {
+    "use strict";
+    module2.exports = Math.abs;
+  }
+});
+
+// node_modules/math-intrinsics/floor.js
+var require_floor = __commonJS({
+  "node_modules/math-intrinsics/floor.js"(exports2, module2) {
+    "use strict";
+    module2.exports = Math.floor;
+  }
+});
+
+// node_modules/math-intrinsics/max.js
+var require_max = __commonJS({
+  "node_modules/math-intrinsics/max.js"(exports2, module2) {
+    "use strict";
+    module2.exports = Math.max;
+  }
+});
+
+// node_modules/math-intrinsics/min.js
+var require_min = __commonJS({
+  "node_modules/math-intrinsics/min.js"(exports2, module2) {
+    "use strict";
+    module2.exports = Math.min;
+  }
+});
+
+// node_modules/math-intrinsics/pow.js
+var require_pow = __commonJS({
+  "node_modules/math-intrinsics/pow.js"(exports2, module2) {
+    "use strict";
+    module2.exports = Math.pow;
+  }
+});
+
+// node_modules/math-intrinsics/round.js
+var require_round = __commonJS({
+  "node_modules/math-intrinsics/round.js"(exports2, module2) {
+    "use strict";
+    module2.exports = Math.round;
+  }
+});
+
+// node_modules/math-intrinsics/isNaN.js
+var require_isNaN = __commonJS({
+  "node_modules/math-intrinsics/isNaN.js"(exports2, module2) {
+    "use strict";
+    module2.exports = Number.isNaN || function isNaN2(a) {
+      return a !== a;
+    };
+  }
+});
+
+// node_modules/math-intrinsics/sign.js
+var require_sign = __commonJS({
+  "node_modules/math-intrinsics/sign.js"(exports2, module2) {
+    "use strict";
+    var $isNaN = require_isNaN();
+    module2.exports = function sign(number) {
+      if ($isNaN(number) || number === 0) {
+        return number;
+      }
+      return number < 0 ? -1 : 1;
+    };
+  }
+});
+
+// node_modules/gopd/gOPD.js
+var require_gOPD = __commonJS({
+  "node_modules/gopd/gOPD.js"(exports2, module2) {
+    "use strict";
+    module2.exports = Object.getOwnPropertyDescriptor;
+  }
+});
+
+// node_modules/gopd/index.js
+var require_gopd = __commonJS({
+  "node_modules/gopd/index.js"(exports2, module2) {
+    "use strict";
+    var $gOPD = require_gOPD();
+    if ($gOPD) {
+      try {
+        $gOPD([], "length");
+      } catch (e) {
+        $gOPD = null;
+      }
+    }
+    module2.exports = $gOPD;
+  }
+});
+
+// node_modules/es-define-property/index.js
+var require_es_define_property = __commonJS({
+  "node_modules/es-define-property/index.js"(exports2, module2) {
+    "use strict";
+    var $defineProperty = Object.defineProperty || false;
+    if ($defineProperty) {
+      try {
+        $defineProperty({}, "a", { value: 1 });
+      } catch (e) {
+        $defineProperty = false;
+      }
+    }
+    module2.exports = $defineProperty;
+  }
+});
+
+// node_modules/has-symbols/shams.js
+var require_shams = __commonJS({
+  "node_modules/has-symbols/shams.js"(exports2, module2) {
+    "use strict";
+    module2.exports = function hasSymbols() {
+      if (typeof Symbol !== "function" || typeof Object.getOwnPropertySymbols !== "function") {
+        return false;
+      }
+      if (typeof Symbol.iterator === "symbol") {
+        return true;
+      }
+      var obj = {};
+      var sym = /* @__PURE__ */ Symbol("test");
+      var symObj = Object(sym);
+      if (typeof sym === "string") {
+        return false;
+      }
+      if (Object.prototype.toString.call(sym) !== "[object Symbol]") {
+        return false;
+      }
+      if (Object.prototype.toString.call(symObj) !== "[object Symbol]") {
+        return false;
+      }
+      var symVal = 42;
+      obj[sym] = symVal;
+      for (var _ in obj) {
+        return false;
+      }
+      if (typeof Object.keys === "function" && Object.keys(obj).length !== 0) {
+        return false;
+      }
+      if (typeof Object.getOwnPropertyNames === "function" && Object.getOwnPropertyNames(obj).length !== 0) {
+        return false;
+      }
+      var syms = Object.getOwnPropertySymbols(obj);
+      if (syms.length !== 1 || syms[0] !== sym) {
+        return false;
+      }
+      if (!Object.prototype.propertyIsEnumerable.call(obj, sym)) {
+        return false;
+      }
+      if (typeof Object.getOwnPropertyDescriptor === "function") {
+        var descriptor = (
+          /** @type {PropertyDescriptor} */
+          Object.getOwnPropertyDescriptor(obj, sym)
+        );
+        if (descriptor.value !== symVal || descriptor.enumerable !== true) {
+          return false;
+        }
+      }
+      return true;
+    };
+  }
+});
+
+// node_modules/has-symbols/index.js
+var require_has_symbols = __commonJS({
+  "node_modules/has-symbols/index.js"(exports2, module2) {
+    "use strict";
+    var origSymbol = typeof Symbol !== "undefined" && Symbol;
+    var hasSymbolSham = require_shams();
+    module2.exports = function hasNativeSymbols() {
+      if (typeof origSymbol !== "function") {
+        return false;
+      }
+      if (typeof Symbol !== "function") {
+        return false;
+      }
+      if (typeof origSymbol("foo") !== "symbol") {
+        return false;
+      }
+      if (typeof /* @__PURE__ */ Symbol("bar") !== "symbol") {
+        return false;
+      }
+      return hasSymbolSham();
+    };
+  }
+});
+
+// node_modules/get-proto/Reflect.getPrototypeOf.js
+var require_Reflect_getPrototypeOf = __commonJS({
+  "node_modules/get-proto/Reflect.getPrototypeOf.js"(exports2, module2) {
+    "use strict";
+    module2.exports = typeof Reflect !== "undefined" && Reflect.getPrototypeOf || null;
+  }
+});
+
+// node_modules/get-proto/Object.getPrototypeOf.js
+var require_Object_getPrototypeOf = __commonJS({
+  "node_modules/get-proto/Object.getPrototypeOf.js"(exports2, module2) {
+    "use strict";
+    var $Object = require_es_object_atoms();
+    module2.exports = $Object.getPrototypeOf || null;
+  }
+});
+
+// node_modules/function-bind/implementation.js
+var require_implementation = __commonJS({
+  "node_modules/function-bind/implementation.js"(exports2, module2) {
+    "use strict";
+    var ERROR_MESSAGE = "Function.prototype.bind called on incompatible ";
+    var toStr = Object.prototype.toString;
+    var max = Math.max;
+    var funcType = "[object Function]";
+    var concatty = function concatty2(a, b) {
+      var arr = [];
+      for (var i = 0; i < a.length; i += 1) {
+        arr[i] = a[i];
+      }
+      for (var j = 0; j < b.length; j += 1) {
+        arr[j + a.length] = b[j];
+      }
+      return arr;
+    };
+    var slicy = function slicy2(arrLike, offset) {
+      var arr = [];
+      for (var i = offset || 0, j = 0; i < arrLike.length; i += 1, j += 1) {
+        arr[j] = arrLike[i];
+      }
+      return arr;
+    };
+    var joiny = function(arr, joiner) {
+      var str = "";
+      for (var i = 0; i < arr.length; i += 1) {
+        str += arr[i];
+        if (i + 1 < arr.length) {
+          str += joiner;
+        }
+      }
+      return str;
+    };
+    module2.exports = function bind(that) {
+      var target = this;
+      if (typeof target !== "function" || toStr.apply(target) !== funcType) {
+        throw new TypeError(ERROR_MESSAGE + target);
+      }
+      var args = slicy(arguments, 1);
+      var bound;
+      var binder = function() {
+        if (this instanceof bound) {
+          var result = target.apply(
+            this,
+            concatty(args, arguments)
+          );
+          if (Object(result) === result) {
+            return result;
+          }
+          return this;
+        }
+        return target.apply(
+          that,
+          concatty(args, arguments)
+        );
+      };
+      var boundLength = max(0, target.length - args.length);
+      var boundArgs = [];
+      for (var i = 0; i < boundLength; i++) {
+        boundArgs[i] = "$" + i;
+      }
+      bound = Function("binder", "return function (" + joiny(boundArgs, ",") + "){ return binder.apply(this,arguments); }")(binder);
+      if (target.prototype) {
+        var Empty = function Empty2() {
+        };
+        Empty.prototype = target.prototype;
+        bound.prototype = new Empty();
+        Empty.prototype = null;
+      }
+      return bound;
+    };
+  }
+});
+
+// node_modules/function-bind/index.js
+var require_function_bind = __commonJS({
+  "node_modules/function-bind/index.js"(exports2, module2) {
+    "use strict";
+    var implementation = require_implementation();
+    module2.exports = Function.prototype.bind || implementation;
+  }
+});
+
+// node_modules/call-bind-apply-helpers/functionCall.js
+var require_functionCall = __commonJS({
+  "node_modules/call-bind-apply-helpers/functionCall.js"(exports2, module2) {
+    "use strict";
+    module2.exports = Function.prototype.call;
+  }
+});
+
+// node_modules/call-bind-apply-helpers/functionApply.js
+var require_functionApply = __commonJS({
+  "node_modules/call-bind-apply-helpers/functionApply.js"(exports2, module2) {
+    "use strict";
+    module2.exports = Function.prototype.apply;
+  }
+});
+
+// node_modules/call-bind-apply-helpers/reflectApply.js
+var require_reflectApply = __commonJS({
+  "node_modules/call-bind-apply-helpers/reflectApply.js"(exports2, module2) {
+    "use strict";
+    module2.exports = typeof Reflect !== "undefined" && Reflect && Reflect.apply;
+  }
+});
+
+// node_modules/call-bind-apply-helpers/actualApply.js
+var require_actualApply = __commonJS({
+  "node_modules/call-bind-apply-helpers/actualApply.js"(exports2, module2) {
+    "use strict";
+    var bind = require_function_bind();
+    var $apply = require_functionApply();
+    var $call = require_functionCall();
+    var $reflectApply = require_reflectApply();
+    module2.exports = $reflectApply || bind.call($call, $apply);
+  }
+});
+
+// node_modules/call-bind-apply-helpers/index.js
+var require_call_bind_apply_helpers = __commonJS({
+  "node_modules/call-bind-apply-helpers/index.js"(exports2, module2) {
+    "use strict";
+    var bind = require_function_bind();
+    var $TypeError = require_type();
+    var $call = require_functionCall();
+    var $actualApply = require_actualApply();
+    module2.exports = function callBindBasic(args) {
+      if (args.length < 1 || typeof args[0] !== "function") {
+        throw new $TypeError("a function is required");
+      }
+      return $actualApply(bind, $call, args);
+    };
+  }
+});
+
+// node_modules/dunder-proto/get.js
+var require_get = __commonJS({
+  "node_modules/dunder-proto/get.js"(exports2, module2) {
+    "use strict";
+    var callBind = require_call_bind_apply_helpers();
+    var gOPD = require_gopd();
+    var hasProtoAccessor;
+    try {
+      hasProtoAccessor = /** @type {{ __proto__?: typeof Array.prototype }} */
+      [].__proto__ === Array.prototype;
+    } catch (e) {
+      if (!e || typeof e !== "object" || !("code" in e) || e.code !== "ERR_PROTO_ACCESS") {
+        throw e;
+      }
+    }
+    var desc = !!hasProtoAccessor && gOPD && gOPD(
+      Object.prototype,
+      /** @type {keyof typeof Object.prototype} */
+      "__proto__"
+    );
+    var $Object = Object;
+    var $getPrototypeOf = $Object.getPrototypeOf;
+    module2.exports = desc && typeof desc.get === "function" ? callBind([desc.get]) : typeof $getPrototypeOf === "function" ? (
+      /** @type {import('./get')} */
+      function getDunder(value) {
+        return $getPrototypeOf(value == null ? value : $Object(value));
+      }
+    ) : false;
+  }
+});
+
+// node_modules/get-proto/index.js
+var require_get_proto = __commonJS({
+  "node_modules/get-proto/index.js"(exports2, module2) {
+    "use strict";
+    var reflectGetProto = require_Reflect_getPrototypeOf();
+    var originalGetProto = require_Object_getPrototypeOf();
+    var getDunderProto = require_get();
+    module2.exports = reflectGetProto ? function getProto(O) {
+      return reflectGetProto(O);
+    } : originalGetProto ? function getProto(O) {
+      if (!O || typeof O !== "object" && typeof O !== "function") {
+        throw new TypeError("getProto: not an object");
+      }
+      return originalGetProto(O);
+    } : getDunderProto ? function getProto(O) {
+      return getDunderProto(O);
+    } : null;
+  }
+});
+
+// node_modules/hasown/index.js
+var require_hasown = __commonJS({
+  "node_modules/hasown/index.js"(exports2, module2) {
+    "use strict";
+    var call = Function.prototype.call;
+    var $hasOwn = Object.prototype.hasOwnProperty;
+    var bind = require_function_bind();
+    module2.exports = bind.call(call, $hasOwn);
+  }
+});
+
+// node_modules/get-intrinsic/index.js
+var require_get_intrinsic = __commonJS({
+  "node_modules/get-intrinsic/index.js"(exports2, module2) {
+    "use strict";
+    var undefined2;
+    var $Object = require_es_object_atoms();
+    var $Error = require_es_errors();
+    var $EvalError = require_eval();
+    var $RangeError = require_range();
+    var $ReferenceError = require_ref();
+    var $SyntaxError = require_syntax();
+    var $TypeError = require_type();
+    var $URIError = require_uri();
+    var abs = require_abs();
+    var floor = require_floor();
+    var max = require_max();
+    var min = require_min();
+    var pow = require_pow();
+    var round = require_round();
+    var sign = require_sign();
+    var $Function = Function;
+    var getEvalledConstructor = function(expressionSyntax) {
+      try {
+        return $Function('"use strict"; return (' + expressionSyntax + ").constructor;")();
+      } catch (e) {
+      }
+    };
+    var $gOPD = require_gopd();
+    var $defineProperty = require_es_define_property();
+    var throwTypeError = function() {
+      throw new $TypeError();
+    };
+    var ThrowTypeError = $gOPD ? (function() {
+      try {
+        arguments.callee;
+        return throwTypeError;
+      } catch (calleeThrows) {
+        try {
+          return $gOPD(arguments, "callee").get;
+        } catch (gOPDthrows) {
+          return throwTypeError;
+        }
+      }
+    })() : throwTypeError;
+    var hasSymbols = require_has_symbols()();
+    var getProto = require_get_proto();
+    var $ObjectGPO = require_Object_getPrototypeOf();
+    var $ReflectGPO = require_Reflect_getPrototypeOf();
+    var $apply = require_functionApply();
+    var $call = require_functionCall();
+    var needsEval = {};
+    var TypedArray = typeof Uint8Array === "undefined" || !getProto ? undefined2 : getProto(Uint8Array);
+    var INTRINSICS = {
+      __proto__: null,
+      "%AggregateError%": typeof AggregateError === "undefined" ? undefined2 : AggregateError,
+      "%Array%": Array,
+      "%ArrayBuffer%": typeof ArrayBuffer === "undefined" ? undefined2 : ArrayBuffer,
+      "%ArrayIteratorPrototype%": hasSymbols && getProto ? getProto([][Symbol.iterator]()) : undefined2,
+      "%AsyncFromSyncIteratorPrototype%": undefined2,
+      "%AsyncFunction%": needsEval,
+      "%AsyncGenerator%": needsEval,
+      "%AsyncGeneratorFunction%": needsEval,
+      "%AsyncIteratorPrototype%": needsEval,
+      "%Atomics%": typeof Atomics === "undefined" ? undefined2 : Atomics,
+      "%BigInt%": typeof BigInt === "undefined" ? undefined2 : BigInt,
+      "%BigInt64Array%": typeof BigInt64Array === "undefined" ? undefined2 : BigInt64Array,
+      "%BigUint64Array%": typeof BigUint64Array === "undefined" ? undefined2 : BigUint64Array,
+      "%Boolean%": Boolean,
+      "%DataView%": typeof DataView === "undefined" ? undefined2 : DataView,
+      "%Date%": Date,
+      "%decodeURI%": decodeURI,
+      "%decodeURIComponent%": decodeURIComponent,
+      "%encodeURI%": encodeURI,
+      "%encodeURIComponent%": encodeURIComponent,
+      "%Error%": $Error,
+      "%eval%": eval,
+      // eslint-disable-line no-eval
+      "%EvalError%": $EvalError,
+      "%Float16Array%": typeof Float16Array === "undefined" ? undefined2 : Float16Array,
+      "%Float32Array%": typeof Float32Array === "undefined" ? undefined2 : Float32Array,
+      "%Float64Array%": typeof Float64Array === "undefined" ? undefined2 : Float64Array,
+      "%FinalizationRegistry%": typeof FinalizationRegistry === "undefined" ? undefined2 : FinalizationRegistry,
+      "%Function%": $Function,
+      "%GeneratorFunction%": needsEval,
+      "%Int8Array%": typeof Int8Array === "undefined" ? undefined2 : Int8Array,
+      "%Int16Array%": typeof Int16Array === "undefined" ? undefined2 : Int16Array,
+      "%Int32Array%": typeof Int32Array === "undefined" ? undefined2 : Int32Array,
+      "%isFinite%": isFinite,
+      "%isNaN%": isNaN,
+      "%IteratorPrototype%": hasSymbols && getProto ? getProto(getProto([][Symbol.iterator]())) : undefined2,
+      "%JSON%": typeof JSON === "object" ? JSON : undefined2,
+      "%Map%": typeof Map === "undefined" ? undefined2 : Map,
+      "%MapIteratorPrototype%": typeof Map === "undefined" || !hasSymbols || !getProto ? undefined2 : getProto((/* @__PURE__ */ new Map())[Symbol.iterator]()),
+      "%Math%": Math,
+      "%Number%": Number,
+      "%Object%": $Object,
+      "%Object.getOwnPropertyDescriptor%": $gOPD,
+      "%parseFloat%": parseFloat,
+      "%parseInt%": parseInt,
+      "%Promise%": typeof Promise === "undefined" ? undefined2 : Promise,
+      "%Proxy%": typeof Proxy === "undefined" ? undefined2 : Proxy,
+      "%RangeError%": $RangeError,
+      "%ReferenceError%": $ReferenceError,
+      "%Reflect%": typeof Reflect === "undefined" ? undefined2 : Reflect,
+      "%RegExp%": RegExp,
+      "%Set%": typeof Set === "undefined" ? undefined2 : Set,
+      "%SetIteratorPrototype%": typeof Set === "undefined" || !hasSymbols || !getProto ? undefined2 : getProto((/* @__PURE__ */ new Set())[Symbol.iterator]()),
+      "%SharedArrayBuffer%": typeof SharedArrayBuffer === "undefined" ? undefined2 : SharedArrayBuffer,
+      "%String%": String,
+      "%StringIteratorPrototype%": hasSymbols && getProto ? getProto(""[Symbol.iterator]()) : undefined2,
+      "%Symbol%": hasSymbols ? Symbol : undefined2,
+      "%SyntaxError%": $SyntaxError,
+      "%ThrowTypeError%": ThrowTypeError,
+      "%TypedArray%": TypedArray,
+      "%TypeError%": $TypeError,
+      "%Uint8Array%": typeof Uint8Array === "undefined" ? undefined2 : Uint8Array,
+      "%Uint8ClampedArray%": typeof Uint8ClampedArray === "undefined" ? undefined2 : Uint8ClampedArray,
+      "%Uint16Array%": typeof Uint16Array === "undefined" ? undefined2 : Uint16Array,
+      "%Uint32Array%": typeof Uint32Array === "undefined" ? undefined2 : Uint32Array,
+      "%URIError%": $URIError,
+      "%WeakMap%": typeof WeakMap === "undefined" ? undefined2 : WeakMap,
+      "%WeakRef%": typeof WeakRef === "undefined" ? undefined2 : WeakRef,
+      "%WeakSet%": typeof WeakSet === "undefined" ? undefined2 : WeakSet,
+      "%Function.prototype.call%": $call,
+      "%Function.prototype.apply%": $apply,
+      "%Object.defineProperty%": $defineProperty,
+      "%Object.getPrototypeOf%": $ObjectGPO,
+      "%Math.abs%": abs,
+      "%Math.floor%": floor,
+      "%Math.max%": max,
+      "%Math.min%": min,
+      "%Math.pow%": pow,
+      "%Math.round%": round,
+      "%Math.sign%": sign,
+      "%Reflect.getPrototypeOf%": $ReflectGPO
+    };
+    if (getProto) {
+      try {
+        null.error;
+      } catch (e) {
+        errorProto = getProto(getProto(e));
+        INTRINSICS["%Error.prototype%"] = errorProto;
+      }
+    }
+    var errorProto;
+    var doEval = function doEval2(name) {
+      var value;
+      if (name === "%AsyncFunction%") {
+        value = getEvalledConstructor("async function () {}");
+      } else if (name === "%GeneratorFunction%") {
+        value = getEvalledConstructor("function* () {}");
+      } else if (name === "%AsyncGeneratorFunction%") {
+        value = getEvalledConstructor("async function* () {}");
+      } else if (name === "%AsyncGenerator%") {
+        var fn = doEval2("%AsyncGeneratorFunction%");
+        if (fn) {
+          value = fn.prototype;
+        }
+      } else if (name === "%AsyncIteratorPrototype%") {
+        var gen = doEval2("%AsyncGenerator%");
+        if (gen && getProto) {
+          value = getProto(gen.prototype);
+        }
+      }
+      INTRINSICS[name] = value;
+      return value;
+    };
+    var LEGACY_ALIASES = {
+      __proto__: null,
+      "%ArrayBufferPrototype%": ["ArrayBuffer", "prototype"],
+      "%ArrayPrototype%": ["Array", "prototype"],
+      "%ArrayProto_entries%": ["Array", "prototype", "entries"],
+      "%ArrayProto_forEach%": ["Array", "prototype", "forEach"],
+      "%ArrayProto_keys%": ["Array", "prototype", "keys"],
+      "%ArrayProto_values%": ["Array", "prototype", "values"],
+      "%AsyncFunctionPrototype%": ["AsyncFunction", "prototype"],
+      "%AsyncGenerator%": ["AsyncGeneratorFunction", "prototype"],
+      "%AsyncGeneratorPrototype%": ["AsyncGeneratorFunction", "prototype", "prototype"],
+      "%BooleanPrototype%": ["Boolean", "prototype"],
+      "%DataViewPrototype%": ["DataView", "prototype"],
+      "%DatePrototype%": ["Date", "prototype"],
+      "%ErrorPrototype%": ["Error", "prototype"],
+      "%EvalErrorPrototype%": ["EvalError", "prototype"],
+      "%Float32ArrayPrototype%": ["Float32Array", "prototype"],
+      "%Float64ArrayPrototype%": ["Float64Array", "prototype"],
+      "%FunctionPrototype%": ["Function", "prototype"],
+      "%Generator%": ["GeneratorFunction", "prototype"],
+      "%GeneratorPrototype%": ["GeneratorFunction", "prototype", "prototype"],
+      "%Int8ArrayPrototype%": ["Int8Array", "prototype"],
+      "%Int16ArrayPrototype%": ["Int16Array", "prototype"],
+      "%Int32ArrayPrototype%": ["Int32Array", "prototype"],
+      "%JSONParse%": ["JSON", "parse"],
+      "%JSONStringify%": ["JSON", "stringify"],
+      "%MapPrototype%": ["Map", "prototype"],
+      "%NumberPrototype%": ["Number", "prototype"],
+      "%ObjectPrototype%": ["Object", "prototype"],
+      "%ObjProto_toString%": ["Object", "prototype", "toString"],
+      "%ObjProto_valueOf%": ["Object", "prototype", "valueOf"],
+      "%PromisePrototype%": ["Promise", "prototype"],
+      "%PromiseProto_then%": ["Promise", "prototype", "then"],
+      "%Promise_all%": ["Promise", "all"],
+      "%Promise_reject%": ["Promise", "reject"],
+      "%Promise_resolve%": ["Promise", "resolve"],
+      "%RangeErrorPrototype%": ["RangeError", "prototype"],
+      "%ReferenceErrorPrototype%": ["ReferenceError", "prototype"],
+      "%RegExpPrototype%": ["RegExp", "prototype"],
+      "%SetPrototype%": ["Set", "prototype"],
+      "%SharedArrayBufferPrototype%": ["SharedArrayBuffer", "prototype"],
+      "%StringPrototype%": ["String", "prototype"],
+      "%SymbolPrototype%": ["Symbol", "prototype"],
+      "%SyntaxErrorPrototype%": ["SyntaxError", "prototype"],
+      "%TypedArrayPrototype%": ["TypedArray", "prototype"],
+      "%TypeErrorPrototype%": ["TypeError", "prototype"],
+      "%Uint8ArrayPrototype%": ["Uint8Array", "prototype"],
+      "%Uint8ClampedArrayPrototype%": ["Uint8ClampedArray", "prototype"],
+      "%Uint16ArrayPrototype%": ["Uint16Array", "prototype"],
+      "%Uint32ArrayPrototype%": ["Uint32Array", "prototype"],
+      "%URIErrorPrototype%": ["URIError", "prototype"],
+      "%WeakMapPrototype%": ["WeakMap", "prototype"],
+      "%WeakSetPrototype%": ["WeakSet", "prototype"]
+    };
+    var bind = require_function_bind();
+    var hasOwn = require_hasown();
+    var $concat = bind.call($call, Array.prototype.concat);
+    var $spliceApply = bind.call($apply, Array.prototype.splice);
+    var $replace = bind.call($call, String.prototype.replace);
+    var $strSlice = bind.call($call, String.prototype.slice);
+    var $exec = bind.call($call, RegExp.prototype.exec);
+    var rePropName = /[^%.[\]]+|\[(?:(-?\d+(?:\.\d+)?)|(["'])((?:(?!\2)[^\\]|\\.)*?)\2)\]|(?=(?:\.|\[\])(?:\.|\[\]|%$))/g;
+    var reEscapeChar = /\\(\\)?/g;
+    var stringToPath = function stringToPath2(string) {
+      var first = $strSlice(string, 0, 1);
+      var last = $strSlice(string, -1);
+      if (first === "%" && last !== "%") {
+        throw new $SyntaxError("invalid intrinsic syntax, expected closing `%`");
+      } else if (last === "%" && first !== "%") {
+        throw new $SyntaxError("invalid intrinsic syntax, expected opening `%`");
+      }
+      var result = [];
+      $replace(string, rePropName, function(match, number, quote, subString) {
+        result[result.length] = quote ? $replace(subString, reEscapeChar, "$1") : number || match;
+      });
+      return result;
+    };
+    var getBaseIntrinsic = function getBaseIntrinsic2(name, allowMissing) {
+      var intrinsicName = name;
+      var alias;
+      if (hasOwn(LEGACY_ALIASES, intrinsicName)) {
+        alias = LEGACY_ALIASES[intrinsicName];
+        intrinsicName = "%" + alias[0] + "%";
+      }
+      if (hasOwn(INTRINSICS, intrinsicName)) {
+        var value = INTRINSICS[intrinsicName];
+        if (value === needsEval) {
+          value = doEval(intrinsicName);
+        }
+        if (typeof value === "undefined" && !allowMissing) {
+          throw new $TypeError("intrinsic " + name + " exists, but is not available. Please file an issue!");
+        }
+        return {
+          alias,
+          name: intrinsicName,
+          value
+        };
+      }
+      throw new $SyntaxError("intrinsic " + name + " does not exist!");
+    };
+    module2.exports = function GetIntrinsic(name, allowMissing) {
+      if (typeof name !== "string" || name.length === 0) {
+        throw new $TypeError("intrinsic name must be a non-empty string");
+      }
+      if (arguments.length > 1 && typeof allowMissing !== "boolean") {
+        throw new $TypeError('"allowMissing" argument must be a boolean');
+      }
+      if ($exec(/^%?[^%]*%?$/, name) === null) {
+        throw new $SyntaxError("`%` may not be present anywhere but at the beginning and end of the intrinsic name");
+      }
+      var parts = stringToPath(name);
+      var intrinsicBaseName = parts.length > 0 ? parts[0] : "";
+      var intrinsic = getBaseIntrinsic("%" + intrinsicBaseName + "%", allowMissing);
+      var intrinsicRealName = intrinsic.name;
+      var value = intrinsic.value;
+      var skipFurtherCaching = false;
+      var alias = intrinsic.alias;
+      if (alias) {
+        intrinsicBaseName = alias[0];
+        $spliceApply(parts, $concat([0, 1], alias));
+      }
+      for (var i = 1, isOwn = true; i < parts.length; i += 1) {
+        var part = parts[i];
+        var first = $strSlice(part, 0, 1);
+        var last = $strSlice(part, -1);
+        if ((first === '"' || first === "'" || first === "`" || (last === '"' || last === "'" || last === "`")) && first !== last) {
+          throw new $SyntaxError("property names with quotes must have matching quotes");
+        }
+        if (part === "constructor" || !isOwn) {
+          skipFurtherCaching = true;
+        }
+        intrinsicBaseName += "." + part;
+        intrinsicRealName = "%" + intrinsicBaseName + "%";
+        if (hasOwn(INTRINSICS, intrinsicRealName)) {
+          value = INTRINSICS[intrinsicRealName];
+        } else if (value != null) {
+          if (!(part in value)) {
+            if (!allowMissing) {
+              throw new $TypeError("base intrinsic for " + name + " exists, but the property is not available.");
+            }
+            return void undefined2;
+          }
+          if ($gOPD && i + 1 >= parts.length) {
+            var desc = $gOPD(value, part);
+            isOwn = !!desc;
+            if (isOwn && "get" in desc && !("originalValue" in desc.get)) {
+              value = desc.get;
+            } else {
+              value = value[part];
+            }
+          } else {
+            isOwn = hasOwn(value, part);
+            value = value[part];
+          }
+          if (isOwn && !skipFurtherCaching) {
+            INTRINSICS[intrinsicRealName] = value;
+          }
+        }
+      }
+      return value;
+    };
+  }
+});
+
+// node_modules/has-tostringtag/shams.js
+var require_shams2 = __commonJS({
+  "node_modules/has-tostringtag/shams.js"(exports2, module2) {
+    "use strict";
+    var hasSymbols = require_shams();
+    module2.exports = function hasToStringTagShams() {
+      return hasSymbols() && !!Symbol.toStringTag;
+    };
+  }
+});
+
+// node_modules/es-set-tostringtag/index.js
+var require_es_set_tostringtag = __commonJS({
+  "node_modules/es-set-tostringtag/index.js"(exports2, module2) {
+    "use strict";
+    var GetIntrinsic = require_get_intrinsic();
+    var $defineProperty = GetIntrinsic("%Object.defineProperty%", true);
+    var hasToStringTag = require_shams2()();
+    var hasOwn = require_hasown();
+    var $TypeError = require_type();
+    var toStringTag = hasToStringTag ? Symbol.toStringTag : null;
+    module2.exports = function setToStringTag(object, value) {
+      var overrideIfSet = arguments.length > 2 && !!arguments[2] && arguments[2].force;
+      var nonConfigurable = arguments.length > 2 && !!arguments[2] && arguments[2].nonConfigurable;
+      if (typeof overrideIfSet !== "undefined" && typeof overrideIfSet !== "boolean" || typeof nonConfigurable !== "undefined" && typeof nonConfigurable !== "boolean") {
+        throw new $TypeError("if provided, the `overrideIfSet` and `nonConfigurable` options must be booleans");
+      }
+      if (toStringTag && (overrideIfSet || !hasOwn(object, toStringTag))) {
+        if ($defineProperty) {
+          $defineProperty(object, toStringTag, {
+            configurable: !nonConfigurable,
+            enumerable: false,
+            value,
+            writable: false
+          });
+        } else {
+          object[toStringTag] = value;
+        }
+      }
+    };
+  }
+});
+
+// node_modules/form-data/lib/populate.js
+var require_populate = __commonJS({
+  "node_modules/form-data/lib/populate.js"(exports2, module2) {
+    "use strict";
+    module2.exports = function(dst, src) {
+      Object.keys(src).forEach(function(prop) {
+        dst[prop] = dst[prop] || src[prop];
+      });
+      return dst;
+    };
+  }
+});
+
+// node_modules/form-data/lib/form_data.js
+var require_form_data = __commonJS({
+  "node_modules/form-data/lib/form_data.js"(exports2, module2) {
+    "use strict";
+    var CombinedStream = require_combined_stream();
+    var util = require("util");
+    var path23 = require("path");
+    var http = require("http");
+    var https = require("https");
+    var parseUrl = require("url").parse;
+    var fs22 = require("fs");
+    var Stream = require("stream").Stream;
+    var crypto6 = require("crypto");
+    var mime = require_mime_types();
+    var asynckit = require_asynckit();
+    var setToStringTag = require_es_set_tostringtag();
+    var hasOwn = require_hasown();
+    var populate = require_populate();
+    function escapeHeaderParam(str) {
+      return String(str).replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/"/g, "%22");
+    }
+    function FormData(options) {
+      if (!(this instanceof FormData)) {
+        return new FormData(options);
+      }
+      this._overheadLength = 0;
+      this._valueLength = 0;
+      this._valuesToMeasure = [];
+      CombinedStream.call(this);
+      options = options || {};
+      for (var option in options) {
+        this[option] = options[option];
+      }
+    }
+    util.inherits(FormData, CombinedStream);
+    FormData.LINE_BREAK = "\r\n";
+    FormData.DEFAULT_CONTENT_TYPE = "application/octet-stream";
+    FormData.prototype.append = function(field, value, options) {
+      options = options || {};
+      if (typeof options === "string") {
+        options = { filename: options };
+      }
+      var append = CombinedStream.prototype.append.bind(this);
+      if (typeof value === "number" || value == null) {
+        value = String(value);
+      }
+      if (Array.isArray(value)) {
+        this._error(new Error("Arrays are not supported."));
+        return;
+      }
+      var header = this._multiPartHeader(field, value, options);
+      var footer = this._multiPartFooter();
+      append(header);
+      append(value);
+      append(footer);
+      this._trackLength(header, value, options);
+    };
+    FormData.prototype._trackLength = function(header, value, options) {
+      var valueLength = 0;
+      if (options.knownLength != null) {
+        valueLength += Number(options.knownLength);
+      } else if (Buffer.isBuffer(value)) {
+        valueLength = value.length;
+      } else if (typeof value === "string") {
+        valueLength = Buffer.byteLength(value);
+      }
+      this._valueLength += valueLength;
+      this._overheadLength += Buffer.byteLength(header) + FormData.LINE_BREAK.length;
+      if (!value || !value.path && !(value.readable && hasOwn(value, "httpVersion")) && !(value instanceof Stream)) {
+        return;
+      }
+      if (!options.knownLength) {
+        this._valuesToMeasure.push(value);
+      }
+    };
+    FormData.prototype._lengthRetriever = function(value, callback) {
+      if (hasOwn(value, "fd")) {
+        if (value.end != void 0 && value.end != Infinity && value.start != void 0) {
+          callback(null, value.end + 1 - (value.start ? value.start : 0));
+        } else {
+          fs22.stat(value.path, function(err, stat) {
+            if (err) {
+              callback(err);
+              return;
+            }
+            var fileSize = stat.size - (value.start ? value.start : 0);
+            callback(null, fileSize);
+          });
+        }
+      } else if (hasOwn(value, "httpVersion")) {
+        callback(null, Number(value.headers["content-length"]));
+      } else if (hasOwn(value, "httpModule")) {
+        value.on("response", function(response) {
+          value.pause();
+          callback(null, Number(response.headers["content-length"]));
+        });
+        value.resume();
+      } else {
+        callback("Unknown stream");
+      }
+    };
+    FormData.prototype._multiPartHeader = function(field, value, options) {
+      if (typeof options.header === "string") {
+        return options.header;
+      }
+      var contentDisposition = this._getContentDisposition(value, options);
+      var contentType = this._getContentType(value, options);
+      var contents = "";
+      var headers = {
+        // add custom disposition as third element or keep it two elements if not
+        "Content-Disposition": ["form-data", 'name="' + escapeHeaderParam(field) + '"'].concat(contentDisposition || []),
+        // if no content type. allow it to be empty array
+        "Content-Type": [].concat(contentType || [])
+      };
+      if (typeof options.header === "object") {
+        populate(headers, options.header);
+      }
+      var header;
+      for (var prop in headers) {
+        if (hasOwn(headers, prop)) {
+          header = headers[prop];
+          if (header == null) {
+            continue;
+          }
+          if (!Array.isArray(header)) {
+            header = [header];
+          }
+          if (header.length) {
+            contents += prop + ": " + header.join("; ") + FormData.LINE_BREAK;
+          }
+        }
+      }
+      return "--" + this.getBoundary() + FormData.LINE_BREAK + contents + FormData.LINE_BREAK;
+    };
+    FormData.prototype._getContentDisposition = function(value, options) {
+      var filename;
+      if (typeof options.filepath === "string") {
+        filename = path23.normalize(options.filepath).replace(/\\/g, "/");
+      } else if (options.filename || value && (value.name || value.path)) {
+        filename = path23.basename(options.filename || value && (value.name || value.path));
+      } else if (value && value.readable && hasOwn(value, "httpVersion")) {
+        filename = path23.basename(value.client._httpMessage.path || "");
+      }
+      if (filename) {
+        return 'filename="' + escapeHeaderParam(filename) + '"';
+      }
+    };
+    FormData.prototype._getContentType = function(value, options) {
+      var contentType = options.contentType;
+      if (!contentType && value && value.name) {
+        contentType = mime.lookup(value.name);
+      }
+      if (!contentType && value && value.path) {
+        contentType = mime.lookup(value.path);
+      }
+      if (!contentType && value && value.readable && hasOwn(value, "httpVersion")) {
+        contentType = value.headers["content-type"];
+      }
+      if (!contentType && (options.filepath || options.filename)) {
+        contentType = mime.lookup(options.filepath || options.filename);
+      }
+      if (!contentType && value && typeof value === "object") {
+        contentType = FormData.DEFAULT_CONTENT_TYPE;
+      }
+      return contentType;
+    };
+    FormData.prototype._multiPartFooter = function() {
+      return function(next) {
+        var footer = FormData.LINE_BREAK;
+        var lastPart = this._streams.length === 0;
+        if (lastPart) {
+          footer += this._lastBoundary();
+        }
+        next(footer);
+      }.bind(this);
+    };
+    FormData.prototype._lastBoundary = function() {
+      return "--" + this.getBoundary() + "--" + FormData.LINE_BREAK;
+    };
+    FormData.prototype.getHeaders = function(userHeaders) {
+      var header;
+      var formHeaders = {
+        "content-type": "multipart/form-data; boundary=" + this.getBoundary()
+      };
+      for (header in userHeaders) {
+        if (hasOwn(userHeaders, header)) {
+          formHeaders[header.toLowerCase()] = userHeaders[header];
+        }
+      }
+      return formHeaders;
+    };
+    FormData.prototype.setBoundary = function(boundary) {
+      if (typeof boundary !== "string") {
+        throw new TypeError("FormData boundary must be a string");
+      }
+      this._boundary = boundary;
+    };
+    FormData.prototype.getBoundary = function() {
+      if (!this._boundary) {
+        this._generateBoundary();
+      }
+      return this._boundary;
+    };
+    FormData.prototype.getBuffer = function() {
+      var dataBuffer = new Buffer.alloc(0);
+      var boundary = this.getBoundary();
+      for (var i = 0, len = this._streams.length; i < len; i++) {
+        if (typeof this._streams[i] !== "function") {
+          if (Buffer.isBuffer(this._streams[i])) {
+            dataBuffer = Buffer.concat([dataBuffer, this._streams[i]]);
+          } else {
+            dataBuffer = Buffer.concat([dataBuffer, Buffer.from(this._streams[i])]);
+          }
+          if (typeof this._streams[i] !== "string" || this._streams[i].substring(2, boundary.length + 2) !== boundary) {
+            dataBuffer = Buffer.concat([dataBuffer, Buffer.from(FormData.LINE_BREAK)]);
+          }
+        }
+      }
+      return Buffer.concat([dataBuffer, Buffer.from(this._lastBoundary())]);
+    };
+    FormData.prototype._generateBoundary = function() {
+      this._boundary = "--------------------------" + crypto6.randomBytes(12).toString("hex");
+    };
+    FormData.prototype.getLengthSync = function() {
+      var knownLength = this._overheadLength + this._valueLength;
+      if (this._streams.length) {
+        knownLength += this._lastBoundary().length;
+      }
+      if (!this.hasKnownLength()) {
+        this._error(new Error("Cannot calculate proper length in synchronous way."));
+      }
+      return knownLength;
+    };
+    FormData.prototype.hasKnownLength = function() {
+      var hasKnownLength = true;
+      if (this._valuesToMeasure.length) {
+        hasKnownLength = false;
+      }
+      return hasKnownLength;
+    };
+    FormData.prototype.getLength = function(cb) {
+      var knownLength = this._overheadLength + this._valueLength;
+      if (this._streams.length) {
+        knownLength += this._lastBoundary().length;
+      }
+      if (!this._valuesToMeasure.length) {
+        process.nextTick(cb.bind(this, null, knownLength));
+        return;
+      }
+      asynckit.parallel(this._valuesToMeasure, this._lengthRetriever, function(err, values) {
+        if (err) {
+          cb(err);
+          return;
+        }
+        values.forEach(function(length) {
+          knownLength += length;
+        });
+        cb(null, knownLength);
+      });
+    };
+    FormData.prototype.submit = function(params, cb) {
+      var request;
+      var options;
+      var defaults = { method: "post" };
+      if (typeof params === "string") {
+        params = parseUrl(params);
+        options = populate({
+          port: params.port,
+          path: params.pathname,
+          host: params.hostname,
+          protocol: params.protocol
+        }, defaults);
+      } else {
+        options = populate(params, defaults);
+        if (!options.port) {
+          options.port = options.protocol === "https:" ? 443 : 80;
+        }
+      }
+      options.headers = this.getHeaders(params.headers);
+      if (options.protocol === "https:") {
+        request = https.request(options);
+      } else {
+        request = http.request(options);
+      }
+      this.getLength(function(err, length) {
+        if (err && err !== "Unknown stream") {
+          this._error(err);
+          return;
+        }
+        if (length) {
+          request.setHeader("Content-Length", length);
+        }
+        this.pipe(request);
+        if (cb) {
+          var onResponse;
+          var callback = function(error, responce) {
+            request.removeListener("error", callback);
+            request.removeListener("response", onResponse);
+            return cb.call(this, error, responce);
+          };
+          onResponse = callback.bind(this, null);
+          request.on("error", callback);
+          request.on("response", onResponse);
+        }
+      }.bind(this));
+      return request;
+    };
+    FormData.prototype._error = function(err) {
+      if (!this.error) {
+        this.error = err;
+        this.pause();
+        this.emit("error", err);
+      }
+    };
+    FormData.prototype.toString = function() {
+      return "[object FormData]";
+    };
+    setToStringTag(FormData.prototype, "FormData");
+    module2.exports = FormData;
+  }
+});
+
 // node_modules/process-nextick-args/index.js
 var require_process_nextick_args = __commonJS({
   "node_modules/process-nextick-args/index.js"(exports2, module2) {
@@ -52147,7 +69409,7 @@ var require_nodejsUtils = __commonJS({
 });
 
 // node_modules/immediate/lib/index.js
-var require_lib2 = __commonJS({
+var require_lib3 = __commonJS({
   "node_modules/immediate/lib/index.js"(exports2, module2) {
     "use strict";
     var Mutation = global.MutationObserver || global.WebKitMutationObserver;
@@ -52221,10 +69483,10 @@ var require_lib2 = __commonJS({
 });
 
 // node_modules/lie/lib/index.js
-var require_lib3 = __commonJS({
+var require_lib4 = __commonJS({
   "node_modules/lie/lib/index.js"(exports2, module2) {
     "use strict";
-    var immediate = require_lib2();
+    var immediate = require_lib3();
     function INTERNAL() {
     }
     var handlers = {};
@@ -52498,7 +69760,7 @@ var require_external = __commonJS({
     if (typeof Promise !== "undefined") {
       ES6Promise = Promise;
     } else {
-      ES6Promise = require_lib3();
+      ES6Promise = require_lib4();
     }
     module2.exports = {
       Promise: ES6Promise
@@ -52535,7 +69797,7 @@ var require_setImmediate = __commonJS({
       function clearImmediate(handle) {
         delete tasksByHandle[handle];
       }
-      function run(task) {
+      function run2(task) {
         var callback = task.callback;
         var args = task.args;
         switch (args.length) {
@@ -52564,7 +69826,7 @@ var require_setImmediate = __commonJS({
           if (task) {
             currentlyRunningATask = true;
             try {
-              run(task);
+              run2(task);
             } finally {
               clearImmediate(handle);
               currentlyRunningATask = false;
@@ -53609,7 +70871,7 @@ var require_StreamHelper = __commonJS({
 });
 
 // node_modules/jszip/lib/defaults.js
-var require_defaults = __commonJS({
+var require_defaults2 = __commonJS({
   "node_modules/jszip/lib/defaults.js"(exports2) {
     "use strict";
     exports2.base64 = false;
@@ -53966,7 +71228,7 @@ var require_zipObject = __commonJS({
 });
 
 // node_modules/jszip/node_modules/pako/lib/utils/common.js
-var require_common = __commonJS({
+var require_common2 = __commonJS({
   "node_modules/jszip/node_modules/pako/lib/utils/common.js"(exports2) {
     "use strict";
     var TYPED_OK = typeof Uint8Array !== "undefined" && typeof Uint16Array !== "undefined" && typeof Int32Array !== "undefined";
@@ -54060,7 +71322,7 @@ var require_common = __commonJS({
 var require_trees = __commonJS({
   "node_modules/jszip/node_modules/pako/lib/zlib/trees.js"(exports2) {
     "use strict";
-    var utils2 = require_common();
+    var utils2 = require_common2();
     var Z_FIXED = 4;
     var Z_BINARY = 0;
     var Z_TEXT = 1;
@@ -54779,7 +72041,7 @@ var require_messages = __commonJS({
 var require_deflate = __commonJS({
   "node_modules/jszip/node_modules/pako/lib/zlib/deflate.js"(exports2) {
     "use strict";
-    var utils2 = require_common();
+    var utils2 = require_common2();
     var trees = require_trees();
     var adler32 = require_adler32();
     var crc32 = require_crc322();
@@ -55828,7 +73090,7 @@ var require_deflate = __commonJS({
 var require_strings = __commonJS({
   "node_modules/jszip/node_modules/pako/lib/utils/strings.js"(exports2) {
     "use strict";
-    var utils2 = require_common();
+    var utils2 = require_common2();
     var STR_APPLY_OK = true;
     var STR_APPLY_UIA_OK = true;
     try {
@@ -55993,7 +73255,7 @@ var require_deflate2 = __commonJS({
   "node_modules/jszip/node_modules/pako/lib/deflate.js"(exports2) {
     "use strict";
     var zlib_deflate = require_deflate();
-    var utils2 = require_common();
+    var utils2 = require_common2();
     var strings = require_strings();
     var msg = require_messages();
     var ZStream = require_zstream();
@@ -56382,7 +73644,7 @@ var require_inffast = __commonJS({
 var require_inftrees = __commonJS({
   "node_modules/jszip/node_modules/pako/lib/zlib/inftrees.js"(exports2, module2) {
     "use strict";
-    var utils2 = require_common();
+    var utils2 = require_common2();
     var MAXBITS = 15;
     var ENOUGH_LENS = 852;
     var ENOUGH_DISTS = 592;
@@ -56698,7 +73960,7 @@ var require_inftrees = __commonJS({
 var require_inflate = __commonJS({
   "node_modules/jszip/node_modules/pako/lib/zlib/inflate.js"(exports2) {
     "use strict";
-    var utils2 = require_common();
+    var utils2 = require_common2();
     var adler32 = require_adler32();
     var crc32 = require_crc322();
     var inflate_fast = require_inffast();
@@ -58005,7 +75267,7 @@ var require_inflate2 = __commonJS({
   "node_modules/jszip/node_modules/pako/lib/inflate.js"(exports2) {
     "use strict";
     var zlib_inflate = require_inflate();
-    var utils2 = require_common();
+    var utils2 = require_common2();
     var strings = require_strings();
     var c = require_constants();
     var msg = require_messages();
@@ -58178,7 +75440,7 @@ var require_inflate2 = __commonJS({
 var require_pako = __commonJS({
   "node_modules/jszip/node_modules/pako/index.js"(exports2, module2) {
     "use strict";
-    var assign = require_common().assign;
+    var assign = require_common2().assign;
     var deflate = require_deflate2();
     var inflate = require_inflate2();
     var constants = require_constants();
@@ -58670,7 +75932,7 @@ var require_object = __commonJS({
     var utils2 = require_utils2();
     var GenericWorker = require_GenericWorker();
     var StreamHelper = require_StreamHelper();
-    var defaults = require_defaults();
+    var defaults = require_defaults2();
     var CompressedObject = require_compressedObject();
     var ZipObject = require_zipObject();
     var generate = require_generate();
@@ -59695,7 +76957,7 @@ var require_load = __commonJS({
 });
 
 // node_modules/jszip/lib/index.js
-var require_lib4 = __commonJS({
+var require_lib5 = __commonJS({
   "node_modules/jszip/lib/index.js"(exports2, module2) {
     "use strict";
     function JSZip4() {
@@ -59721,7 +76983,7 @@ var require_lib4 = __commonJS({
     JSZip4.prototype = require_object();
     JSZip4.prototype.loadAsync = require_load();
     JSZip4.support = require_support();
-    JSZip4.defaults = require_defaults();
+    JSZip4.defaults = require_defaults2();
     JSZip4.version = "3.10.1";
     JSZip4.loadAsync = function(content, options) {
       return new JSZip4().loadAsync(content, options);
@@ -74666,6 +91928,8 @@ var init_noticeReconciliation = __esm({
 
 // server.js
 var import_express = __toESM(require("express"), 1);
+var import_multer4 = __toESM(require_multer(), 1);
+var import_bank_statement_parser = __toESM(require_bank_statement_parser(), 1);
 var import_cors = __toESM(require("cors"), 1);
 var import_fs21 = __toESM(require("fs"), 1);
 var import_child_process11 = require("child_process");
@@ -74675,7 +91939,7 @@ var import_url2 = require("url");
 var import_sqlite32 = __toESM(require("sqlite3"), 1);
 var import_bcryptjs = __toESM(require("bcryptjs"), 1);
 var import_jsonwebtoken = __toESM(require("jsonwebtoken"), 1);
-var import_crypto14 = __toESM(require("crypto"), 1);
+var import_crypto15 = __toESM(require("crypto"), 1);
 var import_dns = __toESM(require("dns"), 1);
 
 // tds_routes.js
@@ -75049,10 +92313,10 @@ function setupTdsRoutes(app2, db2, authenticateToken2 = null) {
           });
         }
         const build = (node) => {
-          const children = [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name)).map(build);
+          const children2 = [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name)).map(build);
           const explicit = explicitByKey.get(node.key) || null;
           const inherited = explicit ? null : findInheritedSection([...node.path].reverse(), rows);
-          const ledgerCount = node.ledgers.length + children.reduce((s, c) => s + c.ledgerCount, 0);
+          const ledgerCount = node.ledgers.length + children2.reduce((s, c) => s + c.ledgerCount, 0);
           return {
             key: node.key,
             name: node.name,
@@ -75063,7 +92327,7 @@ function setupTdsRoutes(app2, db2, authenticateToken2 = null) {
             effectiveSectionCode: explicit ? explicit.mapped_section_code : inherited ? inherited.sectionCode : null,
             inheritedFromPath: !explicit && inherited ? inherited.mappingPath : null,
             ledgerCount,
-            children,
+            children: children2,
             ledgers: node.ledgers.sort((a, b) => a.ledgerName.localeCompare(b.ledgerName))
           };
         };
@@ -77287,7 +94551,7 @@ var import_path7 = __toESM(require("path"), 1);
 var import_os3 = __toESM(require("os"), 1);
 var import_child_process2 = require("child_process");
 var XLSX = __toESM(require_xlsx(), 1);
-var import_jszip = __toESM(require_lib4(), 1);
+var import_jszip = __toESM(require_lib5(), 1);
 var import_exceljs = __toESM(require("exceljs"), 1);
 var import_nodemailer = __toESM(require("nodemailer"), 1);
 
@@ -81430,7 +98694,174 @@ var import_os6 = __toESM(require("os"), 1);
 var import_child_process5 = require("child_process");
 
 // gstr2b/db.js
+var import_crypto6 = require("crypto");
+
+// gstr2b/storage.js
 var import_crypto5 = require("crypto");
+var MONTH_NUMBER = {
+  january: 1,
+  february: 2,
+  march: 3,
+  april: 4,
+  may: 5,
+  june: 6,
+  july: 7,
+  august: 8,
+  september: 9,
+  october: 10,
+  november: 11,
+  december: 12,
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12
+};
+function periodKeyOf(input) {
+  const s = String(input || "").trim();
+  if (!s) return null;
+  let m = s.match(/^(\d{2})(\d{4})$/);
+  if (m) return validKey(Number(m[2]), Number(m[1]));
+  m = s.match(/^(\d{4})[-/](\d{1,2})$/);
+  if (m) return validKey(Number(m[1]), Number(m[2]));
+  m = s.match(/^([A-Za-z]+)[\s,']*(\d{4}|\d{2})$/);
+  if (m) {
+    const month = MONTH_NUMBER[m[1].toLowerCase()];
+    const year = m[2].length === 2 ? 2e3 + Number(m[2]) : Number(m[2]);
+    return month ? validKey(year, month) : null;
+  }
+  return null;
+}
+function validKey(year, month) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return null;
+  return `${year}${String(month).padStart(2, "0")}`;
+}
+function roundPaise(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100) / 100;
+}
+var run = (db2, sql, params = []) => new Promise((resolve, reject) => {
+  db2.run(sql, params, function(err) {
+    if (err) reject(err);
+    else resolve(this);
+  });
+});
+var get = (db2, sql, params = []) => new Promise((resolve, reject) => {
+  db2.get(sql, params, (err, row) => {
+    if (err) reject(err);
+    else resolve(row);
+  });
+});
+async function ensureStorageTables(db2) {
+  await run(db2, `CREATE TABLE IF NOT EXISTS gstr2b_raw_payloads (
+        id TEXT PRIMARY KEY,
+        client_gstin TEXT NOT NULL,
+        period_key TEXT NOT NULL,
+        return_period TEXT,
+        form_type TEXT NOT NULL,
+        source TEXT,
+        content_type TEXT,
+        content_sha256 TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        UNIQUE(client_gstin, form_type, period_key, content_sha256)
+    )`);
+  await run(db2, `CREATE TABLE IF NOT EXISTS portal_download_log (
+        id TEXT PRIMARY KEY,
+        client_gstin TEXT,
+        form_type TEXT,
+        period_key TEXT,
+        action TEXT NOT NULL,
+        status TEXT NOT NULL,
+        message TEXT,
+        created_at INTEGER NOT NULL
+    )`);
+  await run(db2, `CREATE INDEX IF NOT EXISTS idx_portal_download_log_lookup ON portal_download_log(client_gstin, form_type, period_key)`);
+  await run(db2, `CREATE TABLE IF NOT EXISTS gstr3b_portal_summary (
+        id TEXT PRIMARY KEY,
+        client_gstin TEXT NOT NULL,
+        fy TEXT,
+        period_key TEXT NOT NULL,
+        status TEXT,
+        summary_json TEXT,
+        tax_payable_json TEXT,
+        fetched_at INTEGER NOT NULL,
+        UNIQUE(client_gstin, period_key)
+    )`);
+}
+async function saveRawPayload(db2, { gstin, formType, period, source = "UNKNOWN", contentType = "application/json", payload }) {
+  const periodKey = periodKeyOf(period);
+  if (!gstin || !formType || !periodKey || typeof payload !== "string" || payload.length === 0) {
+    throw new Error("saveRawPayload: gstin, formType, a valid period and payload are required");
+  }
+  const sha256 = (0, import_crypto5.createHash)("sha256").update(payload, "utf8").digest("hex");
+  const existing = await get(
+    db2,
+    `SELECT id FROM gstr2b_raw_payloads WHERE client_gstin = ? AND form_type = ? AND period_key = ? AND content_sha256 = ?`,
+    [String(gstin).toUpperCase(), formType.toUpperCase(), periodKey, sha256]
+  );
+  if (existing) return { stored: false, duplicate: true, sha256 };
+  await run(
+    db2,
+    `INSERT INTO gstr2b_raw_payloads (id, client_gstin, period_key, return_period, form_type, source, content_type, content_sha256, payload, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [(0, import_crypto5.randomUUID)(), String(gstin).toUpperCase(), periodKey, String(period), formType.toUpperCase(), source, contentType, sha256, payload, Date.now()]
+  );
+  return { stored: true, duplicate: false, sha256 };
+}
+async function logPortalDownload(db2, { gstin = null, formType = null, period = null, action, status, message = null }) {
+  await run(
+    db2,
+    `INSERT INTO portal_download_log (id, client_gstin, form_type, period_key, action, status, message, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      (0, import_crypto5.randomUUID)(),
+      gstin ? String(gstin).toUpperCase() : null,
+      formType ? String(formType).toUpperCase() : null,
+      periodKeyOf(period),
+      String(action),
+      String(status),
+      message,
+      Date.now()
+    ]
+  );
+}
+async function savePortal3bSummary(db2, { gstin, fy = null, period, status = "FETCHED", summary = null, taxPayable = null }) {
+  const periodKey = periodKeyOf(period);
+  if (!gstin || !periodKey) throw new Error("savePortal3bSummary: gstin and a valid period are required");
+  if (summary == null && taxPayable == null) return { stored: false };
+  await run(
+    db2,
+    `INSERT INTO gstr3b_portal_summary (id, client_gstin, fy, period_key, status, summary_json, tax_payable_json, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(client_gstin, period_key) DO UPDATE SET
+            fy = COALESCE(excluded.fy, gstr3b_portal_summary.fy),
+            status = excluded.status,
+            summary_json = COALESCE(excluded.summary_json, gstr3b_portal_summary.summary_json),
+            tax_payable_json = COALESCE(excluded.tax_payable_json, gstr3b_portal_summary.tax_payable_json),
+            fetched_at = excluded.fetched_at`,
+    [
+      (0, import_crypto5.randomUUID)(),
+      String(gstin).toUpperCase(),
+      fy,
+      periodKey,
+      status,
+      summary == null ? null : JSON.stringify(summary),
+      taxPayable == null ? null : JSON.stringify(taxPayable),
+      Date.now()
+    ]
+  );
+  return { stored: true };
+}
+
+// gstr2b/db.js
 var CANONICAL_MONTH_NAMES = [
   "January",
   "February",
@@ -81677,6 +99108,18 @@ function initGstr2bDatabase(db2) {
       db2.run(`ALTER TABLE gstr2b_batches ADD COLUMN ${colDef}`, () => {
       });
     };
+    db2.run(`ALTER TABLE gstr2b_invoices ADD COLUMN orig_inum TEXT`, () => {
+    });
+    db2.run(`ALTER TABLE gstr2b_invoices ADD COLUMN orig_idt TEXT`, () => {
+    });
+    db2.run(`ALTER TABLE gstr2b_invoices ADD COLUMN period_key TEXT`, () => {
+    });
+    db2.run(`ALTER TABLE gstr2b_invoices ADD COLUMN irn TEXT`, () => {
+    });
+    db2.run(`ALTER TABLE gstr2b_invoices ADD COLUMN irn_date TEXT`, () => {
+    });
+    db2.run(`ALTER TABLE gstr2b_invoices ADD COLUMN source_type TEXT`, () => {
+    });
     addCol("rcm_igst REAL DEFAULT 0");
     addCol("rcm_cgst REAL DEFAULT 0");
     addCol("rcm_sgst REAL DEFAULT 0");
@@ -81796,7 +99239,7 @@ function recalculate2bBatchMetrics(db2, clientGstin, returnPeriod) {
       const ineligSgst = Math.round((row?.inelig_sgst || 0) * 100) / 100;
       const ineligCess = Math.round((row?.inelig_cess || 0) * 100) / 100;
       const ineligTotal = Math.round((row?.ineligible_total || ineligIgst + ineligCgst + ineligSgst + ineligCess) * 100) / 100;
-      const batchId = (0, import_crypto5.randomUUID)();
+      const batchId = (0, import_crypto6.randomUUID)();
       const now = Date.now();
       db2.get(`SELECT status FROM gstr2b_batches WHERE UPPER(TRIM(client_gstin)) = ? AND return_period = ?`, [normGstin, normPeriod], (bErr, existingBatch) => {
         if (bErr) return reject(bErr);
@@ -82016,8 +99459,8 @@ function bulkSaveGstr2bInvoices(db2, clientGstin, returnPeriod, invoices, excelP
                     ctin, supplier_name, inum, idt, inv_typ,
                     pos, rchrg, itc_available, itc_reason,
                     txval, igst, cgst, sgst, cess,
-                    total_val, source_period, filing_date, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    total_val, source_period, filing_date, orig_inum, orig_idt, irn, irn_date, source_type, period_key, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(client_gstin, return_period, section, ctin, inum, idt) DO UPDATE SET
                     supplier_name = excluded.supplier_name,
                     inv_typ = excluded.inv_typ,
@@ -82032,7 +99475,12 @@ function bulkSaveGstr2bInvoices(db2, clientGstin, returnPeriod, invoices, excelP
                     cess = excluded.cess,
                     total_val = excluded.total_val,
                     source_period = COALESCE(excluded.source_period, gstr2b_invoices.source_period),
-                    filing_date = COALESCE(excluded.filing_date, gstr2b_invoices.filing_date)
+                    filing_date = COALESCE(excluded.filing_date, gstr2b_invoices.filing_date),
+                    orig_inum = excluded.orig_inum,
+                    orig_idt = excluded.orig_idt,
+                    irn = excluded.irn,
+                    irn_date = excluded.irn_date,
+                    source_type = excluded.source_type
             `);
       for (const inv of invoices) {
         if (txError) break;
@@ -82043,11 +99491,11 @@ function bulkSaveGstr2bInvoices(db2, clientGstin, returnPeriod, invoices, excelP
         if (isoMatch) {
           normDate = `${isoMatch[3]}-${isoMatch[2]}-${isoMatch[1]}`;
         }
-        const normInum = String(inv.inum || "").trim().toUpperCase();
+        const normInum = String(inv.inum || "").trim();
         const normCtin = String(inv.ctin || "").trim().toUpperCase();
         const rowPeriod = (inv.return_period ? normalizeReturnPeriod(inv.return_period) : "") || normPeriod || normalizeReturnPeriod("", inv.idt);
         const invKey = `${normGstin}|${rowPeriod}|${normSec}|${normCtin}|${normInum}|${normDate}`.toUpperCase();
-        const id = inv.id || (0, import_crypto5.createHash)("md5").update(invKey).digest("hex");
+        const id = inv.id || (0, import_crypto6.createHash)("md5").update(invKey).digest("hex");
         stmt.run([
           id,
           "BATCH",
@@ -82063,14 +99511,20 @@ function bulkSaveGstr2bInvoices(db2, clientGstin, returnPeriod, invoices, excelP
           inv.rchrg || "N",
           inv.itc_available || "Y",
           inv.itc_reason || null,
-          inv.txval || 0,
-          inv.igst || 0,
-          inv.cgst || 0,
-          inv.sgst || 0,
-          inv.cess || 0,
-          inv.total_val || 0,
+          roundPaise(inv.txval),
+          roundPaise(inv.igst),
+          roundPaise(inv.cgst),
+          roundPaise(inv.sgst),
+          roundPaise(inv.cess),
+          roundPaise(inv.total_val),
           inv.source_period || null,
           inv.filing_date || null,
+          inv.orig_inum || null,
+          inv.orig_idt || null,
+          inv.irn || null,
+          inv.irn_date || null,
+          inv.source_type || null,
+          periodKeyOf(rowPeriod),
           now
         ], (runErr) => {
           if (runErr && !txError) txError = runErr;
@@ -82146,7 +99600,7 @@ function markGstr2bMonthNilSynced(db2, clientGstin, returnPeriod, excelPath = nu
     const normPeriod = normalizeReturnPeriod(returnPeriod) || String(returnPeriod).trim();
     const pf = buildStrictPeriodFilter(normPeriod);
     const now = Date.now();
-    const batchId = (0, import_crypto5.randomUUID)();
+    const batchId = (0, import_crypto6.randomUUID)();
     db2.run(
       `DELETE FROM gstr2b_batches WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause}) AND return_period != ?`,
       [normGstin, ...pf.params, normPeriod],
@@ -82416,7 +99870,7 @@ function bulkSaveItcAllocations(db2, clientGstin, returnPeriod, allocations) {
             `);
       let allocErr = null;
       for (const item of allocations) {
-        const id = item.id || (0, import_crypto5.randomUUID)();
+        const id = item.id || (0, import_crypto6.randomUUID)();
         const invId = item.invoiceId || item.invoice_id || item.id;
         const target = item.targetTable || item.target_table || "4A5";
         const notes = item.notes || "";
@@ -82520,7 +99974,7 @@ function markGstr2bMonthRequested(db2, clientGstin, returnPeriod) {
     const normGstin = String(clientGstin || "").trim().toUpperCase();
     const normPeriod = normalizeReturnPeriod(returnPeriod) || String(returnPeriod || "").trim();
     const now = Date.now();
-    const batchId = (0, import_crypto5.randomUUID)();
+    const batchId = (0, import_crypto6.randomUUID)();
     db2.run(`
             INSERT INTO gstr2b_batches (id, client_gstin, return_period, status, requested_at, created_at, updated_at)
             VALUES (?, ?, ?, 'REQUESTED', ?, ?, ?)
@@ -82537,7 +99991,7 @@ var import_fs8 = __toESM(require("fs"), 1);
 var import_path8 = __toESM(require("path"), 1);
 var import_os4 = __toESM(require("os"), 1);
 var xlsxModule = __toESM(require_xlsx(), 1);
-var import_jszip2 = __toESM(require_lib4(), 1);
+var import_jszip2 = __toESM(require_lib5(), 1);
 var XLSX2 = xlsxModule.default || xlsxModule;
 var cleanStr = (val) => val === void 0 || val === null ? "" : String(val).trim();
 var cleanNum = (val) => {
@@ -82723,6 +100177,50 @@ var parseGstr2bExcelHelper = (filePath, fallbackGstin = "", fallbackPeriod = "")
       }
     }
     if (!detectedPeriod) detectedPeriod = fallbackPeriod;
+    if (sheetName.toUpperCase().includes("B2BA")) {
+      const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+      const normPeriodB2ba = normalizeReturnPeriod(detectedPeriod || fallbackPeriod) || cleanStr(detectedPeriod || fallbackPeriod);
+      for (let r = 0; r < rawRows.length; r++) {
+        const row = rawRows[r] || [];
+        const ctin = cleanStr(row[2]).toUpperCase();
+        if (!GSTIN_RE.test(ctin)) continue;
+        const revisedNo = cleanStr(row[4]);
+        if (!revisedNo) continue;
+        const txval = cleanNum(row[10]);
+        const igst = cleanNum(row[11]);
+        const cgst = cleanNum(row[12]);
+        const sgst = cleanNum(row[13]);
+        const cess = cleanNum(row[14]);
+        const itcRaw = cleanStr(row[23]).toLowerCase();
+        allInvoices.push({
+          section: sheetName.toUpperCase(),
+          return_period: normPeriodB2ba,
+          ctin,
+          supplier_name: cleanStr(row[3]),
+          inum: revisedNo,
+          idt: parseExcelDate(row[6]),
+          inv_typ: cleanStr(row[5]) || "Regular",
+          pos: cleanStr(row[8]),
+          rchrg: cleanStr(row[9]).toLowerCase().startsWith("y") ? "Y" : "N",
+          txval,
+          igst,
+          cgst,
+          sgst,
+          cess,
+          total_val: cleanNum(row[7]) || txval + igst + cgst + sgst + cess,
+          filing_date: parseExcelDate(row[22]),
+          source_period: cleanStr(row[21]),
+          itc_available: itcRaw.startsWith("n") ? "N" : "Y",
+          itc_reason: cleanStr(row[24]),
+          orig_inum: cleanStr(row[0]),
+          orig_idt: parseExcelDate(row[1]),
+          irn: "",
+          irn_date: "",
+          source_type: ""
+        });
+      }
+      continue;
+    }
     let headerRowIdx = -1;
     const colMap = {};
     for (let r = 0; r < Math.min(15, rawRows.length); r++) {
@@ -82753,6 +100251,9 @@ var parseGstr2bExcelHelper = (filePath, fallbackGstin = "", fallbackPeriod = "")
           else if (colMap.filing_date === void 0 && (c.includes("filling date") || c.includes("filing date") || c.includes("gstr-1/iff/gstr-5 filing date") || c.includes("gstr-1") && c.includes("date"))) colMap.filing_date = idx;
           else if (colMap.itc_eligible === void 0 && (c.includes("itc availibility") || c.includes("itc availability") || c.includes("itc eligible"))) colMap.itc_eligible = idx;
           else if (colMap.reason === void 0 && c.includes("reason")) colMap.reason = idx;
+          else if (colMap.source_type === void 0 && c.trim() === "source") colMap.source_type = idx;
+          else if (colMap.irn_date === void 0 && (c.includes("irn date") || c.includes("irn generated"))) colMap.irn_date = idx;
+          else if (colMap.irn === void 0 && c.trim() === "irn") colMap.irn = idx;
         }
         break;
       }
@@ -82793,7 +100294,8 @@ var parseGstr2bExcelHelper = (filePath, fallbackGstin = "", fallbackPeriod = "")
       const itcEligible = isRejected ? "N" : itcRaw.startsWith("n") ? "N" : "Y";
       const reason = cleanStr(row[colMap.reason]);
       allInvoices.push({
-        section: sectionName,
+        // Portal sheet names such as "B2B-CDNR" / "B2B-CDNRA" map to the section codes CDNR / CDNRA
+        section: sectionName.includes("CDNRA") ? "CDNRA" : sectionName.includes("CDNR") ? "CDNR" : sectionName,
         return_period: normalizedPeriod,
         ctin,
         supplier_name: supplierName,
@@ -82811,7 +100313,10 @@ var parseGstr2bExcelHelper = (filePath, fallbackGstin = "", fallbackPeriod = "")
         filing_date: filingDate,
         source_period: sourcePeriod,
         itc_available: itcEligible,
-        itc_reason: reason
+        itc_reason: reason,
+        irn: colMap.irn !== void 0 ? cleanStr(row[colMap.irn]) : "",
+        irn_date: colMap.irn_date !== void 0 ? cleanStr(row[colMap.irn_date]) : "",
+        source_type: colMap.source_type !== void 0 ? cleanStr(row[colMap.source_type]) : ""
       });
     }
   }
@@ -82888,6 +100393,12 @@ var parseGstr2bJsonHelper = (jsonData, fallbackGstin = "", fallbackPeriod = "") 
           cess,
           total_val: cleanNum(inv.val) || txval + igst + cgst + sgst + cess,
           filing_date: inv.supfildt || "",
+          // Amended rows (B2BA) carry the original invoice number/date
+          orig_inum: isAmendment ? cleanStr(inv.oinum) : "",
+          orig_idt: isAmendment ? cleanStr(inv.oidt) : "",
+          irn: cleanStr(inv.irn),
+          irn_date: cleanStr(inv.irngendate),
+          source_type: cleanStr(inv.srctyp),
           source_period: inv.supprd || "",
           itc_available: itcAvl,
           itc_reason: inv.rsn || ""
@@ -82923,6 +100434,9 @@ var parseGstr2bJsonHelper = (jsonData, fallbackGstin = "", fallbackPeriod = "") 
           cess,
           total_val: cleanNum(nt.val) || txval + igst + cgst + sgst + cess,
           filing_date: nt.supfildt || "",
+          // Amended notes (CDNRA) carry the original note number/date
+          orig_inum: isAmendment ? cleanStr(nt.ont_num || nt.ontnum) : "",
+          orig_idt: isAmendment ? cleanStr(nt.ont_dt) : "",
           source_period: nt.supprd || "",
           itc_available: itcAvl,
           itc_reason: nt.rsn || ""
@@ -83062,7 +100576,7 @@ var import_os5 = __toESM(require("os"), 1);
 var import_child_process4 = require("child_process");
 
 // gstr2b/jobs.js
-var import_crypto6 = require("crypto");
+var import_crypto7 = require("crypto");
 var import_child_process3 = require("child_process");
 async function killBrowserWithPidFallback(browser) {
   if (!browser) return;
@@ -83209,7 +100723,7 @@ function createAndRunAutopilotJob({
     cancelAutopilotJob({ jobId: existingJob.jobId, gstin: gstinUpper, reason: "Superseded by new run" }).catch(() => {
     });
   }
-  const jobId = (0, import_crypto6.randomUUID)();
+  const jobId = (0, import_crypto7.randomUUID)();
   const canonicalPeriod = returnPeriod ? normalizeReturnPeriod(returnPeriod) || returnPeriod : `April ${(financialYear || "2026-27").match(/\d{4}/)?.[0] || "2026"}`;
   const now = Date.now();
   const job = {
@@ -84252,6 +101766,32 @@ function generateGstr2bFullYearWorkbook({
 var xlsxModule3 = __toESM(require_xlsx(), 1);
 /*! javascript-obfuscator:disable */
 var XLSX4 = xlsxModule3.default || xlsxModule3;
+var GSTR2B_GENERATION_DAY = 14;
+var MONTH_NUMBERS = {
+  january: 0,
+  february: 1,
+  march: 2,
+  april: 3,
+  may: 4,
+  june: 5,
+  july: 6,
+  august: 7,
+  september: 8,
+  october: 9,
+  november: 10,
+  december: 11
+};
+function gstr2bAvailableFrom(period) {
+  const parts = String(period || "").trim().split(/\s+/);
+  const monthIdx = MONTH_NUMBERS[(parts[0] || "").toLowerCase()];
+  const year = parseInt(parts[1], 10);
+  if (monthIdx === void 0 || !Number.isFinite(year)) return null;
+  return new Date(year, monthIdx + 1, GSTR2B_GENERATION_DAY);
+}
+function isGstr2bAvailable(period, now = /* @__PURE__ */ new Date()) {
+  const from = gstr2bAvailableFrom(period);
+  return !from || now >= from;
+}
 async function runGstr2bAutopilot({
   db: db2,
   gstin,
@@ -84306,6 +101846,19 @@ async function runGstr2bAutopilot({
   console.log(`[GSTR-2B Autopilot] Vault Username: ${portalUser ? portalUser : "(NOT CONFIGURED)"}`);
   console.log(`======================================================
 `);
+  if (!isFullYear && !isGstr2bAvailable(returnPeriod)) {
+    const from = gstr2bAvailableFrom(returnPeriod);
+    const fromTxt = from ? from.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "";
+    console.log(`[GSTR-2B Autopilot] ${returnPeriod} not available yet (portal generates on ${fromTxt}). Skipping.`);
+    return sendOutcome(400, {
+      success: false,
+      status: "NOT_AVAILABLE",
+      gstin: gstinUpper,
+      period: returnPeriod,
+      availableFrom: from ? from.toISOString() : null,
+      error: `GSTR-2B for ${returnPeriod} is not generated on the GST portal yet (available from ${fromTxt}).`
+    });
+  }
   let chromiumModule;
   try {
     chromiumModule = await import("playwright");
@@ -84544,7 +102097,10 @@ async function runGstr2bAutopilot({
           } else if (lower.endsWith(".json")) {
             capturedJsonPath = savePath;
             try {
-              const raw = JSON.parse(import_fs9.default.readFileSync(savePath, "utf8"));
+              const rawText = import_fs9.default.readFileSync(savePath, "utf8");
+              const raw = JSON.parse(rawText);
+              await ensureStorageTables(db2);
+              await saveRawPayload(db2, { gstin: gstinUpper, formType: "GSTR2B", period: activeSyncPeriod, source: "AUTOPILOT_JSON", payload: rawText }).catch((err) => console.error("[GSTR-2B Autopilot] raw payload not stored:", err.message));
               const res2 = parseGstr2bJsonHelper(raw, gstinUpper, activeSyncPeriod);
               if (res2 && Array.isArray(res2.invoices)) {
                 parsedInvoices = res2.invoices;
@@ -84775,7 +102331,7 @@ async function runGstr2bAutopilot({
       }
       return false;
     };
-    const ensureReturnsSearchScreen = async (timeoutMs = 25e3) => {
+    const ensureReturnsSearchScreen2 = async (timeoutMs = 25e3) => {
       const startWait = Date.now();
       while (Date.now() - startWait < timeoutMs) {
         if (page.isClosed()) return false;
@@ -84897,7 +102453,7 @@ async function runGstr2bAutopilot({
       }
       return false;
     };
-    await ensureReturnsSearchScreen(2e4);
+    await ensureReturnsSearchScreen2(2e4);
     const selectPeriodAndSearch = async (curMonth = targetMonth, curFy = targetFy2, stepLabel = "Period Selection") => {
       const monthNames = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
       let effectiveMonth = curMonth;
@@ -84909,12 +102465,12 @@ async function runGstr2bAutopilot({
       }
       console.log(`[GSTR-2B Autopilot] ${effectiveLabel}: Selecting FY=${effectiveFy}, Month=${effectiveMonth}...`);
       await dismissPopups();
-      await ensureReturnsSearchScreen();
+      await ensureReturnsSearchScreen2();
       try {
         await page.waitForSelector("select", { timeout: 8e3 });
       } catch (e) {
         console.log(`[GSTR-2B Autopilot] Select not immediately ready, retrying search screen navigation...`);
-        await ensureReturnsSearchScreen();
+        await ensureReturnsSearchScreen2();
         await page.waitForSelector("select", { timeout: 12e3 });
       }
       await page.waitForTimeout(300);
@@ -85401,6 +102957,18 @@ async function runGstr2bAutopilot({
         }
         await page.waitForTimeout(800);
         await dismissPopups();
+        if (activeGstr2bDownloadPromises.size > 0) {
+          await Promise.race([
+            Promise.all(Array.from(activeGstr2bDownloadPromises)),
+            new Promise((resolve) => setTimeout(resolve, 15e3))
+          ]);
+        }
+        if (parsedInvoices && parsedInvoices.length > 0) {
+          console.log(`[GSTR-2B Autopilot] Portal delivered ${parsedInvoices.length} invoices right after GENERATE for ${currentPeriodStr}. Persisting.`);
+          const genSaveRes = await bulkSaveGstr2bInvoices(db2, gstinUpper, currentPeriodStr, parsedInvoices, capturedExcelPath, capturedJsonPath);
+          await clickBackImmediately();
+          return { count: parsedInvoices.length, status: "SYNCED", excelPath: capturedExcelPath, jsonPath: capturedJsonPath, metrics: genSaveRes.metrics };
+        }
         console.log(`[GSTR-2B Autopilot] Both JSON and Excel generation requested for ${currentPeriodStr} (GSTN ~20 min window). Recording REQUESTED.`);
         await markGstr2bMonthRequested(db2, gstinUpper, currentPeriodStr);
         await updateBanner(`[${currentPeriodStr}] JSON + Excel generation requested (20-min window). Returning to search...`, "#f59e0b");
@@ -85586,7 +103154,11 @@ async function runGstr2bAutopilot({
       ];
       const syncedResults = [];
       let total12mCount = 0;
-      for (let i = 0; i < fyMonths.length; i++) {
+      const lastAvailableIdx = fyMonths.reduce((acc, m, idx) => isGstr2bAvailable(m.period) ? idx : acc, -1);
+      if (lastAvailableIdx < fyMonths.length - 1) {
+        console.log(`[GSTR-2B Full Year] Stopping after ${fyMonths[lastAvailableIdx]?.period || "(none)"}: later months are not generated on the portal yet.`);
+      }
+      for (let i = 0; i <= lastAvailableIdx; i++) {
         if (page.isClosed()) break;
         const mInfo = fyMonths[i];
         console.log(`
@@ -85618,10 +103190,10 @@ async function runGstr2bAutopilot({
           await updateBanner(`\u26A0\uFE0F Month ${i + 1}/12 (${mInfo.month}) failed. Retaining old data & continuing...`, "#f59e0b");
           await page.waitForTimeout(1e3);
         }
-        if (i < fyMonths.length - 1) {
+        if (i < lastAvailableIdx) {
           try {
             await updateBanner(`[Full Year 2B] Preparing for Month ${i + 2}/12: ${fyMonths[i + 1].period}...`, "#3b82f6");
-            await ensureReturnsSearchScreen();
+            await ensureReturnsSearchScreen2();
             await page.waitForTimeout(400);
           } catch (navErr) {
             console.error("[GSTR-2B Full Year] Search screen reset error:", navErr.message);
@@ -85662,7 +103234,8 @@ async function runGstr2bAutopilot({
       }
       const syncedCount = syncedResults.filter((r) => r.status === "SYNCED" || r.status === "NIL_SYNCED").length;
       const hasFailures = syncedResults.some((r) => r.status === "FAILED");
-      const completionBanner = hasFailures ? `\u26A0\uFE0F Full Year Sync: ${syncedCount}/12 months synced (${allInvs.length} invoices). Some months had errors. Closing in 2s...` : `\u2713 SUCCESS: All 12 months synced (${allInvs.length} invoices)! Consolidated Excel generated! Closing in 2s...`;
+      const attemptedCount = syncedResults.length;
+      const completionBanner = hasFailures ? `\u26A0\uFE0F Full Year Sync: ${syncedCount}/${attemptedCount} months synced (${allInvs.length} invoices). Some months had errors. Closing in 2s...` : `\u2713 SUCCESS: All ${attemptedCount} available months synced (${allInvs.length} invoices)! Consolidated Excel generated! Closing in 2s...`;
       const bannerColor = hasFailures ? "#f59e0b" : "#10b981";
       await updateBanner(completionBanner, bannerColor);
       await page.waitForTimeout(2e3);
@@ -85671,7 +103244,7 @@ async function runGstr2bAutopilot({
       if (browserState) browserState.current = null;
       return res.json({
         success: true,
-        message: `${syncedCount}/12 months synced for ${gstinUpper}! Total ${allInvs.length} invoices.`,
+        message: `${syncedCount}/${attemptedCount} available months synced for ${gstinUpper}! Total ${allInvs.length} invoices.`,
         isFullYear: true,
         gstin: gstinUpper,
         financialYear: targetFy2,
@@ -85972,6 +103545,268 @@ async function openPortalLoginHelper({ db: db2, gstin, portal_username, portal_p
   return { success: true, clientName, username: portalUser };
 }
 /*! javascript-obfuscator:enable */
+
+// gstr3b/downloader.js
+var FY_MONTHS = ["April", "May", "June", "July", "August", "September", "October", "November", "December", "January", "February", "March"];
+var RESPONSE_PATTERNS = [
+  { kind: "SUMMARY", re: /\/returns\/auth\/api\/gstr3b\/summary\?/i },
+  { kind: "TAX_PAYABLE", re: /\/returns\/auth\/api\/gstr3b\/taxpayble\?/i }
+];
+function classifyGstr3bResponseUrl(url) {
+  const s = String(url || "");
+  const hit = RESPONSE_PATTERNS.find((p) => p.re.test(s));
+  return hit ? hit.kind : null;
+}
+function normalizeGstr3bSummary(raw) {
+  if (!raw || typeof raw !== "object") return { ok: false, error: "empty portal response" };
+  const status = String(raw.status || "").toUpperCase();
+  if (status === "ERROR" || raw.error) {
+    const msg = typeof raw.error === "string" ? raw.error : raw.error?.message || raw.error?.error_msg || "portal returned an error";
+    return { ok: false, error: msg };
+  }
+  return { ok: true, summary: raw.data ?? raw };
+}
+function monthPeriod(month, financialYear) {
+  const idx = FY_MONTHS.findIndex((m) => m.toLowerCase() === String(month || "").toLowerCase());
+  if (idx < 0) throw new Error(`Unknown month: ${month}`);
+  const startYear = parseInt(String(financialYear || "").match(/\d{4}/)?.[0] || "", 10);
+  if (!startYear) throw new Error(`Invalid financial year: ${financialYear}`);
+  const year = idx <= 8 ? startYear : startYear + 1;
+  return `${FY_MONTHS[idx]} ${year}`;
+}
+function sortFyMonths(months) {
+  const list = Array.isArray(months) ? months : [];
+  const unique = [...new Set(list.map((m) => String(m || "").trim()))];
+  const bad = unique.filter((m) => !FY_MONTHS.some((x) => x.toLowerCase() === m.toLowerCase()));
+  if (bad.length) throw new Error(`Unknown month(s): ${bad.join(", ")}`);
+  return FY_MONTHS.filter((m) => unique.some((u) => u.toLowerCase() === m.toLowerCase()));
+}
+function pickPortalPage(browser) {
+  const pages = browser?.contexts?.()?.[0]?.pages?.() || [];
+  const portal = pages.filter((p) => /gst\.gov\.in/i.test(p.url()));
+  return portal.length ? portal[portal.length - 1] : null;
+}
+var RETURNS_TEXT = /return\s*dashboard|file\s*returns/i;
+async function findReturnsTile(page) {
+  const frames = typeof page.frames === "function" ? page.frames() : [page];
+  for (const frame of frames) {
+    const cands = frame.locator('a, button, [role="button"], [role="link"]').filter({ hasText: RETURNS_TEXT });
+    const n = await cands.count().catch(() => 0);
+    for (let i = 0; i < Math.min(n, 10); i++) {
+      const c = cands.nth(i);
+      if (await c.isVisible({ timeout: 500 }).catch(() => false)) return c;
+    }
+    const byHref = frame.locator('a[href*="returns/auth/dashboard"], a[href*="return.gst.gov.in"]').first();
+    if (await byHref.isVisible({ timeout: 500 }).catch(() => false)) return byHref;
+  }
+  return null;
+}
+async function describeReturnsLinks(page) {
+  const out = [];
+  const frames = typeof page.frames === "function" ? page.frames() : [page];
+  for (const frame of frames) {
+    const items = await frame.locator("a, button").evaluateAll(
+      (els) => els.slice(0, 300).map((e) => `${e.tagName}:${(e.innerText || e.value || "").trim().slice(0, 40)}|${e.getAttribute("href") || ""}`)
+    ).catch(() => []);
+    out.push(...items.filter((s) => /return|file|dashboard/i.test(s)));
+  }
+  return [...new Set(out)].slice(0, 25);
+}
+async function ensureReturnsSearchScreen(page) {
+  let current = page;
+  const selectCount = (p) => p.locator("select").count().catch(() => 0);
+  for (let step = 1; step <= 15; step++) {
+    if (await selectCount(current) >= 2) return current;
+    const tile = await findReturnsTile(current);
+    if (tile) {
+      const ctx = typeof current.context === "function" ? current.context() : null;
+      const before = new Set(ctx ? ctx.pages() : [current]);
+      await tile.click({ force: true }).catch(() => {
+      });
+      await current.waitForTimeout(2e3);
+      if (ctx) {
+        const fresh = ctx.pages().filter((p) => !before.has(p) && /gst\.gov\.in/i.test(p.url()));
+        if (fresh.length) current = fresh[fresh.length - 1];
+      }
+      await current.waitForLoadState("domcontentloaded", { timeout: 1e4 }).catch(() => {
+      });
+      await current.waitForTimeout(1500);
+      continue;
+    }
+    const onWelcome = /services\.gst\.gov\.in\/services\/auth\//i.test(current.url()) && !/dashboard/i.test(current.url());
+    if (onWelcome) {
+      const dash = current.locator('a[href*="services/auth/dashboard"], a:text-is("Dashboard"), button:text-is("Dashboard")').first();
+      if (await dash.isVisible({ timeout: 1e3 }).catch(() => false)) {
+        await dash.click({ force: true }).catch(() => {
+        });
+        await current.waitForLoadState("domcontentloaded", { timeout: 1e4 }).catch(() => {
+        });
+        await current.waitForTimeout(1500);
+        continue;
+      }
+    }
+    await current.waitForTimeout(1e3);
+  }
+  const count = await selectCount(current);
+  if (count < 2) {
+    const links = await describeReturnsLinks(current);
+    const detail = links.length ? ` Links seen on this page: ${links.join(" ; ")}` : " No returns links were visible on this page.";
+    throw new Error(`Returns search screen not reached (page: ${current.url()}, dropdowns: ${count}).${detail}`);
+  }
+  return current;
+}
+async function readSelectOptions(sel) {
+  return sel.locator("option").evaluateAll((os13) => os13.map((o) => ({ text: (o.textContent || "").trim(), value: o.value }))).catch(() => []);
+}
+async function pickVisibleSelect(root, re) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const sels = root.locator("select");
+    const n = await sels.count().catch(() => 0);
+    const found = [];
+    for (let i = 0; i < n; i++) {
+      const s = sels.nth(i);
+      const opts = await readSelectOptions(s);
+      if (!opts.some((o) => re.test(o.text))) continue;
+      const visible = await s.isVisible({ timeout: 300 }).catch(() => false);
+      found.push({ sel: s, opts, visible });
+    }
+    const pick = found.find((f) => f.visible) || found[0];
+    if (pick) return pick;
+    await root.waitForTimeout(1e3);
+  }
+  return null;
+}
+async function describeDropdowns(root) {
+  const sels = root.locator("select");
+  const n = await sels.count().catch(() => 0);
+  const parts = [];
+  for (let i = 0; i < Math.min(n, 10); i++) {
+    const s = sels.nth(i);
+    const visible = await s.isVisible({ timeout: 300 }).catch(() => false);
+    const opts = await readSelectOptions(s);
+    parts.push(`select#${i} visible=${visible} options=[${opts.slice(0, 4).map((o) => o.text).join(" | ")}]`);
+  }
+  const combos = await root.locator('[role="combobox"], [role="listbox"], mat-select, ng-select').count().catch(() => 0);
+  return `${n} <select> element(s): ${parts.join("; ") || "none"}; custom dropdowns: ${combos}`;
+}
+async function navigateToGstr3bSummary(page, { financialYear, month }) {
+  const active = await ensureReturnsSearchScreen(page);
+  const fy = await pickVisibleSelect(active, /\d{4}\s*-\s*\d{2}/);
+  if (!fy) throw new Error(`Financial year dropdown not found on the portal (page: ${active.url()}). ${await describeDropdowns(active)}`);
+  const fyOpt = fy.opts.find((o) => o.text.includes(financialYear));
+  if (!fyOpt) throw new Error(`Financial year ${financialYear} not in the portal list: ${fy.opts.map((o) => o.text).join(", ")}`);
+  await fy.sel.selectOption(fyOpt.value);
+  await active.waitForTimeout(1e3);
+  const idx = FY_MONTHS.findIndex((m2) => m2.toLowerCase() === month.toLowerCase());
+  const quarter = idx <= 2 ? 4 : Math.floor((idx - 3) / 3) + 1;
+  const q = await pickVisibleSelect(active, /quarter\s*\d/i);
+  if (q) {
+    const qOpt = q.opts.find((o) => new RegExp(`quarters*${quarter}\b`, "i").test(o.text));
+    if (qOpt) {
+      await q.sel.selectOption(qOpt.value);
+      await active.waitForTimeout(1e3);
+    }
+  }
+  const monthRe = /^\s*(april|may|june|july|august|september|october|november|december|january|february|march)\b/i;
+  const m = await pickVisibleSelect(active, monthRe);
+  if (!m) throw new Error(`Period dropdown not found on the portal (page: ${active.url()})`);
+  const mOpt = m.opts.find((o) => o.text.toLowerCase().startsWith(month.toLowerCase()));
+  if (!mOpt) throw new Error(`Month ${month} not in the portal period list: ${m.opts.map((o) => o.text).join(", ")}`);
+  await m.sel.selectOption(mOpt.value);
+  await active.waitForTimeout(500);
+  await active.locator('button:has-text("SEARCH"), input[value="SEARCH" i]').first().click({ force: true });
+  await active.waitForTimeout(1500);
+  const card = active.locator("button, a").filter({ hasText: /VIEW\s*GSTR-?3B/i }).first();
+  if (!await card.isVisible({ timeout: 8e3 }).catch(() => false)) {
+    throw new Error(`GSTR-3B 'VIEW GSTR3B' button not found for ${month} (page: ${active.url()}). The month may not have a GSTR-3B card yet.`);
+  }
+  await card.click({ force: true });
+  await active.waitForTimeout(2e3);
+  return active;
+}
+async function clickOnScreenBack(page) {
+  const back = page.locator('button:text-is("BACK"), input[value="BACK" i]').first();
+  if (await back.isVisible({ timeout: 2e3 }).catch(() => false)) {
+    await back.click({ force: true });
+    await page.waitForTimeout(1e3);
+  }
+}
+async function runGstr3bDownload({
+  db: db2,
+  gstin,
+  financialYear,
+  months,
+  page,
+  navigate = navigateToGstr3bSummary,
+  backToSearch = clickOnScreenBack,
+  waitMs = 25e3,
+  onEvent = () => {
+  }
+}) {
+  const gstinUpper = String(gstin || "").trim().toUpperCase();
+  if (!/^[0-9A-Z]{15}$/.test(gstinUpper)) throw new Error("A valid GSTIN is required");
+  if (!page) throw new Error("No portal page: open the portal login first");
+  const orderedMonths = sortFyMonths(months);
+  if (orderedMonths.length === 0) throw new Error("Select at least one month");
+  await ensureStorageTables(db2);
+  const target = typeof page.context === "function" ? page.context() : page;
+  let current = page;
+  const results = [];
+  for (const month of orderedMonths) {
+    const period = monthPeriod(month, financialYear);
+    onEvent({ period, phase: "START" });
+    const captured = {};
+    const onResponse = async (resp) => {
+      const kind = classifyGstr3bResponseUrl(resp.url());
+      if (!kind) return;
+      try {
+        captured[kind] = await resp.json();
+      } catch (e) {
+        captured[kind] = null;
+      }
+    };
+    target.on("response", onResponse);
+    try {
+      const active = await navigate(current, { financialYear, month });
+      if (active) current = active;
+      await waitForCapture(captured, waitMs);
+      const summary = captured.SUMMARY ? normalizeGstr3bSummary(captured.SUMMARY) : { ok: false, error: "summary not received from the portal" };
+      const taxPayable = captured.TAX_PAYABLE ?? null;
+      if (!summary.ok && taxPayable == null) {
+        throw new Error(summary.error || "no GSTR-3B data received");
+      }
+      await savePortal3bSummary(db2, {
+        gstin: gstinUpper,
+        fy: financialYear,
+        period,
+        status: summary.ok ? "FETCHED" : "PARTIAL",
+        summary: summary.ok ? summary.summary : null,
+        taxPayable
+      });
+      const status = summary.ok ? "OK" : "PARTIAL";
+      const message = summary.ok ? "summary and tax payable saved" : `saved tax payable only: ${summary.error}`;
+      await logPortalDownload(db2, { gstin: gstinUpper, formType: "GSTR3B", period, action: "DOWNLOAD", status, message });
+      results.push({ period, status, message });
+    } catch (err) {
+      await logPortalDownload(db2, { gstin: gstinUpper, formType: "GSTR3B", period, action: "DOWNLOAD", status: "ERROR", message: err.message }).catch(() => {
+      });
+      results.push({ period, status: "ERROR", error: err.message });
+    } finally {
+      target.off("response", onResponse);
+      await backToSearch(current).catch(() => {
+      });
+    }
+    onEvent({ period, phase: "END", status: results[results.length - 1].status });
+  }
+  return { gstin: gstinUpper, financialYear, results, ok: results.filter((r) => r.status === "OK").length };
+}
+async function waitForCapture(captured, waitMs) {
+  const started = Date.now();
+  while (Date.now() - started < waitMs) {
+    if (captured.SUMMARY !== void 0 && captured.TAX_PAYABLE !== void 0) return;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
 
 // gstr2b/itcAuditExcel.js
 var xlsxModule4 = __toESM(require_xlsx(), 1);
@@ -86843,13 +104678,32 @@ function setupGstr2bRoutes(app2, db2, authenticateToken2 = (req, res, next) => n
         params: unique
       };
     }
-    db2.serialize(() => {
-      db2.run(`DELETE FROM gstr2b_invoices WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
-      db2.run(`DELETE FROM gstr2b_batches WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params], function(err) {
-        if (err) return res.status(500).json({ success: false, error: err.message });
-        res.json({ success: true, cleared: true, gstin: gstinUpper, period: rawPeriod || month });
+    const runAsync = (sql, params = []) => new Promise((resolve, reject) => {
+      db2.run(sql, params, function(err) {
+        if (err) reject(err);
+        else resolve(this);
       });
     });
+    (async () => {
+      try {
+        await ensureStorageTables(db2);
+        await runAsync("BEGIN IMMEDIATE");
+        try {
+          await runAsync(`DELETE FROM gstr2b_invoices WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
+          await runAsync(`DELETE FROM gstr2b_batches WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
+          await runAsync("COMMIT");
+        } catch (txErr) {
+          await runAsync("ROLLBACK").catch(() => {
+          });
+          throw txErr;
+        }
+        await logPortalDownload(db2, { gstin: gstinUpper, formType: "GSTR2B", period: rawPeriod || month, action: "CLEAR", status: "OK" }).catch(() => {
+        });
+        res.json({ success: true, cleared: true, gstin: gstinUpper, period: rawPeriod || month });
+      } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+      }
+    })();
   });
   app2.post("/api/gstr2b/jobs/start", async (req, res) => {
     const { gstin, returnPeriod, financialYear, isFullYear, onlyPeriods, skipSynced, portal_username, portal_password, portalUsername, portalPassword, forceRestart } = req.body || {};
@@ -87189,8 +105043,20 @@ function setupGstr2bRoutes(app2, db2, authenticateToken2 = (req, res, next) => n
       if (!targetGstin) {
         return res.status(400).json({ success: false, error: "No GSTIN identified in file. Please specify client GSTIN." });
       }
+      await ensureStorageTables(db2);
+      const isJson = lower.endsWith(".json");
+      await saveRawPayload(db2, {
+        gstin: targetGstin,
+        formType: "GSTR2B",
+        period: targetPeriod,
+        source: "UPLOAD_INGEST",
+        contentType: isJson ? "application/json" : "application/octet-stream;base64",
+        payload: isJson ? buffer.toString("utf8") : base64Content
+      }).catch((err) => console.error("[GSTR-2B ingest] raw payload not stored:", err.message));
       const verifyRes = verifyParsedGstr2bPayload(parseResult, targetGstin, targetPeriod);
       if (!verifyRes.valid) {
+        await logPortalDownload(db2, { gstin: targetGstin, formType: "GSTR2B", period: targetPeriod, action: "INGEST", status: "REJECTED", message: verifyRes.error }).catch(() => {
+        });
         return res.status(400).json({ success: false, code: verifyRes.code, error: verifyRes.error });
       }
       const saveRes = await bulkSaveGstr2bInvoices(
@@ -87198,10 +105064,12 @@ function setupGstr2bRoutes(app2, db2, authenticateToken2 = (req, res, next) => n
         targetGstin,
         targetPeriod,
         parseResult.invoices,
-        lower.endsWith(".xlsx") || lower.endsWith(".xls") ? tempPath : null,
-        lower.endsWith(".json") ? tempPath : null,
+        null,
+        null,
         { portalSummary: parseResult.portalSummary }
       );
+      await logPortalDownload(db2, { gstin: targetGstin, formType: "GSTR2B", period: targetPeriod, action: "INGEST", status: "OK", message: `${parseResult.invoices.length} invoices` }).catch(() => {
+      });
       res.json({
         success: true,
         message: `Successfully ingested ${parseResult.invoices.length} invoices for ${targetGstin}!`,
@@ -87284,6 +105152,112 @@ function setupGstr2bRoutes(app2, db2, authenticateToken2 = (req, res, next) => n
       res.json({ success: true, message: "Chrome launched and login details filled!", ...result });
     } catch (err) {
       console.error("[Open Portal Login] Error:", err);
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+  app2.post("/api/gstr3b/download", async (req, res) => {
+    const { gstin, financialYear, months } = req.body || {};
+    if (!gstin || !financialYear || !Array.isArray(months) || months.length === 0) {
+      return res.status(400).json({ success: false, error: "gstin, financialYear and months[] are required" });
+    }
+    const browser = browserState.current;
+    if (!browser) {
+      return res.status(409).json({ success: false, error: "No portal session. Open the portal login first and complete the captcha." });
+    }
+    try {
+      const page = pickPortalPage(browser);
+      if (!page) {
+        return res.status(409).json({ success: false, error: "Portal window not found. Open the portal login again." });
+      }
+      const result = await runGstr3bDownload({ db: db2, gstin, financialYear, months, page });
+      res.json({ success: true, ...result });
+    } catch (err) {
+      res.status(400).json({ success: false, error: err.message });
+    }
+  });
+  const gstr3bRuns = {};
+  const GSTR3B_LOGIN_WAIT_MS = 20 * 60 * 1e3;
+  const isPortalLoggedIn = (page) => {
+    try {
+      return /services\.gst\.gov\.in\/services\/auth\//i.test(page.url());
+    } catch (e) {
+      return false;
+    }
+  };
+  app2.post("/api/gstr3b/login-and-download", async (req, res) => {
+    const { gstin, financialYear, months, portal_username, portal_password, portalUsername, portalPassword } = req.body || {};
+    const gstinUpper = String(gstin || "").trim().toUpperCase();
+    if (!gstinUpper || !financialYear || !Array.isArray(months) || months.length === 0) {
+      return res.status(400).json({ success: false, error: "gstin, financialYear and months[] are required" });
+    }
+    if (gstr3bRuns[gstinUpper] && ["WAITING_LOGIN", "RUNNING"].includes(gstr3bRuns[gstinUpper].status)) {
+      return res.status(409).json({ success: false, error: "A GSTR-3B run is already in progress for this GSTIN" });
+    }
+    try {
+      await openPortalLoginHelper({
+        db: db2,
+        gstin: gstinUpper,
+        portal_username: portal_username || portalUsername,
+        portal_password: portal_password || portalPassword,
+        browserState
+      });
+    } catch (err) {
+      console.error("[GSTR-3B] Open portal login failed:", err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+    const run2 = { gstin: gstinUpper, financialYear, months, status: "WAITING_LOGIN", message: "Complete login and captcha in the portal window.", results: [], startedAt: Date.now() };
+    gstr3bRuns[gstinUpper] = run2;
+    res.json({ success: true, status: run2.status, message: run2.message });
+    (async () => {
+      const deadline = Date.now() + GSTR3B_LOGIN_WAIT_MS;
+      let page = null;
+      while (Date.now() < deadline) {
+        page = browserState.current ? pickPortalPage(browserState.current) : null;
+        if (page && isPortalLoggedIn(page)) break;
+        await new Promise((r) => setTimeout(r, 3e3));
+      }
+      if (!page || !isPortalLoggedIn(page)) {
+        run2.status = "ERROR";
+        run2.message = "Login was not completed within 20 minutes. Press the button again to retry.";
+        return;
+      }
+      try {
+        console.log(`[GSTR-3B] Login detected at ${page.url()}. Downloading: ${months.join(", ")}`);
+        run2.status = "RUNNING";
+        run2.message = "Downloading selected months\u2026";
+        const out = await runGstr3bDownload({ db: db2, gstin: gstinUpper, financialYear, months, page });
+        run2.results = out.results;
+        run2.status = "DONE";
+        run2.message = `${out.ok} of ${out.results.length} month(s) saved`;
+      } catch (err) {
+        console.error("[GSTR-3B] Run failed:", err.message);
+        run2.status = "ERROR";
+        run2.message = err.message;
+      }
+    })();
+  });
+  app2.get("/api/gstr3b/run-status/:gstin", (req, res) => {
+    const run2 = gstr3bRuns[String(req.params.gstin || "").trim().toUpperCase()];
+    if (!run2) return res.json({ success: true, status: "IDLE" });
+    res.json({ success: true, ...run2 });
+  });
+  app2.get("/api/gstr3b/portal-summary/:gstin", async (req, res) => {
+    const gstinUpper = String(req.params.gstin || "").trim().toUpperCase();
+    if (!gstinUpper) return res.status(400).json({ success: false, error: "gstin required" });
+    try {
+      await ensureStorageTables(db2);
+      db2.all(
+        `SELECT period_key, fy, status, fetched_at,
+                        CASE WHEN summary_json IS NULL THEN 0 ELSE 1 END AS has_summary,
+                        CASE WHEN tax_payable_json IS NULL THEN 0 ELSE 1 END AS has_tax_payable
+                   FROM gstr3b_portal_summary WHERE client_gstin = ? ORDER BY period_key`,
+        [gstinUpper],
+        (err, rows) => {
+          if (err) return res.status(500).json({ success: false, error: err.message });
+          res.json({ success: true, gstin: gstinUpper, rows: rows || [] });
+        }
+      );
+    } catch (err) {
       res.status(500).json({ success: false, error: err.message });
     }
   });
@@ -87597,7 +105571,7 @@ var import_os9 = __toESM(require("os"), 1);
 var import_child_process8 = require("child_process");
 
 // gstr1/db.js
-var import_crypto7 = require("crypto");
+var import_crypto8 = require("crypto");
 function initGstr1Database(db2) {
   db2.serialize(() => {
     db2.run(`CREATE TABLE IF NOT EXISTS gstr1_batches (
@@ -87702,7 +105676,7 @@ function bulkSaveGstr1Invoices(db2, clientGstin, returnPeriod, invoices, excelPa
       if (returnPeriod) affectedPeriods.add(returnPeriod);
       for (let idx = 0; idx < invoices.length; idx++) {
         const inv = invoices[idx];
-        const id = (0, import_crypto7.randomUUID)();
+        const id = (0, import_crypto8.randomUUID)();
         const sec = (inv.section || "B2B").toUpperCase();
         const period = inv.return_period || returnPeriod;
         affectedPeriods.add(period);
@@ -87796,7 +105770,7 @@ function recalculateGstr1Batch(db2, clientGstin, returnPeriod, excelPath = null,
         }
         const totalTax = totalIgst + totalCgst + totalSgst + totalCess;
         const now = Date.now();
-        const batchId = (0, import_crypto7.randomUUID)();
+        const batchId = (0, import_crypto8.randomUUID)();
         db2.run(
           `INSERT INTO gstr1_batches (
                     id, client_gstin, return_period, status,
@@ -87877,7 +105851,7 @@ function saveGstr1Summary(db2, clientGstin, returnPeriod, summary) {
 function markGstr1MonthRequested(db2, clientGstin, returnPeriod) {
   return new Promise((resolve) => {
     if (!clientGstin || !returnPeriod) return resolve(false);
-    const id = (0, import_crypto7.randomUUID)();
+    const id = (0, import_crypto8.randomUUID)();
     const now = Date.now();
     db2.run(
       `INSERT INTO gstr1_batches (id, client_gstin, return_period, status, requested_at, created_at, updated_at)
@@ -87894,7 +105868,7 @@ function markGstr1MonthRequested(db2, clientGstin, returnPeriod) {
 function markGstr1MonthSyncedEmpty(db2, clientGstin, returnPeriod, excelPath = null, jsonPath = null) {
   return new Promise((resolve) => {
     if (!clientGstin || !returnPeriod) return resolve(false);
-    const id = (0, import_crypto7.randomUUID)();
+    const id = (0, import_crypto8.randomUUID)();
     const now = Date.now();
     db2.run(
       `INSERT INTO gstr1_batches (
@@ -87921,7 +105895,7 @@ var import_path11 = __toESM(require("path"), 1);
 var import_fs11 = __toESM(require("fs"), 1);
 var import_os7 = __toESM(require("os"), 1);
 var xlsxModule6 = __toESM(require_xlsx(), 1);
-var import_jszip3 = __toESM(require_lib4(), 1);
+var import_jszip3 = __toESM(require_lib5(), 1);
 var XLSX7 = xlsxModule6.default || xlsxModule6;
 var cleanNum2 = (val) => {
   if (val === null || val === void 0 || val === "") return 0;
@@ -88614,7 +106588,7 @@ var import_path12 = __toESM(require("path"), 1);
 var import_fs12 = __toESM(require("fs"), 1);
 var import_os8 = __toESM(require("os"), 1);
 var import_child_process6 = require("child_process");
-var import_crypto8 = require("crypto");
+var import_crypto9 = require("crypto");
 var xlsxModule8 = __toESM(require_xlsx(), 1);
 
 // gstr1/fullYearExcel.js
@@ -90298,7 +108272,7 @@ async function runGstr1Autopilot({
       }
       return false;
     };
-    const ensureReturnsSearchScreen = async (timeoutMs = 25e3) => {
+    const ensureReturnsSearchScreen2 = async (timeoutMs = 25e3) => {
       const startWait = Date.now();
       while (Date.now() - startWait < timeoutMs) {
         if (page.isClosed()) return false;
@@ -90373,7 +108347,7 @@ async function runGstr1Autopilot({
       }
       return false;
     };
-    await ensureReturnsSearchScreen(2e4);
+    await ensureReturnsSearchScreen2(2e4);
     const selectPeriodAndSearch = async (curMonth = defaultMonth, curFy = targetFy, stepLabel = "Period Selection") => {
       const monthNames = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
       let effectiveMonth = curMonth;
@@ -90385,11 +108359,11 @@ async function runGstr1Autopilot({
       }
       console.log(`[GSTR-1 Autopilot] ${effectiveLabel}: Selecting FY=${effectiveFy}, Month=${effectiveMonth}...`);
       await dismissPopups();
-      await ensureReturnsSearchScreen();
+      await ensureReturnsSearchScreen2();
       try {
         await page.waitForSelector("select", { timeout: 8e3 });
       } catch (e) {
-        await ensureReturnsSearchScreen();
+        await ensureReturnsSearchScreen2();
         await page.waitForSelector("select", { timeout: 12e3 });
       }
       await page.waitForTimeout(300);
@@ -91398,7 +109372,7 @@ async function runGstr1Autopilot({
         );
       }
       try {
-        const bId = (0, import_crypto8.randomUUID)();
+        const bId = (0, import_crypto9.randomUUID)();
         const now = Date.now();
         db2.run(
           `INSERT INTO gstr1_batches (
@@ -91528,7 +109502,7 @@ async function runGstr1Autopilot({
       if (i < monthsToProcess.length - 1) {
         try {
           await updateBanner(`[GSTR-1 Autopilot] Returning to dashboard for ${monthsToProcess[i + 1].period}...`, "#8b5cf6");
-          await ensureReturnsSearchScreen();
+          await ensureReturnsSearchScreen2();
           await page.waitForTimeout(400);
         } catch (navErr) {
           if (page.isClosed()) throw navErr;
@@ -91877,7 +109851,7 @@ async function runGstr1UploadAutopilot({
 /*! javascript-obfuscator:enable */
 
 // gstr1/jobs.js
-var import_crypto9 = require("crypto");
+var import_crypto10 = require("crypto");
 var import_path13 = __toESM(require("path"), 1);
 var import_fs13 = __toESM(require("fs"), 1);
 var import_child_process7 = require("child_process");
@@ -91929,7 +109903,7 @@ function createAndRunAutopilotJob2({
   const now = Date.now();
   const period = returnPeriod || `April ${financialYear.match(/\d{4}/)?.[0] || "2026"}`;
   const job = {
-    jobId: (0, import_crypto9.randomUUID)(),
+    jobId: (0, import_crypto10.randomUUID)(),
     gstin: gstinUpper,
     mode: isFullYear ? "FULL_YEAR" : "MONTH",
     financialYear,
@@ -97276,7 +115250,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 }
 
 // audit_trail_routes.js
-var import_crypto10 = __toESM(require("crypto"), 1);
+var import_crypto11 = __toESM(require("crypto"), 1);
 function setupAuditTrailRoutes(app2, db2, userDataPath2 = ".", authenticateToken2 = null) {
   const authMiddleware = typeof authenticateToken2 === "function" ? authenticateToken2 : ((req, res, next) => next());
   app2.use("/api/audit/reconciliation-override", authMiddleware);
@@ -97344,7 +115318,7 @@ function setupAuditTrailRoutes(app2, db2, userDataPath2 = ".", authenticateToken
         error: "new_status is required"
       });
     }
-    const recordId = id || import_crypto10.default.randomUUID();
+    const recordId = id || import_crypto11.default.randomUUID();
     const recordTime = timestamp ? Number(timestamp) : Date.now();
     const isoTime = iso_timestamp || new Date(recordTime).toISOString();
     const practitioner = req.user && req.user.username || practitioner_username && String(practitioner_username).trim() || "Local Practitioner";
@@ -97512,11 +115486,11 @@ function setupAuditTrailRoutes(app2, db2, userDataPath2 = ".", authenticateToken
 // notices_routes.js
 var import_path19 = __toESM(require("path"), 1);
 var import_fs19 = __toESM(require("fs"), 1);
-var import_crypto13 = __toESM(require("crypto"), 1);
+var import_crypto14 = __toESM(require("crypto"), 1);
 var import_multer3 = __toESM(require_multer(), 1);
 
 // notices/db.js
-var import_crypto11 = require("crypto");
+var import_crypto12 = require("crypto");
 init_limitation();
 function initGstNoticesDatabase(db2) {
   db2.serialize(() => {
@@ -97747,7 +115721,7 @@ function getNoticeAlertStatus(dueDate) {
 }
 function upsertNotice(db2, data) {
   return new Promise((resolve, reject) => {
-    const id = data.id || (0, import_crypto11.randomUUID)();
+    const id = data.id || (0, import_crypto12.randomUUID)();
     const now = Date.now();
     const gstin = (data.client_gstin || "").trim().toUpperCase();
     const refNo = (data.reference_no || "").trim();
@@ -97870,7 +115844,7 @@ function getNoticeById(db2, id) {
 }
 function saveAttachment(db2, data) {
   return new Promise((resolve, reject) => {
-    const id = data.id || (0, import_crypto11.randomUUID)();
+    const id = data.id || (0, import_crypto12.randomUUID)();
     const now = Date.now();
     const sql = `
             INSERT INTO gst_notice_attachments (
@@ -97894,7 +115868,7 @@ function saveAttachment(db2, data) {
 }
 function saveNoticeReply(db2, data) {
   return new Promise((resolve, reject) => {
-    const id = data.id || (0, import_crypto11.randomUUID)();
+    const id = data.id || (0, import_crypto12.randomUUID)();
     const now = Date.now();
     const sql = `
             INSERT INTO gst_notice_replies (
@@ -98010,7 +115984,7 @@ function clearDemoNotices(db2) {
 }
 function upsertCase(db2, data) {
   return new Promise((resolve, reject) => {
-    const id = data.id || (0, import_crypto11.randomUUID)();
+    const id = data.id || (0, import_crypto12.randomUUID)();
     const now = Date.now();
     const gstin = (data.client_gstin || "UNASSIGNED").trim().toUpperCase();
     db2.run(
@@ -98059,7 +116033,7 @@ function upsertCase(db2, data) {
 }
 function addCasePayment(db2, p) {
   return new Promise((resolve, reject) => {
-    const id = p.id || (0, import_crypto11.randomUUID)();
+    const id = p.id || (0, import_crypto12.randomUUID)();
     db2.run(
       `INSERT INTO gst_case_payments (
                 id, case_id, notice_id, payment_type, arn_no, drc03_ref_no, drc03a_adjusted,
@@ -98093,7 +116067,7 @@ function addCasePayment(db2, p) {
 }
 function addCaseEvent(db2, ev) {
   return new Promise((resolve, reject) => {
-    const id = ev.id || (0, import_crypto11.randomUUID)();
+    const id = ev.id || (0, import_crypto12.randomUUID)();
     db2.run(
       `INSERT INTO gst_case_events (
                 id, case_id, notice_id, event_type, event_date, due_date, form_code,
@@ -98689,7 +116663,7 @@ function isSkippableScrutinyFile(fileName = "") {
 // notices/autopilot.js
 var import_fs18 = __toESM(require("fs"), 1);
 var import_path18 = __toESM(require("path"), 1);
-var import_crypto12 = __toESM(require("crypto"), 1);
+var import_crypto13 = __toESM(require("crypto"), 1);
 function extractNoticeFinancialYear(description, refNo, issueDate) {
   const combined = `${description || ""} ${refNo || ""}`;
   const fyMatch = combined.match(/\b(20\d{2}[-/]\d{2,4})\b/);
@@ -98810,7 +116784,7 @@ data: ${JSON.stringify(data)}
           if (import_fs18.default.existsSync(savePath)) {
             const fileBuf = import_fs18.default.readFileSync(savePath);
             if (fileBuf.length > 0) {
-              const hash = import_crypto12.default.createHash("sha256").update(fileBuf).digest("hex");
+              const hash = import_crypto13.default.createHash("sha256").update(fileBuf).digest("hex");
               pendingDownloads.push({
                 fileName: originalName,
                 filePath: savePath,
@@ -99647,7 +117621,7 @@ ${zTxt.slice(0, 8e3)}`;
             portal_source: "FOLDER_IMPORT",
             notice_type: doc3.formCode,
             form_description: `${doc3.formCode}${doc3.isScannedImagePdf ? " [Scanned Image PDF]" : ""} (${doc3.relPath})`,
-            reference_no: doc3.portalRefNo || `LOCAL-${import_crypto13.default.createHash("sha1").update(doc3.relPath).digest("hex").slice(0, 12)}`,
+            reference_no: doc3.portalRefNo || `LOCAL-${import_crypto14.default.createHash("sha1").update(doc3.relPath).digest("hex").slice(0, 12)}`,
             din: doc3.din || "",
             financial_year: doc3.financialYear || primaryFy,
             issue_date: doc3.issueDate || "",
@@ -103480,6 +121454,93 @@ ${sanitizedText}`;
       res.status(500).json({ error: "AI service error: " + msg });
     }
   });
+  app2.post("/api/gemini/find-duplicate-parties", authMiddleware, async (req, res) => {
+    const { parties } = req.body || {};
+    if (!Array.isArray(parties) || parties.length < 2) {
+      return res.json({ groups: [] });
+    }
+    const { apiKey } = await getApiKeyAndOrigin();
+    if (!apiKey) {
+      return res.status(403).json({
+        error: "AI activation key is not configured. Local fuzzy + PAN scan results are still available.",
+        unconfigured: true
+      });
+    }
+    try {
+      const compactList = parties.slice(0, 220).map((p) => ({
+        key: String(p.key || ""),
+        name: String(p.name || "").slice(0, 100),
+        gstin: String(p.gstin || "").slice(0, 40),
+        pr: Number(p.prCount || 0),
+        tb: Number(p.tbCount || 0),
+        diff: Number(p.totalDiff || 0)
+      }));
+      const genAI = new GoogleGenerativeAI(apiKey);
+      const systemInstruction = `You are a senior Indian Chartered Accountant (CA) GST Reconciliation Expert.
+Your job is to inspect a list of counterparty ledgers from Purchase Register (Books, pr count) and GSTR-2B (Portal, tb count) and identify duplicate entries that represent the SAME business entity.
+Look for:
+1. Trade Name vs Legal Name (e.g., "Airtel" vs "Bharti Airtel Ltd", "Zomato" vs "Eternal Ltd", "Tally" vs "Tally Solutions Pvt Ltd").
+2. Abbreviations, truncations, spacing, or spelling typos (e.g., "TATA AIG GEN INSURANCE COM LTD" vs "TATA AIG GENERAL INSURANCE CO. LTD.", "M/s K.K. Ent" vs "KK Enterprises Pvt Ltd", "Shree" vs "Shri").
+3. A Books-only entry missing GSTIN paired with a 2B-only entry with a valid GSTIN for the same supplier (especially when diff amounts nearly cancel out, e.g. +9798 and -9798).
+STRICT RULES:
+- NEVER group two entities that have DIFFERENT valid 10-character PANs (characters 3 to 12 of a 15-char GSTIN).
+- Only return groups with 2 or more keys from the input list and confidence >= 75.
+- Prefer the key with a valid 15-char GSTIN and Portal (tb > 0) name as primaryKey.
+- Return ONLY valid JSON matching: { "groups": [ { "keys": ["...","..."], "primaryKey": "...", "confidence": 90, "reason": "short explanation" } ] }`;
+      const modelCandidates = [
+        "gemini-2.0-flash",
+        "gemini-3.1-flash-lite",
+        "gemini-flash-latest"
+      ];
+      let responseText = null;
+      let lastError = null;
+      const prompt = `Identify duplicate counterparty groups from this JSON list:
+${JSON.stringify(compactList)}`;
+      for (const candidateModel of modelCandidates) {
+        try {
+          const model = genAI.getGenerativeModel({
+            model: candidateModel,
+            systemInstruction,
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: "application/json"
+            }
+          });
+          const result = await model.generateContent(prompt);
+          responseText = result.response.text();
+          if (responseText) break;
+        } catch (modelErr) {
+          lastError = modelErr;
+          if (modelErr.message?.includes("API_KEY_INVALID") || modelErr.message?.includes("API key not valid")) {
+            throw modelErr;
+          }
+          continue;
+        }
+      }
+      if (!responseText) {
+        throw lastError || new Error("No response from Gemini duplicate party detector");
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(responseText);
+      } catch {
+        const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+        parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : { groups: [] };
+      }
+      const groups = Array.isArray(parsed?.groups) ? parsed.groups : [];
+      return res.json({ groups });
+    } catch (err) {
+      console.error("[AI /find-duplicate-parties Error]:", err.message);
+      const msg = err.message || "";
+      if (msg.includes("API_KEY_INVALID") || msg.includes("API key not valid")) {
+        return res.status(403).json({ error: "Invalid AI activation key.", unconfigured: true });
+      }
+      if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")) {
+        return res.status(429).json({ error: "Cloud AI rate limit reached. Try again shortly." });
+      }
+      return res.status(500).json({ error: "AI duplicate scan failed: " + msg });
+    }
+  });
 }
 function buildSystemPrompt(context = {}, matchedClients = [], practiceStats = {}) {
   const { clientName = "", gstin = "", fy = "", module: activeModule = "", userName = "" } = context;
@@ -103847,7 +121908,7 @@ if (!JWT_SECRET) {
     }
   }
   if (!JWT_SECRET) {
-    JWT_SECRET = import_crypto14.default.randomBytes(32).toString("hex");
+    JWT_SECRET = import_crypto15.default.randomBytes(32).toString("hex");
     try {
       if (!import_fs21.default.existsSync(userDataPath)) {
         import_fs21.default.mkdirSync(userDataPath, { recursive: true });
@@ -103864,8 +121925,8 @@ var authenticateToken = (req, res, next) => {
   const token = authHeader && authHeader.split(" ")[1];
   const getIsLocal = () => {
     const sock = String(req.socket.remoteAddress || "").replace("::ffff:", "");
-    const viaTunnel = /loca\.lt/i.test(`${req.headers["host"] || ""} ${req.headers["x-forwarded-host"] || ""}`);
-    return (sock === "127.0.0.1" || sock === "::1") && !viaTunnel;
+    if (activeTunnel) return false;
+    return sock === "127.0.0.1" || sock === "::1";
   };
   if (!token || token === "null" || token === "undefined") {
     if (getIsLocal()) {
@@ -103999,6 +122060,15 @@ app.use((0, import_cors.default)({
 }));
 app.use(import_express.default.json({ limit: "50mb" }));
 app.use(import_express.default.urlencoded({ limit: "50mb", extended: true }));
+var bankStatementUpload = (0, import_multer4.default)({ storage: import_multer4.default.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
+app.post("/api/bank-statements/parse", authenticateToken, bankStatementUpload.single("file"), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+  try {
+    res.json(await (0, import_bank_statement_parser.parseStatementBuffer)(req.file.buffer, req.file.originalname, void 0, req.body.password));
+  } catch (err) {
+    res.status(422).json({ error: `${req.file.originalname}: ${err.message}`, code: err.code || "PARSE_ERROR" });
+  }
+});
 app.get("/api/ping", (req, res) => res.json({ success: true, status: "ok", isServer: true, pcName: import_os12.default.hostname(), timestamp: Date.now() }));
 app.get("/api/health", (req, res) => res.json({ status: "ok", timestamp: Date.now() }));
 var BANNED_PATH = import_path22.default.join(userDataPath, "banned_users.json");
@@ -104442,9 +122512,11 @@ var activeTunnelExpiryTimer = null;
 var TUNNEL_TTL_MS = 2 * 60 * 60 * 1e3;
 var TUNNEL_BLOCKED_PREFIXES = ["/activate", "/reset-license", "/keys", "/users", "/network/go-global", "/network/stop-global"];
 var isTunnelRequest = (req) => {
+  if (!activeTunnel) return false;
   const fwdHost = String(req.headers["x-forwarded-host"] || "").toLowerCase();
   const host = String(req.headers["host"] || "").toLowerCase();
-  return Boolean(activeTunnel) && (fwdHost.includes("loca.lt") || host.includes("loca.lt"));
+  const sock = String(req.socket.remoteAddress || "").replace("::ffff:", "");
+  return sock === "127.0.0.1" || sock === "::1" || fwdHost.includes("loca.lt") || host.includes("loca.lt");
 };
 app.use("/api", (req, res, next) => {
   if (isTunnelRequest(req) && TUNNEL_BLOCKED_PREFIXES.some((p) => req.path.startsWith(p))) {
@@ -105918,7 +123990,7 @@ app.get("/audit", authenticateToken, (req, res) => {
 });
 var auditWriteQueue = Promise.resolve();
 app.post("/audit", authenticateToken, (req, res) => {
-  auditWriteQueue = auditWriteQueue.then(() => {
+  const write = auditWriteQueue.then(() => {
     const logs = getAuditLogs();
     logs.unshift({
       id: Date.now().toString(),
@@ -105930,7 +124002,9 @@ app.post("/audit", authenticateToken, (req, res) => {
     if (logs.length > 500) logs.pop();
     import_fs21.default.writeFileSync(AUDIT_PATH, JSON.stringify(logs, null, 2));
   });
-  auditWriteQueue.then(() => res.json({ success: true })).catch((err) => res.status(500).json({ success: false, error: err.message }));
+  auditWriteQueue = write.catch(() => {
+  });
+  write.then(() => res.json({ success: true })).catch((err) => res.status(500).json({ success: false, error: err.message }));
 });
 app.post("/api/tally-proxy", authenticateToken, import_express.default.text({ type: "*/*" }), async (req, res) => {
   const rawHeaderPort = req.headers["x-tally-port"];
@@ -106060,7 +124134,7 @@ function resolvePythonExecutable() {
   return null;
 }
 app.post("/api/cma/generate", authenticateToken, async (req, res) => {
-  const runId = import_crypto14.default.randomUUID();
+  const runId = import_crypto15.default.randomUUID();
   const tempJsonPath = import_path22.default.join(import_os12.default.tmpdir(), `temp_cma_${runId}.json`);
   const tempExcelPath = import_path22.default.join(import_os12.default.tmpdir(), `CMA_Report_${runId}.xlsx`);
   const cleanupCmaFiles = () => {

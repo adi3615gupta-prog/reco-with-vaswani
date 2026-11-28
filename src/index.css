@@ -629,3 +629,4 @@
 
 /* Pages with inline assistant and help buttons hide the floating ones */
 body.hide-floating-widgets [data-floating-widget] { display: none !important; }
+

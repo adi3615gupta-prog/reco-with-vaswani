@@ -1,6 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { fileURLToPath } from 'url';
+
+const REPORT_SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 import { randomUUID } from 'crypto';
 import { exec } from 'child_process';
 import {
@@ -29,6 +32,9 @@ import {
     bringJobBrowserToFront
 } from './gstr2b/jobs.js';
 import { generateGstr2bFullYearWorkbook } from './gstr2b/fullYearExcel.js';
+import { sheetJsWorkbookToStyledBuffer } from './gstr2b/styledExcel.js';
+import { ensureStorageTables, logPortalDownload, saveRawPayload } from './gstr2b/storage.js';
+import { runGstr3bDownload, pickPortalPage } from './gstr3b/downloader.js';
 import { generateItcAllocationWorkbook } from './gstr2b/itcAuditExcel.js';
 import * as xlsxModule from 'xlsx';
 const XLSX = xlsxModule.default || xlsxModule;
@@ -490,7 +496,7 @@ export function setupGstr2bRoutes(app, db, authenticateToken = (req, res, next) 
                     idt DESC, inum ASC
             `;
 
-            db.all(query, [gstin.toUpperCase(), ...candidatePeriods], (err, rows) => {
+            db.all(query, [gstin.toUpperCase(), ...candidatePeriods], async (err, rows) => {
                 if (err) return res.status(500).json({ success: false, error: err.message });
                 if (!rows || rows.length === 0) {
                     return res.status(404).json({ success: false, error: `No GSTR-2B invoices found for ${gstin} in FY ${fy}` });
@@ -508,7 +514,12 @@ export function setupGstr2bRoutes(app, db, authenticateToken = (req, res, next) 
                     invoices: normRows
                 });
 
-                const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+                let buf;
+                try {
+                    buf = await sheetJsWorkbookToStyledBuffer(wb);
+                } catch (styleErr) {
+                    return res.status(500).json({ success: false, error: `Could not format the report: ${styleErr.message}` });
+                }
                 const cleanFy = fy.replace(/[^0-9]/g, '');
                 const fileName = `GSTR2B_SectionWiseSummary_${gstin.toUpperCase()}_${cleanFy}.xlsx`;
 
@@ -674,13 +685,28 @@ export function setupGstr2bRoutes(app, db, authenticateToken = (req, res, next) 
                 params: unique
             };
         }
-        db.serialize(() => {
-            db.run(`DELETE FROM gstr2b_invoices WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
-            db.run(`DELETE FROM gstr2b_batches WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params], function (err) {
-                if (err) return res.status(500).json({ success: false, error: err.message });
-                res.json({ success: true, cleared: true, gstin: gstinUpper, period: rawPeriod || month });
-            });
+        // Both deletes run in one transaction: either both happen or neither does
+        const runAsync = (sql, params = []) => new Promise((resolve, reject) => {
+            db.run(sql, params, function (err) { if (err) reject(err); else resolve(this); });
         });
+        (async () => {
+            try {
+                await ensureStorageTables(db);
+                await runAsync('BEGIN IMMEDIATE');
+                try {
+                    await runAsync(`DELETE FROM gstr2b_invoices WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
+                    await runAsync(`DELETE FROM gstr2b_batches WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
+                    await runAsync('COMMIT');
+                } catch (txErr) {
+                    await runAsync('ROLLBACK').catch(() => {});
+                    throw txErr;
+                }
+                await logPortalDownload(db, { gstin: gstinUpper, formType: 'GSTR2B', period: rawPeriod || month, action: 'CLEAR', status: 'OK' }).catch(() => {});
+                res.json({ success: true, cleared: true, gstin: gstinUpper, period: rawPeriod || month });
+            } catch (err) {
+                res.status(500).json({ success: false, error: err.message });
+            }
+        })();
     });
 
     // ─── 3. ASYNC AUTOPILOT JOB ORCHESTRATION & SSE STREAMING ────────────────
@@ -1061,20 +1087,35 @@ export function setupGstr2bRoutes(app, db, authenticateToken = (req, res, next) 
                 return res.status(400).json({ success: false, error: 'No GSTIN identified in file. Please specify client GSTIN.' });
             }
 
+            // Keep the file exactly as received (raw payload), whatever the parse result
+            await ensureStorageTables(db);
+            const isJson = lower.endsWith('.json');
+            await saveRawPayload(db, {
+                gstin: targetGstin,
+                formType: 'GSTR2B',
+                period: targetPeriod,
+                source: 'UPLOAD_INGEST',
+                contentType: isJson ? 'application/json' : 'application/octet-stream;base64',
+                payload: isJson ? buffer.toString('utf8') : base64Content
+            }).catch(err => console.error('[GSTR-2B ingest] raw payload not stored:', err.message));
+
             const verifyRes = verifyParsedGstr2bPayload(parseResult, targetGstin, targetPeriod);
             if (!verifyRes.valid) {
+                await logPortalDownload(db, { gstin: targetGstin, formType: 'GSTR2B', period: targetPeriod, action: 'INGEST', status: 'REJECTED', message: verifyRes.error }).catch(() => {});
                 return res.status(400).json({ success: false, code: verifyRes.code, error: verifyRes.error });
             }
 
+            // The temp file is already removed; the raw payload above is the source of truth
             const saveRes = await bulkSaveGstr2bInvoices(
                 db,
                 targetGstin,
                 targetPeriod,
                 parseResult.invoices,
-                lower.endsWith('.xlsx') || lower.endsWith('.xls') ? tempPath : null,
-                lower.endsWith('.json') ? tempPath : null,
+                null,
+                null,
                 { portalSummary: parseResult.portalSummary }
             );
+            await logPortalDownload(db, { gstin: targetGstin, formType: 'GSTR2B', period: targetPeriod, action: 'INGEST', status: 'OK', message: `${parseResult.invoices.length} invoices` }).catch(() => {});
 
             res.json({
                 success: true,
@@ -1167,6 +1208,174 @@ export function setupGstr2bRoutes(app, db, authenticateToken = (req, res, next) 
             res.status(500).json({ success: false, error: err.message });
         }
     });
+
+    // ─── GSTR-3B PORTAL DOWNLOADER ──────────────────────────────────────────
+    // Uses the browser opened by /api/gstr2b/open-portal-login (user completes login and captcha there)
+    app.post('/api/gstr3b/download', async (req, res) => {
+        const { gstin, financialYear, months } = req.body || {};
+        if (!gstin || !financialYear || !Array.isArray(months) || months.length === 0) {
+            return res.status(400).json({ success: false, error: 'gstin, financialYear and months[] are required' });
+        }
+        const browser = browserState.current;
+        if (!browser) {
+            return res.status(409).json({ success: false, error: 'No portal session. Open the portal login first and complete the captcha.' });
+        }
+        try {
+            const page = pickPortalPage(browser);
+            if (!page) {
+                return res.status(409).json({ success: false, error: 'Portal window not found. Open the portal login again.' });
+            }
+            const result = await runGstr3bDownload({ db, gstin, financialYear, months, page });
+            res.json({ success: true, ...result });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    // One-click flow: opens the portal login, waits for the user to finish login and captcha in that
+    // window, then downloads the selected months without a second click. Status is read from
+    // GET /api/gstr3b/run-status/:gstin. Nothing is filed; a failed run never deletes stored data.
+    const gstr3bRuns = {};
+    const GSTR3B_LOGIN_WAIT_MS = 20 * 60 * 1000;
+    const isPortalLoggedIn = (page) => {
+        try { return /services\.gst\.gov\.in\/services\/auth\//i.test(page.url()); } catch (e) { return false; }
+    };
+    app.post('/api/gstr3b/login-and-download', async (req, res) => {
+        const { gstin, financialYear, months, portal_username, portal_password, portalUsername, portalPassword } = req.body || {};
+        const gstinUpper = String(gstin || '').trim().toUpperCase();
+        if (!gstinUpper || !financialYear || !Array.isArray(months) || months.length === 0) {
+            return res.status(400).json({ success: false, error: 'gstin, financialYear and months[] are required' });
+        }
+        if (gstr3bRuns[gstinUpper] && ['WAITING_LOGIN', 'RUNNING'].includes(gstr3bRuns[gstinUpper].status)) {
+            return res.status(409).json({ success: false, error: 'A GSTR-3B run is already in progress for this GSTIN' });
+        }
+        try {
+            await openPortalLoginHelper({
+                db, gstin: gstinUpper,
+                portal_username: portal_username || portalUsername,
+                portal_password: portal_password || portalPassword,
+                browserState
+            });
+        } catch (err) {
+            console.error('[GSTR-3B] Open portal login failed:', err);
+            return res.status(500).json({ success: false, error: err.message });
+        }
+        const run = { gstin: gstinUpper, financialYear, months, status: 'WAITING_LOGIN', message: 'Complete login and captcha in the portal window.', results: [], startedAt: Date.now() };
+        gstr3bRuns[gstinUpper] = run;
+        res.json({ success: true, status: run.status, message: run.message });
+
+        (async () => {
+            const deadline = Date.now() + GSTR3B_LOGIN_WAIT_MS;
+            let page = null;
+            while (Date.now() < deadline) {
+                page = browserState.current ? pickPortalPage(browserState.current) : null;
+                if (page && isPortalLoggedIn(page)) break;
+                await new Promise(r => setTimeout(r, 3000));
+            }
+            if (!page || !isPortalLoggedIn(page)) {
+                run.status = 'ERROR';
+                run.message = 'Login was not completed within 20 minutes. Press the button again to retry.';
+                return;
+            }
+            try {
+                console.log(`[GSTR-3B] Login detected at ${page.url()}. Downloading: ${months.join(', ')}`);
+                run.status = 'RUNNING';
+                run.message = 'Downloading selected months…';
+                const out = await runGstr3bDownload({ db, gstin: gstinUpper, financialYear, months, page });
+                run.results = out.results;
+                run.status = 'DONE';
+                run.message = `${out.ok} of ${out.results.length} month(s) saved`;
+            } catch (err) {
+                console.error('[GSTR-3B] Run failed:', err.message);
+                run.status = 'ERROR';
+                run.message = err.message;
+            }
+        })();
+    });
+
+    // Month-wise GSTR-3B report (.xlsx) built from the stored portal data and the filed PDFs
+    app.get('/api/gstr3b/report/:gstin', async (req, res) => {
+        const gstinUpper = String(req.params.gstin || '').trim().toUpperCase();
+        const fy = String(req.query.fy || '2026-27');
+        if (!/^[0-9A-Z]{15}$/.test(gstinUpper)) return res.status(400).json({ success: false, error: 'valid gstin required' });
+        if (!/^\d{4}-\d{2}$/.test(fy)) return res.status(400).json({ success: false, error: 'fy must look like 2026-27' });
+        const outFile = path.join(os.tmpdir(), `gstr3b_report_${gstinUpper}_${Date.now()}.xlsx`);
+        try {
+            const dbFile = await new Promise((resolve, reject) => db.all('PRAGMA database_list', (e, rows) => {
+                if (e) return reject(e);
+                const main = (rows || []).find(r => r.name === 'main');
+                return resolve(main ? main.file : null);
+            }));
+            if (!dbFile) throw new Error('database file not found');
+            const script = path.join(REPORT_SCRIPT_DIR, 'gstr3b', 'report_builder.py');
+            await new Promise((resolve, reject) => {
+                exec(`python "${script}" --db "${dbFile}" --gstin ${gstinUpper} --fy ${fy} --out "${outFile}"`,
+                    { timeout: 120000, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } },
+                    (err, stdout, stderr) => err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout));
+            });
+            res.download(outFile, `GSTR-3B_Report_${gstinUpper}_${fy}.xlsx`, () => { fs.unlink(outFile, () => {}); });
+        } catch (err) {
+            fs.unlink(outFile, () => {});
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
+    // Same month-wise report as data, for the on-screen report view
+    app.get('/api/gstr3b/report-data/:gstin', async (req, res) => {
+        const gstinUpper = String(req.params.gstin || '').trim().toUpperCase();
+        const fy = String(req.query.fy || '2026-27');
+        if (!/^[0-9A-Z]{15}$/.test(gstinUpper)) return res.status(400).json({ success: false, error: 'valid gstin required' });
+        if (!/^\d{4}-\d{2}$/.test(fy)) return res.status(400).json({ success: false, error: 'fy must look like 2026-27' });
+        const outFile = path.join(os.tmpdir(), `gstr3b_report_${gstinUpper}_${Date.now()}.json`);
+        try {
+            const dbFile = await new Promise((resolve, reject) => db.all('PRAGMA database_list', (e, rows) => {
+                if (e) return reject(e);
+                const main = (rows || []).find(r => r.name === 'main');
+                return resolve(main ? main.file : null);
+            }));
+            if (!dbFile) throw new Error('database file not found');
+            const script = path.join(REPORT_SCRIPT_DIR, 'gstr3b', 'report_builder.py');
+            await new Promise((resolve, reject) => {
+                exec(`python "${script}" --db "${dbFile}" --gstin ${gstinUpper} --fy ${fy} --json --out "${outFile}"`,
+                    { timeout: 120000, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } },
+                    (err, stdout, stderr) => err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout));
+            });
+            const model = JSON.parse(fs.readFileSync(outFile, 'utf-8'));
+            res.json({ success: true, ...model });
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        } finally {
+            fs.unlink(outFile, () => {});
+        }
+    });
+
+    app.get('/api/gstr3b/run-status/:gstin', (req, res) => {
+        const run = gstr3bRuns[String(req.params.gstin || '').trim().toUpperCase()];
+        if (!run) return res.json({ success: true, status: 'IDLE' });
+        res.json({ success: true, ...run });
+    });
+
+    app.get('/api/gstr3b/portal-summary/:gstin', async (req, res) => {
+        const gstinUpper = String(req.params.gstin || '').trim().toUpperCase();
+        if (!gstinUpper) return res.status(400).json({ success: false, error: 'gstin required' });
+        try {
+            await ensureStorageTables(db);
+            db.all(
+                `SELECT period_key, fy, status, fetched_at,
+                        CASE WHEN summary_json IS NULL THEN 0 ELSE 1 END AS has_summary,
+                        CASE WHEN tax_payable_json IS NULL THEN 0 ELSE 1 END AS has_tax_payable
+                   FROM gstr3b_portal_summary WHERE client_gstin = ? ORDER BY period_key`,
+                [gstinUpper],
+                (err, rows) => {
+                    if (err) return res.status(500).json({ success: false, error: err.message });
+                    res.json({ success: true, gstin: gstinUpper, rows: rows || [] });
+                }
+            );
+        } catch (err) {
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
 
     // ─── 9. GSTR-3B INWARD ITC MANUAL ALLOCATION & AUDIT WORKBENCH ───────────
 

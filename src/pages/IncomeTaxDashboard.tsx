@@ -2786,7 +2786,7 @@ export default function IncomeTaxDashboard({ onBack }: { onBack?: () => void }) 
 
       {/* Reconciliation Modal */}
       {aisImportModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-white/80 backdrop-blur-sm animate-in fade-in duration-200">
           <Card className="w-full max-w-4xl bg-white border border-slate-200/80 shadow-xs border-slate-200 shadow-2xl relative overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-blue-500 to-indigo-500"></div>
             

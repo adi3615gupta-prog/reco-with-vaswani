@@ -72,6 +72,10 @@ describe('TallyXmlSuite UI Component Tests', () => {
     await act(async () => {
       render(<TallyXmlSuite />);
     });
+    // Home page: open the Universal Vouchers module card first
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Universal Vouchers.*Multi-entry/i }));
+    });
 
     const validateBtn = screen.getByText('Validate Rows');
     await act(async () => {
@@ -85,6 +89,10 @@ describe('TallyXmlSuite UI Component Tests', () => {
   it('fetches ledgers from vouchers into Masters table', async () => {
     await act(async () => {
       render(<TallyXmlSuite />);
+    });
+    // Home page: open the Universal Vouchers module card first
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Universal Vouchers.*Multi-entry/i }));
     });
 
     const fetchBtn = screen.getByText('Fetch Ledgers to Masters');

@@ -50,6 +50,24 @@ import {
   isPairDismatched,
   saveBatchLearnedDismatches,
 } from '@/lib/recoLearnedMatches';
+import { DuplicatePartyReviewModal } from '@/components/DuplicatePartyReviewModal';
+import {
+  type DuplicatePartyGroup,
+  findLocalDuplicatePartyGroups,
+  mergeAiDuplicateSuggestions,
+  applyDuplicatePartyMerges,
+  getDisplayPartyName,
+  getPartySideCounts,
+  extractValidGstins,
+} from '@/lib/duplicatePartyFinder';
+import {
+  type TallyGstinFixRecord,
+  type MergeWithMeta,
+  extractTallyGstinFixesFromMerges,
+  mergeTallyFixLists,
+  exportTallyGstinFixExcel,
+} from '@/lib/tallyGstinFixExport';
+import { findDuplicatePartiesWithAi } from '@/lib/geminiApi';
 
 interface Props {
   results: ReconciliationResult[];
@@ -165,6 +183,11 @@ export function PartyWiseReport({
   const [smartMatchCandidates, setSmartMatchCandidates] = useState<SmartMatchCandidate[]>([]);
   const [autoMatchCandidates, setAutoMatchCandidates] = useState<AutoMatchPairCandidate[]>([]);
   const [isAutoMatchReviewOpen, setIsAutoMatchReviewOpen] = useState<boolean>(false);
+  const [dupReviewOpen, setDupReviewOpen] = useState<boolean>(false);
+  const [dupGroups, setDupGroups] = useState<DuplicatePartyGroup[]>([]);
+  const [isDupAiScanning, setIsDupAiScanning] = useState<boolean>(false);
+  const [dupAiNote, setDupAiNote] = useState<string | null>(null);
+  const [tallyFixRecords, setTallyFixRecords] = useState<TallyGstinFixRecord[]>([]);
   const [auditModalState, setAuditModalState] = useState<{
     isOpen: boolean;
     actionType: AuditActionType;
@@ -578,11 +601,144 @@ export function PartyWiseReport({
       return updated;
     });
 
+    const manualFixes = extractTallyGstinFixesFromMerges([
+      {
+        primaryParty,
+        sourceParties: parties.filter((p) => sourceKeys.has(p.key)),
+        matchInfo: 'Manual Merge',
+      },
+    ]);
+    const updatedFixes = mergeTallyFixLists(tallyFixRecords, manualFixes);
+    if (manualFixes.length > 0) setTallyFixRecords(updatedFixes);
+
     onResultsChange(newResults);
-    toast.success(`Merged ${selectedMergeKeys.size} ledgers into '${targetName}'`);
+    if (manualFixes.length > 0) {
+      toast.success(`Merged ${selectedMergeKeys.size} ledgers into '${targetName}' (${manualFixes.length} Tally GSTIN fix ready)`, {
+        action: {
+          label: 'Download Fix List',
+          onClick: () => exportTallyGstinFixExcel(updatedFixes, companyName),
+        },
+      });
+    } else {
+      toast.success(`Merged ${selectedMergeKeys.size} ledgers into '${targetName}'`);
+    }
     setMergeMode(false);
     setSelectedMergeKeys(new Set());
     setPrimaryMergeKey('');
+  };
+
+  // AI Duplicate Party Finder & Review Flow
+  const runGeminiDuplicateScan = async (baseGroups: DuplicatePartyGroup[]) => {
+    if (parties.length < 2) return;
+    setIsDupAiScanning(true);
+    try {
+      // Prioritize parties without GSTIN or single-sided parties so Gemini gets maximum value within token limits
+      const prioritized = [...parties].sort((a, b) => {
+        const aMissingGstin = extractValidGstins(a.gstin).length === 0 ? 1 : 0;
+        const bMissingGstin = extractValidGstins(b.gstin).length === 0 ? 1 : 0;
+        if (aMissingGstin !== bMissingGstin) return bMissingGstin - aMissingGstin;
+        const aSide = getPartySideCounts(a);
+        const bSide = getPartySideCounts(b);
+        const aOneSide = (aSide.prCount === 0 || aSide.tbCount === 0) ? 1 : 0;
+        const bOneSide = (bSide.prCount === 0 || bSide.tbCount === 0) ? 1 : 0;
+        return bOneSide - aOneSide;
+      });
+
+      const payload = prioritized.slice(0, 220).map((p) => {
+        const { prCount, tbCount } = getPartySideCounts(p);
+        return {
+          key: p.key,
+          name: getDisplayPartyName(p),
+          gstin: extractValidGstins(p.gstin)[0] || p.gstin || '',
+          prCount,
+          tbCount,
+          totalDiff: Math.round(p.totals.totalDiff || 0),
+        };
+      });
+
+      const res = await findDuplicatePartiesWithAi(payload);
+      const merged = mergeAiDuplicateSuggestions(parties, baseGroups, res.groups);
+      const addedCount = Math.max(0, merged.length - baseGroups.length);
+      setDupGroups(merged);
+      setDupAiNote(
+        addedCount > 0
+          ? `Gemini AI found ${addedCount} additional duplicate group${addedCount === 1 ? '' : 's'} for your review.`
+          : 'Gemini AI scan completed. All detected duplicates are listed below for review.'
+      );
+    } catch (err: any) {
+      if (err?.unconfigured) {
+        setDupAiNote('Local Smart Fuzzy + PAN scan completed. (Configure Gemini API key in Settings to also scan Trade vs Legal names.)');
+      } else {
+        setDupAiNote(`Local Smart Fuzzy + PAN scan active. Gemini scan skipped: ${err?.message || 'Unavailable'}`);
+      }
+    } finally {
+      setIsDupAiScanning(false);
+    }
+  };
+
+  const handleOpenAiDuplicateFinder = () => {
+    if (!onResultsChange || !results) return;
+    if (parties.length < 2) {
+      toast.info('Need at least 2 counterparties to scan for duplicates.');
+      return;
+    }
+    const localGroups = findLocalDuplicatePartyGroups(parties);
+    setDupGroups(localGroups);
+    setDupAiNote(null);
+    setDupReviewOpen(true);
+    void runGeminiDuplicateScan(localGroups);
+  };
+
+  const handleDismissDuplicateGroup = (group: DuplicatePartyGroup) => {
+    setDupGroups((prev) => prev.filter((g) => g.id !== group.id));
+    toast.info('Marked as Not Duplicate. System will remember this choice.');
+  };
+
+  const handleRescanLocalDuplicates = () => {
+    const localGroups = findLocalDuplicatePartyGroups(parties);
+    setDupGroups(localGroups);
+    setDupAiNote('Ignored rules cleared and local scan refreshed.');
+  };
+
+  const handleApplyDuplicateMerges = (approved: MergeWithMeta[]) => {
+    if (!onResultsChange || !results || approved.length === 0) return;
+    const { newResults, mergedGroupCount, mergedLedgerCount } = applyDuplicatePartyMerges(results, approved);
+    if (mergedGroupCount > 0) {
+      const newFixes = extractTallyGstinFixesFromMerges(approved);
+      const updatedFixes = mergeTallyFixLists(tallyFixRecords, newFixes);
+      if (newFixes.length > 0) {
+        setTallyFixRecords(updatedFixes);
+      }
+
+      onResultsChange(newResults);
+      if (newFixes.length > 0) {
+        toast.success(
+          `Merged ${mergedGroupCount} duplicate group(s) (${mergedLedgerCount} ledger(s)). ${newFixes.length} Tally GSTIN fix(es) ready.`,
+          {
+            action: {
+              label: 'Download Tally Fix List',
+              onClick: () => exportTallyGstinFixExcel(updatedFixes, companyName),
+            },
+          }
+        );
+      } else {
+        toast.success(`Merged ${mergedGroupCount} duplicate group(s) (${mergedLedgerCount} ledger(s) consolidated).`);
+      }
+    }
+  };
+
+  const handleExportTallyFixList = (customMerges?: MergeWithMeta[]) => {
+    const records = customMerges ? extractTallyGstinFixesFromMerges(customMerges) : tallyFixRecords;
+    if (records.length === 0) {
+      toast.info('No NO-GSTIN / wrong-GSTIN ledgers to export for Tally update yet.');
+      return;
+    }
+    try {
+      const file = exportTallyGstinFixExcel(records, companyName);
+      toast.success(`Exported ${file} (${records.length} ledger(s) to update in Tally)`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to export Tally GSTIN Fix List');
+    }
   };
 
   const toggleMergeSelection = (key: string) => {
@@ -735,18 +891,42 @@ export function PartyWiseReport({
           </button>
 
           {!!onResultsChange && (
+            <button
+              type="button"
+              onClick={handleOpenAiDuplicateFinder}
+              className="h-8 px-3.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm shadow-purple-200 ring-1 ring-purple-500/30 transition-all cursor-pointer"
+              title="Scan duplicate parties with AI, review matches, and merge"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-200" />
+              <span>AI Merge Duplicates</span>
+            </button>
+          )}
+
+          {tallyFixRecords.length > 0 && (
+            <button
+              type="button"
+              onClick={() => handleExportTallyFixList()}
+              className="h-8 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm shadow-emerald-200 ring-2 ring-emerald-200 transition-all cursor-pointer"
+              title="Download Excel list of merged NO-GSTIN ledgers to update in Tally Master"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-100" />
+              <span>Tally GSTIN Fix List ({tallyFixRecords.length})</span>
+            </button>
+          )}
+
+          {!!onResultsChange && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="h-8 px-3 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                  className="h-8 px-3 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-800 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs cursor-pointer"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                   <span>Tools</span>
                   <ChevronDown className="w-3 h-3" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56 bg-white border-slate-200 text-slate-900 rounded-xl shadow-xl">
+              <DropdownMenuContent align="end" className="w-60 bg-white border-slate-200 text-slate-900 rounded-xl shadow-xl">
                 <DropdownMenuItem onClick={handleRunSmartMatchAll} className="cursor-pointer gap-2 text-xs font-semibold">
                   <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
                   AI Smart Match All Parties
@@ -756,6 +936,14 @@ export function PartyWiseReport({
                   Auto-Match Suggested Pairs
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={handleOpenAiDuplicateFinder}
+                  className="cursor-pointer gap-2 text-xs font-bold bg-purple-50/80 text-purple-800 focus:bg-purple-100 focus:text-purple-900 rounded-lg my-0.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+                  <span className="flex-1">AI Find & Merge Duplicates</span>
+                  <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-purple-600 text-white">AI</span>
+                </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => {
                     if (mergeMode) {
@@ -768,8 +956,17 @@ export function PartyWiseReport({
                   className="cursor-pointer gap-2 text-xs font-semibold"
                 >
                   <GitMerge className="w-3.5 h-3.5 text-purple-600" />
-                  {mergeMode ? 'Exit Merge Mode' : 'Merge Duplicate Parties'}
+                  {mergeMode ? 'Exit Merge Mode' : 'Merge Duplicate Parties (Manual)'}
                 </DropdownMenuItem>
+                {tallyFixRecords.length > 0 && (
+                  <DropdownMenuItem
+                    onClick={() => handleExportTallyFixList()}
+                    className="cursor-pointer gap-2 text-xs font-semibold text-emerald-700"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-600" />
+                    Download Tally GSTIN Fix List ({tallyFixRecords.length})
+                  </DropdownMenuItem>
+                )}
                 {hasDebitNotesData && (
                   <DropdownMenuItem onClick={handleExport21ColDebitNotes} className="cursor-pointer gap-2 text-xs font-semibold">
                     <Download className="w-3.5 h-3.5 text-amber-600" />
@@ -1391,6 +1588,20 @@ export function PartyWiseReport({
         onClose={() => setIsAutoMatchReviewOpen(false)}
         candidates={autoMatchCandidates}
         onApplyMatches={handleApplyAutoMatches}
+      />
+
+      {/* AI Duplicate Party Finder & Review Modal */}
+      <DuplicatePartyReviewModal
+        isOpen={dupReviewOpen}
+        onClose={() => setDupReviewOpen(false)}
+        groups={dupGroups}
+        isAiScanning={isDupAiScanning}
+        aiScanNote={dupAiNote}
+        onRunGeminiDeepScan={() => void runGeminiDuplicateScan(dupGroups)}
+        onDismissGroup={handleDismissDuplicateGroup}
+        onRescanLocal={handleRescanLocalDuplicates}
+        onApplyMerges={handleApplyDuplicateMerges}
+        onExportFixPreview={(merges) => handleExportTallyFixList(merges)}
       />
 
       {/* Statutory Override Justification Modal */}

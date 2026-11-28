@@ -486,20 +486,20 @@ export default function TallyConverter({ onBack }: TallyConverterProps) {
   };
 
   return (
-    <div className="w-full max-w-4xl mx-auto space-y-6">
+    <div className="w-full max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4 border-b border-slate-800 pb-6">
         <div>
-          <button onClick={onBack} className="text-slate-400 hover:text-white flex items-center gap-2 font-bold uppercase tracking-wider text-[10px] mb-4 transition-colors"><ArrowLeft className="w-3 h-3" /> Back to Hub</button>
-          <h1 className="text-3xl font-extrabold text-white tracking-tight flex items-center gap-3"><FileCode2 className="w-8 h-8 text-blue-500" /> Tally Dual-Engine Converter</h1>
-          <p className="text-slate-400 font-medium mt-1">Convert Tally exports securely. Uses HTML for structure mapping and XML for core data.</p>
+          <button onClick={onBack} className="text-slate-500 hover:text-white flex items-center gap-2 font-bold uppercase tracking-wider text-[10px] mb-4 transition-colors"><ArrowLeft className="w-3 h-3" /> Back to Hub</button>
+          <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight flex items-center gap-3"><FileCode2 className="w-8 h-8 text-blue-500" /> Tally Dual-Engine Converter</h1>
+          <p className="text-slate-500 font-medium mt-1">Convert Tally exports securely. Uses HTML for structure mapping and XML for core data.</p>
         </div>
       </div>
 
       {/* Collapsible Quick Guide */}
-      <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-4 text-slate-300 backdrop-blur-md shadow-lg">
+      <div className="bg-slate-50/40 border border-slate-800 rounded-2xl p-4 text-slate-700 backdrop-blur-md shadow-lg">
         <button
           onClick={() => setShowQuickGuide(!showQuickGuide)}
-          className="flex items-center justify-between w-full text-slate-300 hover:text-white transition-colors"
+          className="flex items-center justify-between w-full text-slate-700 hover:text-white transition-colors"
         >
           <span className="flex items-center gap-2 font-bold text-xs uppercase tracking-wider">
             <Lightbulb className="w-4 h-4 text-yellow-400" />
@@ -508,11 +508,11 @@ export default function TallyConverter({ onBack }: TallyConverterProps) {
           <span className="text-xs text-blue-400 font-bold hover:underline">{showQuickGuide ? 'Hide' : 'Show Instructions'}</span>
         </button>
         {showQuickGuide && (
-          <div className="mt-4 pt-4 border-t border-slate-800/80 text-xs text-slate-400 space-y-4 animate-in fade-in slide-in-from-top-1 duration-350">
+          <div className="mt-4 pt-4 border-t border-slate-800/80 text-xs text-slate-500 space-y-4 animate-in fade-in slide-in-from-top-1 duration-350">
             <p><strong>Overview:</strong> Convert raw Tally XML register documents into beautifully styled Excel files using a dual XML-HTML structural map.</p>
             <div className="grid md:grid-cols-2 gap-6">
               <div>
-                <p className="font-bold text-slate-300 mb-1.5">Step-by-step Steps:</p>
+                <p className="font-bold text-slate-700 mb-1.5">Step-by-step Steps:</p>
                 <ol className="space-y-1.5 pl-4 list-decimal">
                   <li><strong>Register Type:</strong> Select the register tab (Purchase, Sales, or Journal) at the top of the card.</li>
                   <li><strong>Tally Export:</strong> Get the XML export from TallyPrime. Also export/print the identical view as HTML.</li>
@@ -521,8 +521,8 @@ export default function TallyConverter({ onBack }: TallyConverterProps) {
                 </ol>
               </div>
               <div>
-                <p className="font-bold text-slate-300 mb-1.5">How to Export from TallyPrime:</p>
-                <ul className="space-y-1.5 pl-4 list-disc text-slate-400">
+                <p className="font-bold text-slate-700 mb-1.5">How to Export from TallyPrime:</p>
+                <ul className="space-y-1.5 pl-4 list-disc text-slate-500">
                   <li>Open Account Register in Tally.</li>
                   <li>Press <strong>Alt + E</strong> (Export) → choose <strong>XML</strong>. Set encoding to UTF-16.</li>
                   <li>To get the HTML layout, press <strong>Alt + E</strong> or Print to file as <strong>HTML</strong>.</li>
@@ -534,22 +534,22 @@ export default function TallyConverter({ onBack }: TallyConverterProps) {
       </div>
 
       {!isProcessing && (
-        <div className="flex gap-3 mb-6 bg-slate-900/50 p-2 rounded-2xl border border-slate-800">
+        <div className="flex gap-3 mb-6 bg-slate-50/50 p-2 rounded-2xl border border-slate-800">
           <button
             onClick={() => setActiveTab('purchase')}
-            className={`flex-1 py-3 px-4 rounded-xl font-bold transition-all text-sm ${activeTab === 'purchase' ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/20' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
+            className={`flex-1 py-3 px-4 rounded-xl font-bold transition-all text-sm ${activeTab === 'purchase' ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/20' : 'text-slate-500 hover:bg-slate-800 hover:text-white'}`}
           >
             Purchase
           </button>
           <button
             onClick={() => setActiveTab('sales')}
-            className={`flex-1 py-3 px-4 rounded-xl font-bold transition-all text-sm ${activeTab === 'sales' ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
+            className={`flex-1 py-3 px-4 rounded-xl font-bold transition-all text-sm ${activeTab === 'sales' ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20' : 'text-slate-500 hover:bg-slate-800 hover:text-white'}`}
           >
             Sales
           </button>
           <button
             onClick={() => setActiveTab('journal')}
-            className={`flex-1 py-3 px-4 rounded-xl font-bold transition-all text-sm ${activeTab === 'journal' ? 'bg-purple-600 text-white shadow-lg shadow-purple-900/20' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
+            className={`flex-1 py-3 px-4 rounded-xl font-bold transition-all text-sm ${activeTab === 'journal' ? 'bg-purple-600 text-white shadow-lg shadow-purple-900/20' : 'text-slate-500 hover:bg-slate-800 hover:text-white'}`}
           >
             Journal
           </button>
@@ -559,17 +559,17 @@ export default function TallyConverter({ onBack }: TallyConverterProps) {
       <input type="file" ref={fileInputRef} className="hidden" accept=".xml,.htm,.html" multiple onChange={handleFileUpload} />
 
       {isProcessing ? (
-        <div className="mt-8 border-2 border-slate-700 bg-slate-900/50 rounded-2xl p-16 flex flex-col items-center justify-center transition-all">
+        <div className="mt-8 border-2 border-slate-700 bg-slate-50/50 rounded-2xl p-16 flex flex-col items-center justify-center transition-all">
           <div className="w-full max-w-md space-y-4">
             <div className="flex justify-between text-sm font-bold uppercase tracking-wider">
               <span className="text-blue-400 animate-pulse">{statusText || "Processing..."}</span>
-              <span className="text-slate-300">{progress}%</span>
+              <span className="text-slate-700">{progress}%</span>
             </div>
             <div className="h-3 w-full bg-slate-800 rounded-full overflow-hidden shadow-inner">
               <div className="h-full bg-gradient-to-r from-blue-500 to-indigo-500 transition-all duration-300 ease-out" style={{ width: `${progress}%` }}></div>
             </div>
           </div>
-          <p className="text-slate-400 text-sm text-center max-w-md mt-8">Do not close the window. The dual-file engine is mapping and extracting your data securely offline.</p>
+          <p className="text-slate-500 text-sm text-center max-w-md mt-8">Do not close the window. The dual-file engine is mapping and extracting your data securely offline.</p>
         </div>
       ) : (
         <div className="mt-8">
@@ -591,26 +591,26 @@ export default function TallyConverter({ onBack }: TallyConverterProps) {
           </div>
 
           {(!xmlFile || !htmlFile) && (
-            <div onClick={() => fileInputRef.current?.click()} className="border-2 border-dashed border-slate-700 hover:border-blue-500 bg-slate-900/50 hover:bg-slate-800/50 rounded-2xl p-12 flex flex-col items-center justify-center cursor-pointer transition-all group">
+            <div onClick={() => fileInputRef.current?.click()} className="border-2 border-dashed border-slate-700 hover:border-blue-500 bg-slate-50/50 hover:bg-slate-800/50 rounded-2xl p-12 flex flex-col items-center justify-center cursor-pointer transition-all group">
               <div className="w-16 h-16 bg-blue-500/10 text-blue-500 rounded-full flex items-center justify-center mb-4 group-hover:scale-110 transition-transform"><UploadCloud className="w-8 h-8" /></div>
-              <h3 className="text-lg font-bold text-white mb-2">Upload Files</h3>
-              <p className="text-slate-400 text-sm text-center">Select both the XML and HTML exports.</p>
+              <h3 className="text-lg font-bold text-slate-900 mb-2">Upload Files</h3>
+              <p className="text-slate-500 text-sm text-center">Select both the XML and HTML exports.</p>
             </div>
           )}
 
           {xmlFile && htmlFile && (
-            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-8 shadow-xl animate-pop-in text-center">
+            <div className="bg-slate-50/60 border border-slate-800 rounded-2xl p-8 shadow-xl animate-pop-in text-center">
               <div className="w-20 h-20 bg-emerald-500/10 text-emerald-500 rounded-full flex items-center justify-center mx-auto mb-6"><CheckCircle2 className="w-10 h-10" /></div>
-              <h3 className="text-2xl font-bold text-white mb-2">Ready to Process</h3>
-              <p className="text-slate-400 mb-6">Both core files have been loaded. You can now generate your Excel report.</p>
+              <h3 className="text-2xl font-bold text-slate-900 mb-2">Ready to Process</h3>
+              <p className="text-slate-500 mb-6">Both core files have been loaded. You can now generate your Excel report.</p>
 
               <div className="mb-8 max-w-sm mx-auto text-left">
-                <label className="block text-slate-400 text-sm font-bold mb-2 uppercase tracking-wider">Export File Name</label>
+                <label className="block text-slate-500 text-sm font-bold mb-2 uppercase tracking-wider">Export File Name</label>
                 <input
                   type="text"
                   value={exportFileName}
                   onChange={(e) => setExportFileName(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-emerald-500 transition-colors"
+                  className="w-full bg-slate-50 border border-slate-700 rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:border-emerald-500 transition-colors"
                   placeholder="Enter file name..."
                 />
               </div>

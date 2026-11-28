@@ -22,10 +22,41 @@ import {
     extractGstr2bPortalSummary
 } from './parsers.js';
 import { killBrowserWithPidFallback, resolveTargetPeriods } from './jobs.js';
+import { ensureStorageTables, saveRawPayload } from './storage.js';
 import { generateGstr2bFullYearWorkbook } from './fullYearExcel.js';
+import { writeStyledWorkbookFile } from './styledExcel.js';
 import { launchAutopilotBrowser } from './browserLauncher.js';
 import * as xlsxModule from 'xlsx';
 const XLSX = xlsxModule.default || xlsxModule;
+
+// GSTR-2B for return month M is generated on the GST portal on the 14th of M+1
+// (e.g. October 2026 -> available 14 Nov 2026). Periods not yet available must not be requested.
+const GSTR2B_GENERATION_DAY = 14;
+const MONTH_NUMBERS = {
+    january: 0, february: 1, march: 2, april: 3, may: 4, june: 5,
+    july: 6, august: 7, september: 8, october: 9, november: 10, december: 11
+};
+
+/**
+ * gstr2bAvailableFrom: "October 2026" -> Date of 14 Nov 2026 (00:00 local). Returns null if the period can't be parsed.
+ */
+export function gstr2bAvailableFrom(period) {
+    const parts = String(period || '').trim().split(/\s+/);
+    const monthIdx = MONTH_NUMBERS[(parts[0] || '').toLowerCase()];
+    const year = parseInt(parts[1], 10);
+    if (monthIdx === undefined || !Number.isFinite(year)) return null;
+    // Month index + 1 overflows correctly (December -> January of next year)
+    return new Date(year, monthIdx + 1, GSTR2B_GENERATION_DAY);
+}
+
+/**
+ * isGstr2bAvailable: true when the portal should already have generated GSTR-2B for this period.
+ * Unparseable periods are treated as available so existing behaviour is unchanged for them.
+ */
+export function isGstr2bAvailable(period, now = new Date()) {
+    const from = gstr2bAvailableFrom(period);
+    return !from || now >= from;
+}
 
 /**
  * buildIsolatedPeriodDir: Pure path helper that ensures automated downloads save exclusively into
@@ -113,6 +144,21 @@ export async function runGstr2bAutopilot({
     console.log(`[GSTR-2B Autopilot] Starting session for ${gstinUpper} (${returnPeriod})`);
     console.log(`[GSTR-2B Autopilot] Vault Username: ${portalUser ? portalUser : '(NOT CONFIGURED)'}`);
     console.log(`======================================================\n`);
+
+    // Do not open the portal for a single month that the portal cannot have generated yet
+    if (!isFullYear && !isGstr2bAvailable(returnPeriod)) {
+        const from = gstr2bAvailableFrom(returnPeriod);
+        const fromTxt = from ? from.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+        console.log(`[GSTR-2B Autopilot] ${returnPeriod} not available yet (portal generates on ${fromTxt}). Skipping.`);
+        return sendOutcome(400, {
+            success: false,
+            status: 'NOT_AVAILABLE',
+            gstin: gstinUpper,
+            period: returnPeriod,
+            availableFrom: from ? from.toISOString() : null,
+            error: `GSTR-2B for ${returnPeriod} is not generated on the GST portal yet (available from ${fromTxt}).`
+        });
+    }
 
     let chromiumModule;
     try {
@@ -364,7 +410,12 @@ export async function runGstr2bAutopilot({
                     } else if (lower.endsWith('.json')) {
                         capturedJsonPath = savePath;
                         try {
-                            const raw = JSON.parse(fs.readFileSync(savePath, 'utf8'));
+                            const rawText = fs.readFileSync(savePath, 'utf8');
+                            const raw = JSON.parse(rawText);
+                            // Keep the portal JSON exactly as downloaded, before parsing
+                            await ensureStorageTables(db);
+                            await saveRawPayload(db, { gstin: gstinUpper, formType: 'GSTR2B', period: activeSyncPeriod, source: 'AUTOPILOT_JSON', payload: rawText })
+                                .catch(err => console.error('[GSTR-2B Autopilot] raw payload not stored:', err.message));
                             const res = parseGstr2bJsonHelper(raw, gstinUpper, activeSyncPeriod);
                             if (res && Array.isArray(res.invoices)) {
                                 parsedInvoices = res.invoices;
@@ -1332,6 +1383,21 @@ export async function runGstr2bAutopilot({
                 await page.waitForTimeout(800);
                 await dismissPopups();
 
+                // The portal can answer the GENERATE click with a file download straight away.
+                // Let the download listener finish saving/parsing it, and persist it, before recording REQUESTED.
+                if (activeGstr2bDownloadPromises.size > 0) {
+                    await Promise.race([
+                        Promise.all(Array.from(activeGstr2bDownloadPromises)),
+                        new Promise(resolve => setTimeout(resolve, 15000))
+                    ]);
+                }
+                if (parsedInvoices && parsedInvoices.length > 0) {
+                    console.log(`[GSTR-2B Autopilot] Portal delivered ${parsedInvoices.length} invoices right after GENERATE for ${currentPeriodStr}. Persisting.`);
+                    const genSaveRes = await bulkSaveGstr2bInvoices(db, gstinUpper, currentPeriodStr, parsedInvoices, capturedExcelPath, capturedJsonPath);
+                    await clickBackImmediately();
+                    return { count: parsedInvoices.length, status: 'SYNCED', excelPath: capturedExcelPath, jsonPath: capturedJsonPath, metrics: genSaveRes.metrics };
+                }
+
                 console.log(`[GSTR-2B Autopilot] Both JSON and Excel generation requested for ${currentPeriodStr} (GSTN ~20 min window). Recording REQUESTED.`);
                 await markGstr2bMonthRequested(db, gstinUpper, currentPeriodStr);
                 await updateBanner(`[${currentPeriodStr}] JSON + Excel generation requested (20-min window). Returning to search...`, '#f59e0b');
@@ -1538,7 +1604,14 @@ export async function runGstr2bAutopilot({
             const syncedResults = [];
             let total12mCount = 0;
 
-            for (let i = 0; i < fyMonths.length; i++) {
+            // Only months whose GSTR-2B the portal has already generated are attempted.
+            // Months are sequential, so stop after the last available one (no requests for later months).
+            const lastAvailableIdx = fyMonths.reduce((acc, m, idx) => (isGstr2bAvailable(m.period) ? idx : acc), -1);
+            if (lastAvailableIdx < fyMonths.length - 1) {
+                console.log(`[GSTR-2B Full Year] Stopping after ${fyMonths[lastAvailableIdx]?.period || '(none)'}: later months are not generated on the portal yet.`);
+            }
+
+            for (let i = 0; i <= lastAvailableIdx; i++) {
                 if (page.isClosed()) break;
                 const mInfo = fyMonths[i];
                 console.log(`\n--- [GSTR-2B Full Year] Syncing Month ${i + 1}/12: ${mInfo.period} ---`);
@@ -1573,7 +1646,7 @@ export async function runGstr2bAutopilot({
                     await page.waitForTimeout(1000);
                 }
 
-                if (i < fyMonths.length - 1) {
+                if (i < lastAvailableIdx) {
                     try {
                         await updateBanner(`[Full Year 2B] Preparing for Month ${i + 2}/12: ${fyMonths[i + 1].period}...`, '#3b82f6');
                         await ensureReturnsSearchScreen();
@@ -1604,7 +1677,7 @@ export async function runGstr2bAutopilot({
 
                 const cleanFy = targetFy.replace(/[^0-9]/g, '');
                 consExcelPath = path.join(downloadDir, `GSTR2B_SectionWiseSummary_${gstinUpper}_${cleanFy}.xlsx`);
-                XLSX.writeFile(wb, consExcelPath);
+                await writeStyledWorkbookFile(wb, consExcelPath);
                 console.log(`[Full Year 2B] Generated consolidated workbook at: ${consExcelPath}`);
 
                 // Synchronize consolidated 12-month Excel to all Configured Settings Folders
@@ -1612,7 +1685,7 @@ export async function runGstr2bAutopilot({
                     try {
                         if (!fs.existsSync(tDir)) fs.mkdirSync(tDir, { recursive: true });
                         const destCons = path.join(tDir, `GSTR2B_SectionWiseSummary_${gstinUpper}_${cleanFy}.xlsx`);
-                        XLSX.writeFile(wb, destCons);
+                        await writeStyledWorkbookFile(wb, destCons);
                         console.log(`[Full Year 2B] Saved consolidated Excel to Settings folder: ${destCons}`);
                     } catch (cpErr) {
                         console.warn(`[Full Year 2B] Error copying consolidated Excel to ${tDir}:`, cpErr.message);
@@ -1625,9 +1698,11 @@ export async function runGstr2bAutopilot({
             const syncedCount = syncedResults.filter(r => r.status === 'SYNCED' || r.status === 'NIL_SYNCED').length;
             const hasFailures = syncedResults.some(r => r.status === 'FAILED');
 
+            // syncedResults only holds months attempted (available ones), so the denominator is not always 12
+            const attemptedCount = syncedResults.length;
             const completionBanner = hasFailures
-                ? `⚠️ Full Year Sync: ${syncedCount}/12 months synced (${allInvs.length} invoices). Some months had errors. Closing in 2s...`
-                : `✓ SUCCESS: All 12 months synced (${allInvs.length} invoices)! Consolidated Excel generated! Closing in 2s...`;
+                ? `⚠️ Full Year Sync: ${syncedCount}/${attemptedCount} months synced (${allInvs.length} invoices). Some months had errors. Closing in 2s...`
+                : `✓ SUCCESS: All ${attemptedCount} available months synced (${allInvs.length} invoices)! Consolidated Excel generated! Closing in 2s...`;
             const bannerColor = hasFailures ? '#f59e0b' : '#10b981';
 
             await updateBanner(completionBanner, bannerColor);
@@ -1638,7 +1713,7 @@ export async function runGstr2bAutopilot({
 
             return res.json({
                 success: true,
-                message: `${syncedCount}/12 months synced for ${gstinUpper}! Total ${allInvs.length} invoices.`,
+                message: `${syncedCount}/${attemptedCount} available months synced for ${gstinUpper}! Total ${allInvs.length} invoices.`,
                 isFullYear: true,
                 gstin: gstinUpper,
                 financialYear: targetFy,

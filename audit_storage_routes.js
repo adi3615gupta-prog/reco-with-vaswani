@@ -54,6 +54,21 @@ export function initAuditStorageDatabase(db) {
         `);
         db.run(`CREATE INDEX IF NOT EXISTS idx_sa530_client_fy ON audit_sa530_samples(client_gstin, fy);`);
 
+        // 3b. Suite 05: Debtors & Creditors snapshot saved on explicit Save click
+        db.run(`
+            CREATE TABLE IF NOT EXISTS audit_debtors_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_gstin TEXT NOT NULL,
+                fy TEXT NOT NULL,
+                company_name TEXT,
+                debtors_json TEXT,
+                creditors_json TEXT,
+                metadata TEXT,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+        `);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_debtors_snapshots_client_fy ON audit_debtors_snapshots(client_gstin, fy);`);
+
         // 4. Suite 06: Bank CMA Appraisal & MPBF Projections
         db.run(`
             CREATE TABLE IF NOT EXISTS cma_appraisals (
@@ -263,6 +278,49 @@ export function setupAuditStorageRoutes(app, db, defaultUserDataPath = '.', auth
             } catch (parseErr) {
                 res.status(500).json({ success: false, error: 'Corrupt JSON data in record', detail: parseErr.message });
             }
+        });
+    });
+
+    // ─── 2b. SUITE 05: DEBTORS & CREDITORS SNAPSHOT (saved on Save click) ────
+    app.post('/api/audit-storage/debtors/save', (req, res) => {
+        const b = req.body || {};
+        const client_gstin = String(b.client_gstin || '').trim().toUpperCase();
+        const fy = String(b.fy || '').trim();
+        if (!client_gstin || !fy) {
+            return res.status(400).json({ success: false, error: 'client_gstin and fy are required' });
+        }
+        const sql = `INSERT INTO audit_debtors_snapshots (client_gstin, fy, company_name, debtors_json, creditors_json, metadata, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`;
+        const params = [
+            client_gstin,
+            fy,
+            String(b.company_name || ''),
+            JSON.stringify(Array.isArray(b.debtors) ? b.debtors : []),
+            JSON.stringify(Array.isArray(b.creditors) ? b.creditors : []),
+            JSON.stringify(b.metadata || {})
+        ];
+        activeDb.run(sql, params, function (err) {
+            if (err) return res.status(500).json({ success: false, error: err.message });
+            res.json({ success: true, id: this.lastID, updated_at: new Date().toISOString() });
+        });
+    });
+
+    app.get('/api/audit-storage/debtors/:gstin/:fy', (req, res) => {
+        const client_gstin = String(req.params.gstin || '').trim().toUpperCase();
+        const fy = String(req.params.fy || '').trim();
+        activeDb.all(`SELECT * FROM audit_debtors_snapshots WHERE client_gstin = ? AND fy = ? ORDER BY id DESC`, [client_gstin, fy], (err, rows) => {
+            if (err) return res.status(500).json({ success: false, error: err.message });
+            res.json({
+                success: true,
+                snapshots: (rows || []).map(r => ({
+                    id: r.id,
+                    company_name: r.company_name,
+                    debtors: JSON.parse(r.debtors_json || '[]'),
+                    creditors: JSON.parse(r.creditors_json || '[]'),
+                    metadata: JSON.parse(r.metadata || '{}'),
+                    updated_at: r.updated_at
+                }))
+            });
         });
     });
 

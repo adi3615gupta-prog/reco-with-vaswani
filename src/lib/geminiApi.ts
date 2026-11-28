@@ -76,6 +76,47 @@ export async function sendChatMessage(
   return meta.reply;
 }
 
+export interface DuplicatePartyAiInput {
+  key: string;
+  name: string;
+  gstin: string;
+  prCount: number;
+  tbCount: number;
+  totalDiff?: number;
+}
+
+export interface DuplicatePartyAiGroup {
+  keys: string[];
+  primaryKey?: string;
+  confidence: number;
+  reason: string;
+}
+
+/**
+ * Ask Gemini AI backend to detect subtle duplicate counterparties (Trade vs Legal names, abbreviations, typos).
+ */
+export async function findDuplicatePartiesWithAi(
+  parties: DuplicatePartyAiInput[]
+): Promise<{ groups: DuplicatePartyAiGroup[]; unconfigured?: boolean }> {
+  const res = await fetch(`${getApiBase()}/api/gemini/find-duplicate-parties`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ parties }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err: any = new Error(data.error || `HTTP ${res.status}: Failed to scan duplicate parties with AI`);
+    err.unconfigured = Boolean(data.unconfigured);
+    err.status = res.status;
+    throw err;
+  }
+
+  return {
+    groups: Array.isArray(data.groups) ? data.groups : [],
+  };
+}
+
 /**
  * Check if the AI Assistant API key has been configured in the backend and return origin telemetry.
  */
@@ -174,7 +215,7 @@ export const ACTION_NAV_TARGETS: Record<string, { label: string; tabId?: string;
   toggle_edit: { label: 'Toggle Working Sheet Edit Mode', route: 'returns', tabId: 'gstr3b', isControl: true },
   lock_sheet: { label: 'Lock Active Month Working Sheet', route: 'returns', tabId: 'gstr3b', isControl: true },
   gstr1: { label: 'Open GSTR-1 Sales Console', route: 'returns', tabId: 'gstr1' },
-  notices: { label: 'Open GST Notices & Orders Suite', route: 'notices' },
+  notices: { label: 'Open Notices & Orders Suite', route: 'notices' },
   tds: { label: 'Open TDS Consolidator', route: 'tds-reco' },
   tally: { label: 'Open Tally Direct Bridge', route: 'tally-direct' },
   incometax: { label: 'Open Income Tax Engine', route: 'income-tax' },

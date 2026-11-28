@@ -1095,33 +1095,22 @@ export function SettingsModal({ isOpen, onClose, initialTab = 'storage', onLogou
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/60 backdrop-blur-md animate-fadeIn">
+    <div className="fixed inset-0 z-50 flex bg-white animate-fadeIn">
       <div
-        className="w-full max-w-6xl h-[90vh] max-h-[920px] bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col transition-all transform animate-scaleUp"
+        className="w-full h-full bg-white overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Master Header */}
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-gradient-to-r from-slate-50 to-white shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-blue-50 border border-blue-200/80 flex items-center justify-center text-blue-600 shadow-xs">
-              <Settings className="w-5 h-5 animate-spin-slow" />
-            </div>
-            <div>
-              <h3 className="text-base sm:text-lg font-black text-slate-900 tracking-tight flex items-center gap-2">
-                Enterprise System Settings
-                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                  Global Control
-                </span>
-              </h3>
-              <p className="text-xs text-slate-500">
-                Centralized storage, live TallyPrime bridge, portal credentials vault, and statutory reconciliation rules.
-              </p>
-            </div>
+        <div className="px-6 py-3 border-b border-slate-200 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5">
+            <Settings className="w-4 h-4 text-slate-600" />
+            <h3 className="text-base font-bold text-slate-900">Settings</h3>
           </div>
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition-all cursor-pointer"
+            className="w-9 h-9 rounded-xl bg-white border border-slate-300 text-slate-700 shadow-sm hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700 flex items-center justify-center transition-all cursor-pointer"
             title="Close"
+            aria-label="Close settings"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1132,7 +1121,7 @@ export function SettingsModal({ isOpen, onClose, initialTab = 'storage', onLogou
           {/* ══════════════════════════════════════════════════════════════════
               LEFT SIDEBAR: VERTICAL CATEGORIZED TABS NAVIGATION
           ══════════════════════════════════════════════════════════════════ */}
-          <aside className="w-64 sm:w-72 lg:w-80 border-r border-slate-200/80 bg-slate-50/70 flex flex-col shrink-0 justify-between select-none">
+          <aside className="w-56 lg:w-64 border-r border-slate-200 bg-slate-50 flex flex-col shrink-0 justify-between select-none">
             <div className="p-3.5 space-y-4 overflow-y-auto flex-1">
               {[
                 {
@@ -1232,9 +1221,6 @@ export function SettingsModal({ isOpen, onClose, initialTab = 'storage', onLogou
                             <span className={`block text-xs font-bold truncate leading-tight ${isActive ? 'text-white' : 'text-slate-800'}`}>
                               {tab.label}
                             </span>
-                            <span className={`block text-[10px] truncate leading-tight mt-0.5 ${isActive ? 'text-slate-300' : 'text-slate-400'}`}>
-                              {tab.description}
-                            </span>
                           </div>
                         </div>
                         {tab.badge !== undefined && (
@@ -1252,16 +1238,6 @@ export function SettingsModal({ isOpen, onClose, initialTab = 'storage', onLogou
               ))}
             </div>
 
-            {/* Sidebar Bottom Engine Status */}
-            <div className="p-3 border-t border-slate-200/80 bg-white/70">
-              <div className="flex items-center justify-between text-[11px] text-slate-500 font-medium px-2 py-0.5">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span className="font-semibold text-slate-700">Enterprise Engine</span>
-                </span>
-                <span className="font-mono text-[10px] text-slate-400 font-bold">v4.8</span>
-              </div>
-            </div>
           </aside>
 
           {/* ══════════════════════════════════════════════════════════════════

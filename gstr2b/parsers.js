@@ -222,6 +222,53 @@ export const parseGstr2bExcelHelper = (filePath, fallbackGstin = '', fallbackPer
         }
         if (!detectedPeriod) detectedPeriod = fallbackPeriod;
 
+        // Amended sheets (B2BA): portal layout has original details in cols A-D and revised details from col E.
+        // Rows are found by the supplier GSTIN in col C, so the two-row header is not read as a single header.
+        if (sheetName.toUpperCase().includes('B2BA')) {
+            const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+            const normPeriodB2ba = normalizeReturnPeriod(detectedPeriod || fallbackPeriod) || cleanStr(detectedPeriod || fallbackPeriod);
+            for (let r = 0; r < rawRows.length; r++) {
+                const row = rawRows[r] || [];
+                const ctin = cleanStr(row[2]).toUpperCase();
+                if (!GSTIN_RE.test(ctin)) continue;
+                const revisedNo = cleanStr(row[4]);
+                if (!revisedNo) continue;
+                const txval = cleanNum(row[10]);
+                const igst = cleanNum(row[11]);
+                const cgst = cleanNum(row[12]);
+                const sgst = cleanNum(row[13]);
+                const cess = cleanNum(row[14]);
+                const itcRaw = cleanStr(row[23]).toLowerCase();
+                allInvoices.push({
+                    section: sheetName.toUpperCase(),
+                    return_period: normPeriodB2ba,
+                    ctin,
+                    supplier_name: cleanStr(row[3]),
+                    inum: revisedNo,
+                    idt: parseExcelDate(row[6]),
+                    inv_typ: cleanStr(row[5]) || 'Regular',
+                    pos: cleanStr(row[8]),
+                    rchrg: cleanStr(row[9]).toLowerCase().startsWith('y') ? 'Y' : 'N',
+                    txval,
+                    igst,
+                    cgst,
+                    sgst,
+                    cess,
+                    total_val: cleanNum(row[7]) || (txval + igst + cgst + sgst + cess),
+                    filing_date: parseExcelDate(row[22]),
+                    source_period: cleanStr(row[21]),
+                    itc_available: itcRaw.startsWith('n') ? 'N' : 'Y',
+                    itc_reason: cleanStr(row[24]),
+                    orig_inum: cleanStr(row[0]),
+                    orig_idt: parseExcelDate(row[1]),
+                    irn: '',
+                    irn_date: '',
+                    source_type: ''
+                });
+            }
+            continue;
+        }
+
         // Identify table header row
         let headerRowIdx = -1;
         const colMap = {};
@@ -254,6 +301,9 @@ export const parseGstr2bExcelHelper = (filePath, fallbackGstin = '', fallbackPer
                     else if (colMap.filing_date === undefined && (c.includes('filling date') || c.includes('filing date') || c.includes('gstr-1/iff/gstr-5 filing date') || (c.includes('gstr-1') && c.includes('date')))) colMap.filing_date = idx;
                     else if (colMap.itc_eligible === undefined && (c.includes('itc availibility') || c.includes('itc availability') || c.includes('itc eligible'))) colMap.itc_eligible = idx;
                     else if (colMap.reason === undefined && c.includes('reason')) colMap.reason = idx;
+                    else if (colMap.source_type === undefined && c.trim() === 'source') colMap.source_type = idx;
+                    else if (colMap.irn_date === undefined && (c.includes('irn date') || c.includes('irn generated'))) colMap.irn_date = idx;
+                    else if (colMap.irn === undefined && c.trim() === 'irn') colMap.irn = idx;
                 }
                 break;
             }
@@ -301,7 +351,8 @@ export const parseGstr2bExcelHelper = (filePath, fallbackGstin = '', fallbackPer
             const reason = cleanStr(row[colMap.reason]);
 
             allInvoices.push({
-                section: sectionName,
+                // Portal sheet names such as "B2B-CDNR" / "B2B-CDNRA" map to the section codes CDNR / CDNRA
+                section: sectionName.includes('CDNRA') ? 'CDNRA' : sectionName.includes('CDNR') ? 'CDNR' : sectionName,
                 return_period: normalizedPeriod,
                 ctin,
                 supplier_name: supplierName,
@@ -319,7 +370,10 @@ export const parseGstr2bExcelHelper = (filePath, fallbackGstin = '', fallbackPer
                 filing_date: filingDate,
                 source_period: sourcePeriod,
                 itc_available: itcEligible,
-                itc_reason: reason
+                itc_reason: reason,
+                irn: colMap.irn !== undefined ? cleanStr(row[colMap.irn]) : '',
+                irn_date: colMap.irn_date !== undefined ? cleanStr(row[colMap.irn_date]) : '',
+                source_type: colMap.source_type !== undefined ? cleanStr(row[colMap.source_type]) : ''
             });
         }
     }
@@ -404,6 +458,12 @@ export const parseGstr2bJsonHelper = (jsonData, fallbackGstin = '', fallbackPeri
                     cess,
                     total_val: cleanNum(inv.val) || (txval + igst + cgst + sgst + cess),
                     filing_date: inv.supfildt || '',
+                    // Amended rows (B2BA) carry the original invoice number/date
+                    orig_inum: isAmendment ? cleanStr(inv.oinum) : '',
+                    orig_idt: isAmendment ? cleanStr(inv.oidt) : '',
+                    irn: cleanStr(inv.irn),
+                    irn_date: cleanStr(inv.irngendate),
+                    source_type: cleanStr(inv.srctyp),
                     source_period: inv.supprd || '',
                     itc_available: itcAvl,
                     itc_reason: inv.rsn || ''
@@ -442,6 +502,9 @@ export const parseGstr2bJsonHelper = (jsonData, fallbackGstin = '', fallbackPeri
                     cess,
                     total_val: cleanNum(nt.val) || (txval + igst + cgst + sgst + cess),
                     filing_date: nt.supfildt || '',
+                    // Amended notes (CDNRA) carry the original note number/date
+                    orig_inum: isAmendment ? cleanStr(nt.ont_num || nt.ontnum) : '',
+                    orig_idt: isAmendment ? cleanStr(nt.ont_dt) : '',
                     source_period: nt.supprd || '',
                     itc_available: itcAvl,
                     itc_reason: nt.rsn || ''

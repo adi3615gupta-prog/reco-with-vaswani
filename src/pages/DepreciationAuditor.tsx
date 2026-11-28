@@ -583,122 +583,83 @@ export default function DepreciationAuditor({
     };
 
     return (
-        <div className="p-4 sm:p-6 space-y-6 text-slate-200 bg-slate-950 min-h-screen font-sans">
-            {/* Header */}
-            <div className="flex items-center justify-between">
-                <div className="flex items-center gap-4">
-                    <Button variant="outline" size="icon" onClick={onBack} className="bg-slate-900 border-slate-800 hover:bg-slate-800">
+        <div className="p-4 sm:p-6 space-y-5 text-slate-800 bg-slate-50 min-h-screen font-sans">
+            {/* Header: back and title on the left, actions on the right */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                    <Button variant="outline" size="icon" onClick={onBack} aria-label="Back" className="bg-white border-slate-200 hover:bg-slate-100">
                         <ArrowLeft className="h-4 w-4" />
                     </Button>
                     <div>
-                        <h1 className="text-2xl font-black flex items-center gap-2 tracking-wide uppercase">
-                            <Calculator className="text-rose-500 fill-rose-500/20" /> Fixed Assets Depreciation Auditor
-                        </h1>
-                        <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-4 mt-1">
-                            <p className="text-xs text-slate-400">
-                                Dual-compliance depreciation comparative engine matching Companies Act Schedule II and Income Tax Appendix I.
-                            </p>
-                            <div className="flex items-center gap-2 md:border-l md:border-slate-800 md:pl-4">
-                                <span className={`w-2 h-2 rounded-full ${connectionStatus === 'connected' ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
-                                <span className="text-[10px] uppercase font-black tracking-widest text-slate-500">
-                                    {connectionStatus === 'connected' 
-                                        ? `Tally: ${companyName} (Port: ${tallyPort})` 
-                                        : `Tally Offline (Port: ${tallyPort})`
-                                    }
-                                </span>
-                            </div>
-                        </div>
+                        <h1 className="text-lg font-semibold text-slate-900">Fixed assets</h1>
+                        <p className="text-xs text-slate-500">
+                            {connectionStatus === 'connected' ? companyName || 'Synced company' : 'Not connected to Tally'} · Port {tallyPort}
+                        </p>
                     </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                        onClick={triggerTallySync}
+                        disabled={connectionStatus === 'connecting'}
+                        className="h-9 bg-slate-800 hover:bg-slate-100 border border-slate-200 text-white text-xs font-medium"
+                    >
+                        {connectionStatus === 'connecting' ? (
+                            <RefreshCw className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                        ) : connectionStatus === 'connected' ? (
+                            <Wifi className="w-3.5 h-3.5 mr-1.5 text-emerald-600" />
+                        ) : (
+                            <WifiOff className="w-3.5 h-3.5 mr-1.5 text-rose-600" />
+                        )}
+                        {connectionStatus === 'connected' ? 'Connected · Sync' : 'Connect to Tally'}
+                    </Button>
+                    <Button onClick={exportDepreciationReport} className="h-9 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium">
+                        <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" /> Export
+                    </Button>
                 </div>
             </div>
 
-            {/* Tally Live Connection Panel */}
-            <Card className="bg-slate-900/60 border-slate-800 shadow-2xl">
-                <CardContent className="p-4 flex flex-col md:flex-row items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-rose-500/10 border border-rose-500/20 rounded-xl flex items-center justify-center">
-                            <Server className="w-5 h-5 text-rose-450" />
-                        </div>
-                        <div>
-                            <h3 className="text-sm font-bold uppercase tracking-wider text-white">Tally ERP 9 / Prime Live Connector</h3>
-                            <p className="text-xs text-slate-400 mt-0.5">
-                                {connectionStatus === 'connected' 
-                                    ? `Linked with active entity: ${companyName || 'Synced Company'}` 
-                                    : 'Connect to Tally Prime XML port to scan live Fixed Asset ledgers'
-                                }
-                            </p>
-                        </div>
-                    </div>
-                    <div className="flex items-center gap-3 w-full md:w-auto">
-                        <div className="flex items-center gap-2 bg-slate-950 border border-slate-850 px-3 py-1.5 rounded-lg w-full md:w-40">
-                            <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Port</span>
-                            <input
-                                type="number"
-                                value={tallyPort}
-                                onChange={(e) => setTallyPort(Number(e.target.value))}
-                                className="bg-transparent border-none text-xs text-white outline-none w-full font-mono text-right"
-                            />
-                        </div>
-                        <Button 
-                            onClick={triggerTallySync} 
-                            disabled={connectionStatus === 'connecting'} 
-                            className="bg-slate-800 hover:bg-slate-700 border border-slate-700/80 text-white text-xs font-semibold h-[34px] px-4 flex items-center gap-2 w-full md:w-auto"
-                        >
-                            {connectionStatus === 'connecting' ? (
-                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                            ) : connectionStatus === 'connected' ? (
-                                <Wifi className="w-3.5 h-3.5 text-emerald-400" />
-                            ) : (
-                                <WifiOff className="w-3.5 h-3.5 text-rose-400" />
-                            )}
-                            {connectionStatus === 'connected' ? 'Connected' : 'Connect'}
-                        </Button>
-                    </div>
-                </CardContent>
-            </Card>
-
             {/* Configurations & Filters */}
-            <Card className="bg-slate-900/60 border-slate-800 shadow-2xl">
+            <Card className="bg-white border-slate-200 shadow-2xl">
                 <CardContent className="p-5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-7 gap-4 items-end">
                     <div>
-                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-400 font-sans">Entity Type</label>
+                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-500 font-sans">Entity Type</label>
                         <Select value={entityType} onValueChange={(v) => setEntityType(v as 'company' | 'individual')}>
-                            <SelectTrigger className="bg-slate-950 border-slate-800 text-white mt-1">
+                            <SelectTrigger className="bg-slate-50 border-slate-200 text-slate-900 mt-1">
                                 <SelectValue placeholder="Entity Type" />
                             </SelectTrigger>
-                            <SelectContent className="bg-slate-900 border-slate-800 text-slate-200 font-sans">
+                            <SelectContent className="bg-white border-slate-200 text-slate-800 font-sans">
                                 <SelectItem value="company">Company / LLP</SelectItem>
                                 <SelectItem value="individual">Individual / Firm / Proprietorship</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>
                     <div>
-                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-400">Companies Act Method</label>
+                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-500">Companies Act Method</label>
                         <Select value={compActMethod} onValueChange={(v) => setCompActMethod(v as 'SLM' | 'WDV')}>
-                            <SelectTrigger className="bg-slate-950 border-slate-800 text-white mt-1">
+                            <SelectTrigger className="bg-slate-50 border-slate-200 text-slate-900 mt-1">
                                 <SelectValue placeholder="Method" />
                             </SelectTrigger>
-                            <SelectContent className="bg-slate-900 border-slate-800 text-slate-200 font-sans">
+                            <SelectContent className="bg-white border-slate-200 text-slate-800 font-sans">
                                 <SelectItem value="WDV">Written Down Value (WDV)</SelectItem>
                                 <SelectItem value="SLM">Straight Line Method (SLM)</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>
                     <div>
-                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-400">Corporate Tax Rate (%)</label>
-                        <Input type="number" value={taxRate} onChange={e => setTaxRate(parseFloat(e.target.value) || 0)} className="bg-slate-950 border-slate-800 text-white mt-1" />
+                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-500">Corporate Tax Rate (%)</label>
+                        <Input type="number" value={taxRate} onChange={e => setTaxRate(parseFloat(e.target.value) || 0)} className="bg-slate-50 border-slate-200 text-slate-900 mt-1" />
                     </div>
                     <div>
-                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-400">Salvage Value Factor (%)</label>
-                        <Input type="number" value={residualValuePct} onChange={e => setResidualValuePct(parseFloat(e.target.value) || 0)} className="bg-slate-950 border-slate-800 text-white mt-1" />
+                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-500">Salvage Value Factor (%)</label>
+                        <Input type="number" value={residualValuePct} onChange={e => setResidualValuePct(parseFloat(e.target.value) || 0)} className="bg-slate-50 border-slate-200 text-slate-900 mt-1" />
                     </div>
                     <div>
-                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-400">Books From</label>
-                        <Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="bg-slate-950 border-slate-800 text-white mt-1" />
+                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-500">Books From</label>
+                        <Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="bg-slate-50 border-slate-200 text-slate-900 mt-1" />
                     </div>
                     <div>
-                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-400">Books To</label>
-                        <Input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className="bg-slate-950 border-slate-800 text-white mt-1" />
+                        <label className="text-[10px] uppercase font-black tracking-widest text-slate-500">Books To</label>
+                        <Input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className="bg-slate-50 border-slate-200 text-slate-900 mt-1" />
                     </div>
                     <Button onClick={handleRunAnalysis} disabled={isLoading} className="w-full bg-rose-600 hover:bg-rose-500 font-bold transition-all text-xs uppercase tracking-wide h-[36px]">
                         {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Zap className="mr-2 h-4 w-4" />}
@@ -709,205 +670,149 @@ export default function DepreciationAuditor({
 
             {/* Aggregate Statistics Row */}
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <Card className="bg-slate-900/40 border-slate-800/80 p-5 flex items-center justify-between shadow-xl">
+                <Card className="bg-white border-slate-200 p-5 flex items-center justify-between shadow-xl">
                     <div className="space-y-1">
-                        <span className="text-[9px] uppercase font-black tracking-wider text-slate-400">Total FA Additions</span>
-                        <h3 className="text-2xl font-black text-white font-mono">₹{totals.totalAdditions.toLocaleString('en-IN')}</h3>
+                        <span className="text-[9px] uppercase font-black tracking-wider text-slate-500">Total FA Additions</span>
+                        <h3 className="text-2xl font-black text-slate-900 font-mono">₹{totals.totalAdditions.toLocaleString('en-IN')}</h3>
                     </div>
                     <div className="w-10 h-10 rounded-xl bg-indigo-500/10 flex items-center justify-center text-indigo-400 border border-indigo-500/20">
                         <DollarSign className="w-5 h-5" />
                     </div>
                 </Card>
 
-                <Card className="bg-slate-900/40 border-slate-800/80 p-5 flex items-center justify-between shadow-xl">
+                <Card className="bg-white border-slate-200 p-5 flex items-center justify-between shadow-xl">
                     <div className="space-y-1">
-                        <span className="text-[9px] uppercase font-black tracking-wider text-slate-400">Companies Act Depr</span>
-                        <h3 className="text-2xl font-black text-slate-300 font-mono">
+                        <span className="text-[9px] uppercase font-black tracking-wider text-slate-500">Companies Act Depr</span>
+                        <h3 className="text-2xl font-black text-slate-700 font-mono">
                             {entityType === 'company' 
                                 ? `₹${totals.totalCompDepr.toLocaleString('en-IN', { maximumFractionDigits: 0 })}` 
                                 : 'N/A'
                             }
                         </h3>
                     </div>
-                    <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-400 border border-blue-500/20">
+                    <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-600 border border-blue-500/20">
                         <Calculator className="w-5 h-5" />
                     </div>
                 </Card>
 
-                <Card className="bg-slate-900/40 border-slate-800/80 p-5 flex items-center justify-between shadow-xl">
+                <Card className="bg-white border-slate-200 p-5 flex items-center justify-between shadow-xl">
                     <div className="space-y-1">
-                        <span className="text-[9px] uppercase font-black tracking-wider text-slate-400">Income Tax Depr</span>
-                        <h3 className="text-2xl font-black text-rose-400 font-mono">₹{totals.totalItDepr.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</h3>
+                        <span className="text-[9px] uppercase font-black tracking-wider text-slate-500">Income Tax Depr</span>
+                        <h3 className="text-2xl font-black text-rose-600 font-mono">₹{totals.totalItDepr.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</h3>
                     </div>
-                    <div className="w-10 h-10 rounded-xl bg-rose-500/10 flex items-center justify-center text-rose-455 border border-rose-500/20">
+                    <div className="w-10 h-10 rounded-xl bg-rose-500/10 flex items-center justify-center text-rose-600 border border-rose-500/20">
                         <Zap className="w-5 h-5" />
                     </div>
                 </Card>
 
-                <Card className={`p-5 flex items-center justify-between shadow-xl border ${entityType === 'individual' ? 'bg-slate-900/40 border-slate-800' : totals.netTaxImpact > 0 ? 'bg-emerald-500/5 border-emerald-500/20' : 'bg-rose-500/5 border-rose-500/20'}`}>
+                <Card className={`p-5 flex items-center justify-between shadow-xl border ${entityType === 'individual' ? 'bg-white border-slate-200' : totals.netTaxImpact > 0 ? 'bg-emerald-500/5 border-emerald-500/20' : 'bg-rose-500/5 border-rose-500/20'}`}>
                     <div className="space-y-1">
-                        <span className="text-[9px] uppercase font-black tracking-wider text-slate-400">
+                        <span className="text-[9px] uppercase font-black tracking-wider text-slate-500">
                             {entityType === 'individual' ? 'DTA / DTL Estimator' : totals.netTaxImpact > 0 ? 'Deferred Tax Asset (DTA)' : 'Deferred Tax Liability (DTL)'}
                         </span>
-                        <h3 className={`text-2xl font-black font-mono ${entityType === 'individual' ? 'text-slate-500' : totals.netTaxImpact > 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        <h3 className={`text-2xl font-black font-mono ${entityType === 'individual' ? 'text-slate-500' : totals.netTaxImpact > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
                             {entityType === 'individual' ? 'N/A' : `₹${Math.abs(totals.netDtaVal).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`}
                         </h3>
                     </div>
-                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${entityType === 'individual' ? 'bg-slate-800 text-slate-650 border-slate-700/30' : totals.netTaxImpact > 0 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border-rose-500/20'}`}>
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${entityType === 'individual' ? 'bg-slate-800 text-slate-500 border-slate-200' : totals.netTaxImpact > 0 ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20' : 'bg-rose-500/10 text-rose-600 border-rose-500/20'}`}>
                         {entityType === 'individual' ? <Calculator className="w-5 h-5" /> : totals.netTaxImpact > 0 ? <TrendingUp className="w-5 h-5" /> : <TrendingDown className="w-5 h-5" />}
                     </div>
                 </Card>
             </div>
 
-            {/* Dashboard Comparison Visuals & Action Bar */}
-            <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-                {/* Recharts Depreciation Chart */}
-                <Card className="lg:col-span-3 bg-slate-900/60 border-slate-800 shadow-2xl p-5 space-y-4">
-                    <div className="flex justify-between items-center border-b border-slate-850 pb-3">
-                        <h3 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-1.5 font-sans">
-                            <TrendingUp className="w-4 h-4 text-rose-500" /> Depreciation Cost Comparison (Schedule II vs WDV)
-                        </h3>
-                    </div>
-                    <div className="h-72">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={chartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b/60" />
-                                <XAxis dataKey="name" stroke="#64748b" tick={{ fontSize: 9 }} />
-                                <YAxis stroke="#64748b" tick={{ fontSize: 9 }} />
-                                <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', color: '#f8fafc', fontSize: 11 }} />
-                                <Legend wrapperStyle={{ fontSize: 11 }} />
-                                {entityType === 'company' && (
-                                    <Bar dataKey="Companies Act" fill="#3b82f6" name="Companies Act (Schedule II)" barSize={16} radius={[2, 2, 0, 0]} />
-                                )}
-                                <Bar dataKey="Income Tax Act" fill="#ec4899" name="Income Tax Act (Block WDV)" barSize={16} radius={[2, 2, 0, 0]} />
-                            </BarChart>
-                        </ResponsiveContainer>
-                    </div>
-                </Card>
+            {/* Chart: comparison only, no extra checklist */}
+            <section className="bg-white border border-slate-200 rounded-xl p-4">
+                <h2 className="text-sm font-medium text-slate-900 pb-3 border-b border-slate-200">Depreciation: Schedule II vs Income Tax WDV</h2>
+                <div className="h-72 mt-4">
+                    <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={chartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                            <XAxis dataKey="name" stroke="#64748b" tick={{ fontSize: 10 }} />
+                            <YAxis stroke="#64748b" tick={{ fontSize: 10 }} />
+                            <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', color: '#f8fafc', fontSize: 11 }} />
+                            <Legend wrapperStyle={{ fontSize: 11 }} />
+                            {entityType === 'company' && (
+                                <Bar dataKey="Companies Act" fill="#3b82f6" name="Companies Act (Schedule II)" barSize={16} radius={[2, 2, 0, 0]} />
+                            )}
+                            <Bar dataKey="Income Tax Act" fill="#ec4899" name="Income Tax Act (Block WDV)" barSize={16} radius={[2, 2, 0, 0]} />
+                        </BarChart>
+                    </ResponsiveContainer>
+                </div>
+            </section>
 
-                {/* Info and Checklist Notes */}
-                <Card className="lg:col-span-2 bg-slate-900/60 border-slate-800 shadow-2xl p-5 flex flex-col justify-between">
-                    <div>
-                        <div className="flex items-center gap-2 border-b border-slate-850 pb-3 mb-4">
-                            <Info className="w-4 h-4 text-rose-455" />
-                            <h3 className="text-sm font-bold uppercase tracking-wider text-white">Dual-Compliance Checklist</h3>
-                        </div>
-                        <ul className="space-y-3.5 text-xs text-slate-400 font-sans">
-                            <li className="flex gap-2">
-                                <span className="font-bold text-rose-400">1.</span>
-                                <div>
-                                    <strong className="text-slate-200 font-sans">Block WDV vs Component Accounting:</strong> The IT Act groups assets into blocks. Under Companies Act, verify if critical components have been capitalized separately.
-                                </div>
-                            </li>
-                            <li className="flex gap-2">
-                                <span className="font-bold text-rose-400">2.</span>
-                                <div>
-                                    <strong className="text-slate-200 font-sans">180-Day Rule Audit:</strong> Assets added on or after **October 4th** receive 50% block depreciation under Income Tax regulations.
-                                </div>
-                            </li>
-                            <li className="flex gap-2">
-                                <span className="font-bold text-rose-400">3.</span>
-                                <div>
-                                    <strong className="text-slate-200 font-sans">Salvage Value Cap:</strong> Residual salvage values should typically not exceed 5% of cost under Companies Act by default.
-                                </div>
-                            </li>
-                        </ul>
-                    </div>
-                    <Button onClick={exportDepreciationReport} className="w-full bg-emerald-600 hover:bg-emerald-500 font-bold transition-all text-xs uppercase tracking-wide mt-6 h-9">
-                        <FileSpreadsheet className="w-4 h-4 mr-2" /> Export Dual Depreciation Book
-                    </Button>
-                </Card>
-            </div>
-
-            {/* Assets Comparison Grid Table */}
-            <Card className="bg-slate-900/60 border-slate-800 shadow-2xl">
-                <CardHeader className="flex flex-row items-center justify-between border-b border-slate-800/60 pb-4">
-                    <CardTitle className="text-sm font-bold uppercase tracking-wider text-slate-200 flex items-center gap-2 font-sans">
-                        <Calculator className="w-4 h-4 text-rose-400" /> Asset Depreciation Register
-                    </CardTitle>
+            {/* Asset register */}
+            <section className="bg-white border border-slate-200 rounded-xl p-4">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+                    <h2 className="text-sm font-medium text-slate-900">Asset register <span className="text-slate-500 font-normal">({processedAssets.length})</span></h2>
                     {isDemoData && (
-                        <span className="px-2.5 py-1 rounded bg-yellow-500/10 border border-yellow-500/20 text-yellow-500 text-[10px] font-black uppercase tracking-wider animate-pulse">
-                            Simulation Mode
-                        </span>
+                        <span className="text-[11px] bg-amber-500/10 border border-amber-500/20 text-amber-700 px-2.5 py-1 rounded-full">Demo data</span>
                     )}
-                </CardHeader>
-                <CardContent className="pt-4">
-                    <div className="overflow-x-auto">
-                        <Table className="w-full text-left text-xs border-collapse">
-                            <TableHeader className="bg-slate-950 text-slate-400 font-bold uppercase tracking-wider font-sans">
-                                <TableRow className="hover:bg-transparent border-slate-850">
-                                    <TableHead>Asset Ledger Name</TableHead>
-                                    <TableHead>Category Mappings</TableHead>
-                                    <TableHead className="text-right font-sans">Opening Balance</TableHead>
-                                    <TableHead className="text-right font-sans">Additions (Qty/Amt)</TableHead>
-                                    <TableHead className="text-right font-sans">Co. Act Rate</TableHead>
-                                    <TableHead className="text-right font-sans">Co. Act Depr</TableHead>
-                                    <TableHead className="text-right font-sans">IT Act Rate</TableHead>
-                                    <TableHead className="text-right font-sans">IT Act Depr</TableHead>
-                                    <TableHead className="text-right font-sans">Variance</TableHead>
-                                    <TableHead className="text-center font-sans">Tax Effect</TableHead>
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody className="divide-y divide-slate-850/60 font-sans">
-                                {processedAssets.map((asset) => (
-                                    <TableRow key={asset.id} className="hover:bg-slate-900/30 border-slate-850">
-                                        <TableCell className="font-semibold text-slate-200">{asset.name}</TableCell>
-                                        <TableCell className="min-w-[180px]">
-                                            <Select value={asset.categoryKey} onValueChange={(v) => handleMappingChange(asset.name, v)}>
-                                                <SelectTrigger className="bg-slate-950 border-slate-850 text-slate-300 h-7 text-[11px] font-sans">
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent className="bg-slate-900 border-slate-855 text-slate-200 max-h-56 font-sans">
-                                                    {ASSET_CATEGORY_RULES.map(rule => (
-                                                        <SelectItem key={rule.key} value={rule.key} className="text-xs">
-                                                            {rule.label}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        </TableCell>
-                                        <TableCell className="text-right font-mono text-slate-350">₹{asset.openingBalance.toLocaleString('en-IN')}</TableCell>
-                                        <TableCell className="text-right">
-                                            {asset.additions.length > 0 ? (
-                                                <div className="space-y-1">
-                                                    {asset.additions.map((add, i) => (
-                                                        <div key={i} className="text-[10px] text-slate-300 font-sans">
-                                                            <span className="font-mono font-semibold">₹{add.amount.toLocaleString('en-IN')}</span>
-                                                            <span className={`ml-1.5 px-1 py-0.2 rounded text-[8px] font-black uppercase tracking-wider ${add.isLessThan180 ? 'bg-amber-500/10 border border-amber-500/20 text-amber-400' : 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400'}`}>
-                                                                {add.isLessThan180 ? '< 180 Days' : '>= 180 Days'}
-                                                            </span>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            ) : (
-                                                <span className="text-slate-600 font-sans">-</span>
-                                            )}
-                                        </TableCell>
-                                        <TableCell className="text-right font-mono text-slate-400">{entityType === 'company' ? `${asset.compAnnualRate.toFixed(2)}%` : 'N/A'}</TableCell>
-                                        <TableCell className="text-right font-mono font-bold text-slate-300">{entityType === 'company' ? `₹${asset.compDepr.toLocaleString('en-IN')}` : 'N/A'}</TableCell>
-                                        <TableCell className="text-right font-mono text-slate-400">{asset.itWdvRate}%</TableCell>
-                                        <TableCell className="text-right font-mono font-bold text-slate-350">₹{asset.itDepr.toLocaleString('en-IN')}</TableCell>
-                                        <TableCell className={`text-right font-mono font-semibold ${entityType === 'individual' ? 'text-slate-650' : asset.variance > 0 ? 'text-blue-400' : (asset.variance < 0 ? 'text-pink-400' : 'text-slate-500')}`}>
-                                            {entityType === 'individual' ? 'N/A' : `${asset.variance > 0 ? '+' : ''}₹${asset.variance.toLocaleString('en-IN')}`}
-                                        </TableCell>
-                                        <TableCell className="text-center">
-                                            {entityType === 'individual' ? (
-                                                <span className="text-slate-650 font-bold uppercase tracking-wider text-[10px] font-sans">N/A</span>
-                                            ) : asset.type !== 'NIL' ? (
-                                                <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider inline-block ${asset.type === 'DTA' ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400' : 'bg-amber-500/10 border border-amber-500/20 text-amber-400'}`}>
-                                                    {asset.type}: ₹{asset.deferredTaxImpact.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                </div>
+                <div className="overflow-x-auto mt-2">
+                    <Table className="w-full text-left text-xs">
+                        <TableHeader className="text-slate-500">
+                            <TableRow className="hover:bg-transparent border-slate-200">
+                                <TableHead>Asset</TableHead>
+                                <TableHead>Category</TableHead>
+                                <TableHead className="text-right">Opening</TableHead>
+                                <TableHead className="text-right">Additions</TableHead>
+                                <TableHead className="text-right">Companies Act</TableHead>
+                                <TableHead className="text-right">Income Tax</TableHead>
+                                <TableHead className="text-right">Variance</TableHead>
+                                <TableHead className="text-center">Deferred tax</TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody className="divide-y divide-slate-200">
+                            {processedAssets.map((asset) => (
+                                <TableRow key={asset.id} className="hover:bg-white border-slate-200">
+                                    <TableCell className="font-medium text-slate-800">{asset.name}</TableCell>
+                                    <TableCell className="min-w-[180px]">
+                                        <Select value={asset.categoryKey} onValueChange={(v) => handleMappingChange(asset.name, v)}>
+                                            <SelectTrigger className="bg-slate-50 border-slate-200 text-slate-700 h-8 text-[11px]">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent className="bg-white border-slate-200 text-slate-800 max-h-56">
+                                                {ASSET_CATEGORY_RULES.map(rule => (
+                                                    <SelectItem key={rule.key} value={rule.key} className="text-xs">
+                                                        {rule.label}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </TableCell>
+                                    <TableCell className="text-right font-mono text-slate-700">₹{asset.openingBalance.toLocaleString('en-IN')}</TableCell>
+                                    <TableCell className="text-right font-mono text-slate-700">
+                                        {asset.additions.length > 0 ? asset.additions.map((add, i) => (
+                                            <div key={i}>
+                                                ₹{add.amount.toLocaleString('en-IN')}
+                                                <span className={`ml-1.5 text-[10px] ${add.isLessThan180 ? 'text-amber-700' : 'text-emerald-600'}`}>
+                                                    {add.isLessThan180 ? '<180 days' : '180+ days'}
                                                 </span>
-                                            ) : (
-                                                <span className="text-slate-600 font-bold uppercase tracking-wider text-[10px] font-sans">-</span>
-                                            )}
-                                        </TableCell>
-                                    </TableRow>
-                                ))}
-                            </TableBody>
-                        </Table>
-                    </div>
-                </CardContent>
-            </Card>
+                                            </div>
+                                        )) : <span className="text-slate-600">-</span>}
+                                    </TableCell>
+                                    <TableCell className="text-right font-mono text-slate-800">{entityType === 'company' ? `₹${asset.compDepr.toLocaleString('en-IN')}` : 'N/A'}</TableCell>
+                                    <TableCell className="text-right font-mono text-slate-800">₹{asset.itDepr.toLocaleString('en-IN')}</TableCell>
+                                    <TableCell className={`text-right font-mono ${entityType === 'individual' ? 'text-slate-500' : asset.variance > 0 ? 'text-blue-600' : (asset.variance < 0 ? 'text-pink-600' : 'text-slate-500')}`}>
+                                        {entityType === 'individual' ? 'N/A' : `${asset.variance > 0 ? '+' : ''}₹${asset.variance.toLocaleString('en-IN')}`}
+                                    </TableCell>
+                                    <TableCell className="text-center">
+                                        {entityType === 'individual' ? (
+                                            <span className="text-slate-500">N/A</span>
+                                        ) : asset.type !== 'NIL' ? (
+                                            <span className={`text-xs ${asset.type === 'DTA' ? 'text-emerald-600' : 'text-amber-700'}`}>
+                                                {asset.type}: ₹{asset.deferredTaxImpact.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                                            </span>
+                                        ) : (
+                                            <span className="text-slate-600">-</span>
+                                        )}
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                </div>
+            </section>
         </div>
     );
 }

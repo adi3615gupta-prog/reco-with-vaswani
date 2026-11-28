@@ -184,10 +184,31 @@ export default function TallyLedgerImport({ onBack }: TallyLedgerImportProps) {
     setFetchProgress({ current: 1, total: names.length, ledgerName: 'Fetching vouchers & balances from Tally...' });
 
     try {
-      const [allEntries, balances] = await Promise.all([
-        fetchLedgerVouchers(names, fromDate, toDate, config),
-        fetchLedgerBalances(names, fromDate, toDate, config, companyInfo?.financialYear),
-      ]);
+      const allEntries = await fetchLedgerVouchers(names, fromDate, toDate, config);
+      setFetchProgress({ current: names.length, total: names.length, ledgerName: 'Fetching opening & closing balances...' });
+
+      let balances = new Map<string, LedgerBalanceSummary>();
+      try {
+        balances = await fetchLedgerBalances(names, fromDate, toDate, config, allEntries);
+      } catch (balErr) {
+        console.warn('[TallyLedgerImport] Balance fetch failed, falling back to cached ledger list:', balErr);
+        for (const name of names) {
+          const cached = allLedgers.find(l => l.name.toUpperCase() === name.toUpperCase());
+          const fallbackClosing = cached?.signedClosingBalance ?? 0;
+          const lEntries = allEntries.filter(e => e.ledgerName.toUpperCase() === name.toUpperCase());
+          const pDr = lEntries.reduce((s, e) => s + e.debit, 0);
+          const pCr = lEntries.reduce((s, e) => s + e.credit, 0);
+          balances.set(name, {
+            ledgerName: name,
+            parent: cached?.parent || '',
+            openingBalance: cached?.signedOpeningBalance ?? Math.round((fallbackClosing - (pDr - pCr)) * 100) / 100,
+            closingBalance: fallbackClosing,
+            tallyDebitTotal: pDr,
+            tallyCreditTotal: pCr,
+          });
+        }
+      }
+
       setVoucherEntries(allEntries);
       setLedgerBalances(balances);
       setCurrentStep('results');
@@ -197,7 +218,7 @@ export default function TallyLedgerImport({ onBack }: TallyLedgerImportProps) {
     } finally {
       setFetchingVouchers(false);
     }
-  }, [selectedLedgers, fromDate, toDate, config, companyInfo?.financialYear]);
+  }, [selectedLedgers, fromDate, toDate, config, allLedgers]);
 
   // ─── Sorted & Filtered Results ───────────────────────────
 

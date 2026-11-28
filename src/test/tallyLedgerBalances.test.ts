@@ -35,99 +35,127 @@ describe('Tally Ledger Opening & Closing Balances', () => {
     expect(parseTallySignedBalance('-12,345.00 Cr')).toBe(-12345);
   });
 
-  it('fetchLedgerBalances resolves exact mid-year Opening Balance from prevDayClosing and Closing Balance from period end', async () => {
+  it('fetchLedgerBalances resolves exact mid-year Opening Balance and Closing Balance sequentially without concurrent queries', async () => {
     const mockFetch = vi.fn(async (_port: number, xml: string) => {
-      if (xml.includes('LedgerPeriodBalances')) {
-        // Period: 2026-10-01 to 2026-12-31; BooksFrom: 2026-04-01
-        // Master opening (1-Apr) = 10,000 Dr (-10000)
-        // Transactions Apr-Sep = +15,000 Dr net -> Opening on 1-Oct = 25,000 Dr
-        // Transactions Oct-Dec = 30,000 Dr / 5,000 Cr -> Closing on 31-Dec = 50,000 Dr (-50000)
-        return `<ENVELOPE><BODY><DATA><COLLECTION>
-          <LEDGER NAME="ABC Traders">
-            <PARENT>Sundry Debtors</PARENT>
-            <OPENINGBALANCE>-10000.00</OPENINGBALANCE>
-            <CLOSINGBALANCE>-50000.00</CLOSINGBALANCE>
-            <DEBITTOTALS>-30000.00</DEBITTOTALS>
-            <CREDITTOTALS>5000.00</CREDITTOTALS>
-          </LEDGER>
-          <LEDGER NAME="XYZ &amp; Co">
-            <PARENT>Sundry Creditors</PARENT>
-            <OPENINGBALANCE>5000.00</OPENINGBALANCE>
-            <CLOSINGBALANCE>12000.00</CLOSINGBALANCE>
-            <DEBITTOTALS>-3000.00</DEBITTOTALS>
-            <CREDITTOTALS>8000.00</CREDITTOTALS>
-          </LEDGER>
-        </COLLECTION></DATA></BODY></ENVELOPE>`;
-      }
-      if (xml.includes('LedgerPrevDayClosing')) {
-        expect(xml).toContain('<SVTODATE>20260930</SVTODATE>');
-        return `<ENVELOPE><BODY><DATA><COLLECTION>
-          <LEDGER NAME="ABC Traders">
-            <CLOSINGBALANCE>-25000.00</CLOSINGBALANCE>
-          </LEDGER>
-          <LEDGER NAME="XYZ &amp; Co">
-            <CLOSINGBALANCE>7000.00</CLOSINGBALANCE>
-          </LEDGER>
-        </COLLECTION></DATA></BODY></ENVELOPE>`;
-      }
-      return '';
-    });
-
-    (window as any).electronAPI = { fetchTallyData: mockFetch };
-
-    const result = await fetchLedgerBalances(
-      ['ABC Traders', 'XYZ & Co'],
-      '2026-10-01',
-      '2026-12-31',
-      { host: 'localhost', port: 9000 },
-      '20260401'
-    );
-
-    const abc = result.get('ABC Traders')!;
-    expect(abc.openingBalance).toBe(25000); // 25,000 Dr
-    expect(abc.closingBalance).toBe(50000); // 50,000 Dr
-    expect(abc.tallyDebitTotal).toBe(30000);
-    expect(abc.tallyCreditTotal).toBe(5000);
-
-    const xyz = result.get('XYZ & Co')!;
-    expect(xyz.openingBalance).toBe(-7000); // 7,000 Cr
-    expect(xyz.closingBalance).toBe(-12000); // 12,000 Cr
-  });
-
-  it('fetchLedgerBalances uses masterOpening when fromDate is on or before BooksFrom', async () => {
-    const mockFetch = vi.fn(async (_port: number, xml: string) => {
-      if (xml.includes('LedgerPeriodBalances')) {
-        return `<ENVELOPE><BODY><DATA><COLLECTION>
-          <LEDGER NAME="HDFC Bank">
-            <PARENT>Bank Accounts</PARENT>
-            <OPENINGBALANCE>-150000.00</OPENINGBALANCE>
-            <CLOSINGBALANCE>-180000.00</CLOSINGBALANCE>
-            <DEBITTOTALS>-50000.00</DEBITTOTALS>
-            <CREDITTOTALS>20000.00</CREDITTOTALS>
-          </LEDGER>
-        </COLLECTION></DATA></BODY></ENVELOPE>`;
-      }
-      // Simulate Tally ignoring SVTODATE < BooksFrom and returning year-end balance
+      expect(xml).toContain('LedgerBalancesAsOfDate');
+      expect(xml).toContain('<SVTODATE>20261231</SVTODATE>');
+      expect(xml).not.toContain('<SVFROMDATE>');
+      expect(xml).not.toContain('DEBITTOTALS');
+      expect(xml).not.toContain('<FILTER>');
       return `<ENVELOPE><BODY><DATA><COLLECTION>
-        <LEDGER NAME="HDFC Bank">
-          <CLOSINGBALANCE>-180000.00</CLOSINGBALANCE>
+        <LEDGER NAME="ABC Traders">
+          <PARENT>Sundry Debtors</PARENT>
+          <OPENINGBALANCE>-10000.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-50000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="XYZ &amp; Co">
+          <PARENT>Sundry Creditors</PARENT>
+          <OPENINGBALANCE>5000.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>12000.00</CLOSINGBALANCE>
         </LEDGER>
       </COLLECTION></DATA></BODY></ENVELOPE>`;
     });
 
     (window as any).electronAPI = { fetchTallyData: mockFetch };
 
+    const periodEntries: LedgerVoucherEntry[] = [
+      {
+        date: '2026-10-15',
+        voucherNumber: 'S-1',
+        voucherType: 'Sales',
+        partyName: 'Sales',
+        debit: 30000,
+        credit: 0,
+        narration: '',
+        ledgerName: 'ABC Traders',
+      },
+      {
+        date: '2026-11-10',
+        voucherNumber: 'R-1',
+        voucherType: 'Receipt',
+        partyName: 'HDFC Bank',
+        debit: 0,
+        credit: 5000,
+        narration: '',
+        ledgerName: 'ABC Traders',
+      },
+      {
+        date: '2026-10-20',
+        voucherNumber: 'P-1',
+        voucherType: 'Purchase',
+        partyName: 'Purchase',
+        debit: 0,
+        credit: 8000,
+        narration: '',
+        ledgerName: 'XYZ & Co',
+      },
+      {
+        date: '2026-12-01',
+        voucherNumber: 'PAY-1',
+        voucherType: 'Payment',
+        partyName: 'HDFC Bank',
+        debit: 3000,
+        credit: 0,
+        narration: '',
+        ledgerName: 'XYZ & Co',
+      },
+    ];
+
     const result = await fetchLedgerBalances(
-      ['HDFC Bank'],
+      ['ABC Traders', 'XYZ & Co'],
+      '2026-10-01',
+      '2026-12-31',
+      { host: 'localhost', port: 9000 },
+      periodEntries
+    );
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    const abc = result.get('ABC Traders')!;
+    expect(abc.openingBalance).toBe(25000); // 50,000 Dr - (30,000 - 5,000) = 25,000 Dr
+    expect(abc.closingBalance).toBe(50000); // 50,000 Dr
+    expect(abc.tallyDebitTotal).toBe(30000);
+    expect(abc.tallyCreditTotal).toBe(5000);
+
+    const xyz = result.get('XYZ & Co')!;
+    expect(xyz.openingBalance).toBe(-7000); // -12,000 - (3,000 - 8,000) = -7,000 (7,000 Cr)
+    expect(xyz.closingBalance).toBe(-12000); // 12,000 Cr
+  });
+
+  it('fetchLedgerBalances handles full-FY and dormant ledgers cleanly', async () => {
+    const mockFetch = vi.fn(async () => `<ENVELOPE><BODY><DATA><COLLECTION>
+      <LEDGER NAME="HDFC Bank">
+        <PARENT>Bank Accounts</PARENT>
+        <OPENINGBALANCE>-150000.00</OPENINGBALANCE>
+        <CLOSINGBALANCE>-180000.00</CLOSINGBALANCE>
+      </LEDGER>
+      <LEDGER NAME="Dormant Creditor">
+        <PARENT>Sundry Creditors</PARENT>
+        <OPENINGBALANCE>40000.00</OPENINGBALANCE>
+        <CLOSINGBALANCE>40000.00</CLOSINGBALANCE>
+      </LEDGER>
+    </COLLECTION></DATA></BODY></ENVELOPE>`);
+
+    (window as any).electronAPI = { fetchTallyData: mockFetch };
+
+    const result = await fetchLedgerBalances(
+      ['HDFC Bank', 'Dormant Creditor'],
       '2026-04-01',
       '2027-03-31',
       { host: 'localhost', port: 9000 },
-      '20260401'
+      [
+        { date: '2026-05-01', voucherNumber: '1', voucherType: 'Receipt', partyName: 'A', debit: 50000, credit: 0, narration: '', ledgerName: 'HDFC Bank' },
+        { date: '2026-06-01', voucherNumber: '2', voucherType: 'Payment', partyName: 'B', debit: 0, credit: 20000, narration: '', ledgerName: 'HDFC Bank' },
+      ]
     );
 
     const hdfc = result.get('HDFC Bank')!;
-    expect(hdfc.openingBalance).toBe(150000); // Master opening 1,50,000 Dr
-    expect(hdfc.closingBalance).toBe(180000); // Closing 1,80,000 Dr
+    expect(hdfc.openingBalance).toBe(150000); // 1,50,000 Dr
+    expect(hdfc.closingBalance).toBe(180000); // 1,80,000 Dr
+
+    const dormant = result.get('Dormant Creditor')!;
+    expect(dormant.openingBalance).toBe(-40000); // 40,000 Cr
+    expect(dormant.closingBalance).toBe(-40000); // 40,000 Cr
   });
 
   it('buildLedgerImportWorkbook enters Opening Balance, Current Total, and Closing Balance with zero merges', () => {

@@ -81,17 +81,27 @@ import {
 } from '@/lib/tallyXmlEngine';
 import { pingTally, fetchCompanyInfo, sendTallyRequest, fetchAllLedgerNames, TallyCompanyInfo, clearTallyMetadataCache } from '@/lib/tallyApi';
 import { Gstr2bDirectEntryTab } from '@/components/Gstr2bDirectEntryTab';
+import { BankStatementImport } from '@/components/BankStatementImport';
 
 interface TallyXmlSuiteProps {
   onBack?: () => void;
 }
 
-type ActiveTab = 'vouchers' | 'gstr2b' | 'masters' | 'impact';
+type ActiveTab = 'home' | 'vouchers' | 'gstr2b' | 'masters' | 'impact' | 'bank';
+
+const MODULE_TITLES: Record<string, string> = {
+  vouchers: 'Universal Vouchers (Multi-Entry)',
+  gstr2b: 'GSTR-2B Direct Entry',
+  bank: 'Bank Statement Import',
+  masters: 'Masters (Ledgers)',
+  impact: 'Impact Report',
+};
 
 export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
   const confirm = useConfirm();
   // Tab State - Universal Multi-Entry Voucher Studio
-  const [activeTab, setActiveTab] = useState<ActiveTab>('vouchers');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const [subPanel, setSubPanel] = useState<'entry' | 'masters' | 'impact'>('entry');
 
   // Company Name
   const [companyName, setCompanyName] = useState<string>('');
@@ -225,9 +235,9 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
   const handleValidate = useCallback(() => {
     let currentIssues: ValidationIssue[] = [];
 
-    if (activeTab === 'vouchers') {
+    if (subPanel !== 'masters' && activeTab === 'vouchers') {
       currentIssues = validateMultiEntryVouchers(multiVouchers);
-    } else if (activeTab === 'masters') {
+    } else if (subPanel === 'masters') {
       currentIssues = validateMasterLedgers(masters);
     }
 
@@ -240,7 +250,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
       const errCount = currentIssues.filter((i) => i.severity === 'error').length;
       toast.error(`Found ${errCount} validation errors. Review highlighted rows.`);
     }
-  }, [activeTab, multiVouchers, masters]);
+  }, [activeTab, subPanel, multiVouchers, masters]);
 
   // Automated Ledger Extraction
   const handleFetchLedgers = useCallback(() => {
@@ -251,7 +261,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
 
     const newCount = updatedMasters.length - masters.length;
     setMasters(updatedMasters);
-    setActiveTab('masters');
+    setSubPanel('masters');
 
     if (newCount > 0) {
       toast.success(`Extracted ${newCount} new unique ledger(s) into Masters table!`);
@@ -288,10 +298,10 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
     let xml = '';
     let filename = 'Universal_Vouchers.xml';
 
-    if (activeTab === 'vouchers') {
+    if (subPanel !== 'masters' && activeTab === 'vouchers') {
       xml = generateMultiEntryXml(multiVouchers, companyName);
       filename = 'Universal_Vouchers.xml';
-    } else if (activeTab === 'masters') {
+    } else if (subPanel === 'masters') {
       xml = generateMasterLedgersXml(masters, companyName);
       filename = 'Masters.xml';
     } else {
@@ -314,7 +324,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
     URL.revokeObjectURL(url);
 
     toast.success(`Generated & downloaded ${filename} successfully!`);
-  }, [activeTab, multiVouchers, masters, companyName]);
+  }, [activeTab, subPanel, multiVouchers, masters, companyName]);
 
   // Intelligent Ledger Parent Group Inference
   const inferLedgerGroup = (name: string): string => {
@@ -405,9 +415,9 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
 
     // Standard Push for <= 500 vouchers or Masters
     let xml = '';
-    if (activeTab === 'vouchers') {
+    if (subPanel !== 'masters' && activeTab === 'vouchers') {
       xml = generateMultiEntryXml(multiVouchers, companyName);
-    } else if (activeTab === 'masters') {
+    } else if (subPanel === 'masters') {
       xml = generateMasterLedgersXml(masters, companyName);
     }
 
@@ -459,11 +469,11 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
       toast.dismiss(toastId);
       toast.error(`Push failed: ${err.message || 'Cannot reach Tally on port 9000.'}`);
     }
-  }, [activeTab, multiVouchers, masters, companyName, tallyHost, tallyPort]);
+  }, [activeTab, subPanel, multiVouchers, masters, companyName, tallyHost, tallyPort]);
 
   // Direct Push to TallyPrime with Proactive Missing Ledgers Check
   const handlePushToTally = useCallback(async () => {
-    if (activeTab === 'masters') {
+    if (subPanel === 'masters') {
       await executeVoucherPush();
       return;
     }
@@ -494,7 +504,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
     }
 
     await executeVoucherPush();
-  }, [activeTab, getCandidateLedgerNames, tallyHost, tallyPort, executeVoucherPush]);
+  }, [activeTab, subPanel, getCandidateLedgerNames, tallyHost, tallyPort, executeVoucherPush]);
 
   // Auto-Create Missing Ledgers in Tally, then Push Vouchers
   const handleAutoCreateAndPush = useCallback(async () => {
@@ -557,7 +567,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
           handleFetchLedgers();
         } else if (key === 'I') {
           e.preventDefault();
-          setActiveTab('impact');
+          setSubPanel('impact');
         } else if (key === 'B' && activeTab === 'multi') {
           e.preventDefault();
           handleAutoBalance();
@@ -567,7 +577,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleValidate, handleDownloadXml, handleFetchLedgers, handleAutoBalance, activeTab]);
+  }, [handleValidate, handleDownloadXml, handleFetchLedgers, handleAutoBalance, activeTab, subPanel]);
 
   // Clipboard Paste Parser for Universal Multi-Entry Vouchers
   const handlePasteUniversalFromClipboard = async () => {
@@ -648,47 +658,32 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
   const handleDownloadSampleTemplate = () => {
     const wb = XLSX.utils.book_new();
 
-    // Sheet 1: Universal Multi-Line Template (Purchase, Sales, Journal, Payroll, Payments)
-    const multiLineHeaders = [
-      'Date',
-      'Voucher Type',
-      'Voucher Number',
-      'Reference Number',
-      'Ledger Name',
-      'Dr / Cr',
-      'Amount',
-      'Narration',
+    // Sheet 1: Slot template — one voucher per row; ledger names are typed in cells, not headers
+    const slotHeaders = [
+      'Date', 'Voucher Type', 'Voucher Number', 'Narration',
+      'Dr Ledger 1', 'Dr Amount 1', 'Dr Ledger 2', 'Dr Amount 2', 'Dr Ledger 3', 'Dr Amount 3',
+      'Cr Ledger 1', 'Cr Amount 1', 'Cr Ledger 2', 'Cr Amount 2',
+      'Dr Total', 'Cr Total', 'Check',
     ];
-
-    const multiLineSampleRows = [
-      // Purchase Voucher with GST
-      ['2026-04-01', 'Purchase', 'PUR-001', 'INV-9021', 'ABC Suppliers', 'Cr', 11800, 'Raw material purchase 18%'],
-      ['2026-04-01', 'Purchase', 'PUR-001', 'INV-9021', 'Purchase 18%', 'Dr', 10000, 'Raw material purchase 18%'],
-      ['2026-04-01', 'Purchase', 'PUR-001', 'INV-9021', 'Input CGST 9%', 'Dr', 900, 'Raw material purchase 18%'],
-      ['2026-04-01', 'Purchase', 'PUR-001', 'INV-9021', 'Input SGST 9%', 'Dr', 900, 'Raw material purchase 18%'],
-
-      // Sales Voucher with IGST
-      ['2026-04-02', 'Sales', 'SAL-001', 'INV-1001', 'XYZ Global Corp', 'Dr', 59000, 'Finished goods supply'],
-      ['2026-04-02', 'Sales', 'SAL-001', 'INV-1001', 'Sales 18%', 'Cr', 50000, 'Finished goods supply'],
-      ['2026-04-02', 'Sales', 'SAL-001', 'INV-1001', 'Output IGST 18%', 'Cr', 9000, 'Finished goods supply'],
-
-      // Payment Voucher
-      ['2026-04-03', 'Payment', 'PAY-001', '', 'Office Rent A/c', 'Dr', 25000, 'Office rent for April via NEFT'],
-      ['2026-04-03', 'Payment', 'PAY-001', '', 'HDFC Bank A/c', 'Cr', 25000, 'Office rent for April via NEFT'],
-
-      // Receipt Voucher
-      ['2026-04-04', 'Receipt', 'REC-001', '', 'State Bank of India', 'Dr', 50000, 'Customer payment received'],
-      ['2026-04-04', 'Receipt', 'REC-001', '', 'XYZ Global Corp', 'Cr', 50000, 'Customer payment received'],
-
-      // Journal / Payroll Voucher
-      ['2026-04-05', 'Journal', 'JRN-001', '', 'Salary Expenses', 'Dr', 100000, 'April 2026 staff salary'],
-      ['2026-04-05', 'Journal', 'JRN-001', '', 'TDS Payable', 'Cr', 10000, 'April 2026 staff salary'],
-      ['2026-04-05', 'Journal', 'JRN-001', '', 'HDFC Bank A/c', 'Cr', 90000, 'April 2026 staff salary'],
+    const padRow = (r: Array<string | number>) => [...r, ...Array(14 - r.length).fill('')];
+    const slotSamples = [
+      ['2026-04-01', 'Purchase', 'PUR-001', 'Raw material purchase 18%', 'Purchase 18%', 10000, 'Input CGST 9%', 900, 'Input SGST 9%', 900, 'ABC Suppliers', 11800],
+      ['2026-04-02', 'Sales', 'SAL-001', 'Finished goods supply', 'XYZ Global Corp', 59000, '', '', '', '', 'Sales 18%', 50000, 'Output IGST 18%', 9000],
+      ['2026-04-03', 'Payment', 'PAY-001', 'Office rent for April via NEFT', 'Office Rent A/c', 25000, '', '', '', '', 'HDFC Bank A/c', 25000],
+      ['2026-04-04', 'Receipt', 'REC-001', 'Customer payment received', 'State Bank of India', 50000, '', '', '', '', 'XYZ Global Corp', 50000],
+      ['2026-04-05', 'Journal', 'JRN-001', 'April 2026 staff salary', 'Salary Expenses', 100000, '', '', '', '', 'TDS Payable', 10000, 'HDFC Bank A/c', 90000],
     ];
-
-    const ws1 = XLSX.utils.aoa_to_sheet([multiLineHeaders, ...multiLineSampleRows]);
+    const ws1 = XLSX.utils.aoa_to_sheet([slotHeaders, ...slotSamples.map(padRow)]);
+    // Totals and Check are live formulas: Dr amounts are F,H,J; Cr amounts are L,N
+    slotSamples.forEach((_, i) => {
+      const r = i + 2;
+      ws1['O' + r] = { t: 'n', f: 'SUM(F' + r + ',H' + r + ',J' + r + ')' };
+      ws1['P' + r] = { t: 'n', f: 'SUM(L' + r + ',N' + r + ')' };
+      ws1['Q' + r] = { t: 's', f: 'IF(ROUND(O' + r + '-P' + r + ',2)=0,"OK","MISMATCH")' };
+    });
+    ws1['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: slotSamples.length, c: slotHeaders.length - 1 } });
     ws1['!merges'] = [];
-    XLSX.utils.book_append_sheet(wb, ws1, 'Universal_Vouchers');
+    XLSX.utils.book_append_sheet(wb, ws1, 'Voucher_Entries');
 
     // Sheet 2: Flat 2-Leg Template (For Bank Statements & Simple Cash Book)
     const flatHeaders = [
@@ -1302,12 +1297,10 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
-                  SUITE 09
-                </span>
-                <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-                  Tally Entries Maker
+                <h1 className="text-lg font-semibold text-slate-900">
+                  Tally entries maker
                 </h1>
+                <span className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full">Suite 09</span>
               </div>
               <p className="text-xs text-slate-500 hidden sm:block">
                 High-speed tabular voucher ingestion, auto-balancing, and direct Port 9000 XML push
@@ -1341,7 +1334,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                 <span className="font-mono text-[11px]">
                   {isCheckingTally ? 'Connecting...' : `Connect Tally (${tallyPort})`}
                 </span>
-                <RefreshCw className={`w-3 h-3 text-slate-400 ${isCheckingTally ? 'animate-spin text-rose-600' : ''}`} />
+                <RefreshCw className={`w-3 h-3 text-slate-500 ${isCheckingTally ? 'animate-spin text-rose-600' : ''}`} />
               </button>
             )}
 
@@ -1357,7 +1350,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
             {/* Quick XML Actions */}
             <button
               onClick={suiteMode === 'entry' ? handleDownloadXml : handleDownloadAlterationXml}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-xs transition-all hover:scale-[1.02] cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-800 text-white text-xs font-semibold shadow-xs transition-all hover:scale-[1.02] cursor-pointer"
               title={suiteMode === 'entry' ? "Download Vouchers XML (Ctrl+Shift+G)" : "Download Vouchers_Alteration.xml (ACTION=Alter)"}
             >
               <Download className="w-3.5 h-3.5" />
@@ -1372,7 +1365,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                   ? suiteMode === 'entry'
                     ? 'bg-rose-600 hover:bg-rose-700 text-white hover:scale-[1.02]'
                     : 'bg-indigo-600 hover:bg-indigo-700 text-white hover:scale-[1.02]'
-                  : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                  : 'bg-slate-200 text-slate-500 cursor-not-allowed'
               }`}
               title={suiteMode === 'entry' ? "Push directly into active TallyPrime company via Port 9000 (ACTION=Create)" : "Push alterations into active TallyPrime company via Port 9000 (ACTION=Alter)"}
             >
@@ -1437,80 +1430,40 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
           </div>
         </div>
 
-        {/* 2. SUB-NAVIGATION TABS (ENTRY MODE - UNIFIED UNIVERSAL MULTI-ENTRY) */}
-        {suiteMode === 'entry' && (
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 border-t border-slate-100 flex items-center justify-between gap-2 overflow-x-auto">
-            <nav className="flex space-x-1 py-1.5">
+        {/* MODULE HEADER: shown only inside a module. Back returns to the cards. */}
+        {suiteMode === 'entry' && activeTab !== 'home' && (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 border-t border-slate-100 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
               <button
+                type="button"
                 onClick={() => {
-                  setActiveTab('vouchers');
+                  setActiveTab('home');
                   setIssues([]);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 ${
-                  activeTab === 'vouchers'
-                    ? 'bg-rose-50 text-rose-700 border border-rose-200/80 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/60'
-                }`}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100/60 cursor-pointer"
               >
-                <span>Universal Vouchers (Multi-Entry)</span>
-                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-white border border-slate-200 font-bold">
-                  {multiVouchers.length}
-                </span>
+                ← All modules
               </button>
-
-              <button
-                onClick={() => {
-                  setActiveTab('gstr2b');
-                  setIssues([]);
-                }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 ${
-                  activeTab === 'gstr2b'
-                    ? 'bg-rose-50 text-rose-700 border border-rose-200/80 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/60'
-                }`}
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-                <span>GSTR-2B Direct Entry</span>
-                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
-                  2B
-                </span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setActiveTab('masters');
-                  setIssues([]);
-                }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 ${
-                  activeTab === 'masters'
-                    ? 'bg-rose-50 text-rose-700 border border-rose-200/80 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/60'
-                }`}
-              >
-                <span>Masters (Ledgers)</span>
-                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-white border border-slate-200 font-bold">
-                  {masters.length}
-                </span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setActiveTab('impact');
-                  setIssues([]);
-                }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 ${
-                  activeTab === 'impact'
-                    ? 'bg-rose-50 text-rose-700 border border-rose-200/80 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/60'
-                }`}
-              >
-                <Eye className="w-3.5 h-3.5 text-slate-500" />
-                <span>Impact Report</span>
-              </button>
-            </nav>
-
-            {/* Quick Shortcuts Help Legend */}
-            <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-400 font-mono">
+              <span className="text-sm font-bold text-slate-800">{MODULE_TITLES[activeTab]}</span>
+              <div className="flex items-center gap-1">
+                {([['entry', 'Entry'], ['masters', 'Masters (Ledgers)'], ['impact', 'Impact Report']] as const).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => {
+                      setSubPanel(k);
+                      setIssues([]);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                      subPanel === k ? 'bg-rose-50 text-rose-700 border border-rose-200/80' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/60'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-500 font-mono">
               <span>Ctrl+Shift+V (Validate)</span>
               <span>•</span>
               <span>Ctrl+Shift+T (Fetch Ledgers)</span>
@@ -1549,8 +1502,44 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
         {/* ========================================================================= */}
         {suiteMode === 'entry' && (
           <>
+            {/* HOME: one card per module. Clicking a card opens only that module. */}
+            {activeTab === 'home' && (
+              <div className="space-y-3">
+                <p className="text-sm text-slate-500">Select a module to start.</p>
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
+                  {[
+                    { key: 'vouchers', title: 'Universal Vouchers', desc: 'Multi-entry vouchers from Excel, clipboard or manual entry', badge: String(multiVouchers.length), Icon: FileSpreadsheet, iconTone: 'text-rose-600' },
+                    { key: 'gstr2b', title: 'GSTR-2B Direct Entry', desc: 'Inward supplies from GSTR-2B straight into Tally', badge: '2B', Icon: CheckCircle2, iconTone: 'text-emerald-600' },
+                    { key: 'bank', title: 'Bank Statement Import', desc: 'Excel or PDF statements, verified and loaded as vouchers', badge: null, Icon: FileUp, iconTone: 'text-blue-600' },
+                  ].map((c) => (
+                    <button
+                      key={c.key}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(c.key as ActiveTab);
+                        setSubPanel('entry');
+                        setIssues([]);
+                      }}
+                      className="text-left p-4 rounded-2xl border border-slate-200 bg-white shadow-2xs hover:border-slate-300 hover:shadow-xs transition-all cursor-pointer"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center">
+                          <c.Icon className={`w-4.5 h-4.5 ${c.iconTone}`} />
+                        </div>
+                        {c.badge && (
+                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-full bg-white border border-slate-200 font-bold text-slate-600">{c.badge}</span>
+                        )}
+                      </div>
+                      <p className="mt-3 text-sm font-bold text-slate-800">{c.title}</p>
+                      <p className="mt-1 text-xs text-slate-500 leading-relaxed">{c.desc}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* ACTION TOOLBAR */}
-        {activeTab !== 'gstr2b' && (
+        {(subPanel === 'masters' || (activeTab === 'vouchers' && subPanel === 'entry')) && (
         <div className="bg-white border border-slate-200/90 rounded-2xl p-3 sm:p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 flex-wrap">
             <button
@@ -1571,7 +1560,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
               <span>Fetch Ledgers to Masters</span>
             </button>
 
-            {activeTab === 'vouchers' && (
+            {activeTab === 'vouchers' && subPanel === 'entry' && (
               <>
                 <button
                   type="button"
@@ -1653,7 +1642,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                   <button
                     type="button"
                     onClick={handleClearAllVouchers}
-                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-slate-400 hover:text-rose-600 text-xs font-medium hover:bg-rose-50 transition-all cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-slate-500 hover:text-rose-600 text-xs font-medium hover:bg-rose-50 transition-all cursor-pointer"
                     title="Clear all voucher rows"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -1700,7 +1689,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
         {/* 4. TAB CONTENTS */}
 
         {/* TAB 1: UNIVERSAL MULTI-ENTRY VOUCHERS STUDIO */}
-        {activeTab === 'vouchers' && (
+        {activeTab === 'vouchers' && subPanel === 'entry' && (
           <div className="space-y-4">
             {/* KPI Summary Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1708,7 +1697,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Total Vouchers</p>
                   <p className="text-xl font-bold text-slate-900 mt-0.5">{vouchersStats.totalCount.toLocaleString('en-IN')}</p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">Across all voucher types</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">Across all voucher types</p>
                 </div>
                 <div className="p-2.5 rounded-xl bg-slate-100 text-slate-700">
                   <Layers className="w-5 h-5" />
@@ -1732,7 +1721,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Unbalanced Vouchers</p>
                   <div className="flex items-center gap-2 mt-0.5">
-                    <p className={`text-xl font-bold ${vouchersStats.unbalancedCount > 0 ? 'text-amber-600' : 'text-slate-400'}`}>
+                    <p className={`text-xl font-bold ${vouchersStats.unbalancedCount > 0 ? 'text-amber-600' : 'text-slate-500'}`}>
                       {vouchersStats.unbalancedCount.toLocaleString('en-IN')}
                     </p>
                     {vouchersStats.unbalancedCount > 0 && (
@@ -1746,11 +1735,11 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                       </button>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
+                  <p className="text-[11px] text-slate-500 mt-0.5">
                     {vouchersStats.unbalancedCount > 0 ? 'Requires debit/credit adjustment' : 'All vouchers in equilibrium'}
                   </p>
                 </div>
-                <div className={`p-2.5 rounded-xl ${vouchersStats.unbalancedCount > 0 ? 'bg-amber-50 text-amber-600' : 'bg-slate-100 text-slate-400'}`}>
+                <div className={`p-2.5 rounded-xl ${vouchersStats.unbalancedCount > 0 ? 'bg-amber-50 text-amber-600' : 'bg-slate-100 text-slate-500'}`}>
                   <AlertTriangle className="w-5 h-5" />
                 </div>
               </div>
@@ -1783,7 +1772,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
               <div className="flex flex-wrap items-center gap-2.5">
                 {/* Search */}
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={vouchersSearch}
@@ -1798,7 +1787,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                     <button
                       type="button"
                       onClick={() => setVouchersSearch('')}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-[10px]"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-600 text-[10px]"
                     >
                       ✕
                     </button>
@@ -1840,31 +1829,6 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                 </select>
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const newVch: MultiEntryVoucher = {
-                      id: `m-${Date.now()}`,
-                      date: new Date().toISOString().slice(0, 10).replace(/-/g, ''),
-                      voucherType: vouchersTypeFilter !== 'ALL' ? vouchersTypeFilter : 'Journal',
-                      voucherNumber: `VCH-${(multiVouchers.length + 1).toString().padStart(4, '0')}`,
-                      narration: '',
-                      legs: [
-                        { ledgerName: '', amount: 0 },
-                        { ledgerName: '', amount: 0 },
-                      ],
-                    };
-                    setMultiVouchers((prev) => [newVch, ...prev]);
-                    setVouchersPage(1);
-                    toast.success('Added new multi-leg voucher');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-2xs transition-all cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>New Voucher</span>
-                </button>
-              </div>
             </div>
 
             {/* Vouchers Container */}
@@ -1877,51 +1841,13 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                 <p className="text-xs text-slate-500 max-w-md mx-auto mt-1.5 leading-relaxed">
                   Import bank statements, purchase/sales registers, or payroll entries from Excel, paste directly from clipboard, or create your first voucher manually.
                 </p>
-                <div className="flex flex-wrap items-center justify-center gap-2.5 mt-6">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const newVch: MultiEntryVoucher = {
-                        id: `m-${Date.now()}`,
-                        date: new Date().toISOString().slice(0, 10).replace(/-/g, ''),
-                        voucherType: 'Journal',
-                        voucherNumber: 'VCH-0001',
-                        narration: '',
-                        legs: [
-                          { ledgerName: '', amount: 0 },
-                          { ledgerName: '', amount: 0 },
-                        ],
-                      };
-                      setMultiVouchers([newVch]);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-2xs transition-all cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Create First Voucher</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold border border-slate-200 shadow-2xs transition-all cursor-pointer"
-                  >
-                    <FileUp className="w-4 h-4 text-emerald-600" />
-                    <span>Upload Excel File</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handlePasteUniversalFromClipboard}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold border border-slate-200 shadow-2xs transition-all cursor-pointer"
-                  >
-                    <Copy className="w-4 h-4 text-blue-600" />
-                    <span>Paste from Clipboard</span>
-                  </button>
-                </div>
+                <p className="text-xs text-slate-500 mt-3">Use <b>Upload Excel / CSV</b> or <b>Paste from Excel</b> above, or <b>Add Voucher</b> to start manually.</p>
               </div>
             ) : filteredMultiVouchers.length === 0 ? (
               <div className="bg-white border border-slate-200/90 rounded-2xl p-10 text-center shadow-2xs">
-                <Search className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                <Search className="w-8 h-8 text-slate-700 mx-auto mb-2" />
                 <p className="text-sm font-semibold text-slate-700">No Vouchers Match Filters</p>
-                <p className="text-xs text-slate-400 mt-1">Try clearing your search query or changing the voucher type / status filter.</p>
+                <p className="text-xs text-slate-500 mt-1">Try clearing your search query or changing the voucher type / status filter.</p>
                 <button
                   type="button"
                   onClick={() => {
@@ -1970,7 +1896,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                       {/* Voucher Card Header */}
                       <div className="p-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 text-xs">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono font-bold text-slate-400 text-[11px] px-1.5 py-0.5 rounded bg-slate-200/60">
+                          <span className="font-mono font-bold text-slate-500 text-[11px] px-1.5 py-0.5 rounded bg-slate-200/60">
                             #{(currentVouchersPage - 1) * vouchersPageSize + vIdx + 1}
                           </span>
 
@@ -1999,7 +1925,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
 
                           {/* Voucher Date */}
                           <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-0.5">
-                            <span className="text-[10px] uppercase font-bold text-slate-400">Date:</span>
+                            <span className="text-[10px] uppercase font-bold text-slate-500">Date:</span>
                             <input
                               type="text"
                               value={vch.date || ''}
@@ -2016,7 +1942,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
 
                           {/* Voucher Number */}
                           <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-0.5">
-                            <span className="text-[10px] uppercase font-bold text-slate-400">Vch No:</span>
+                            <span className="text-[10px] uppercase font-bold text-slate-500">Vch No:</span>
                             <input
                               type="text"
                               value={vch.voucherNumber || ''}
@@ -2033,7 +1959,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
 
                           {/* Ref Number (Optional) */}
                           <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-0.5">
-                            <span className="text-[10px] uppercase font-bold text-slate-400">Ref:</span>
+                            <span className="text-[10px] uppercase font-bold text-slate-500">Ref:</span>
                             <input
                               type="text"
                               value={vch.referenceNumber || ''}
@@ -2093,7 +2019,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                               setMultiVouchers((prev) => [cloned, ...prev]);
                               toast.success('Duplicated voucher');
                             }}
-                            className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60"
+                            className="p-1 rounded-md text-slate-500 hover:text-slate-700 hover:bg-slate-200/60"
                             title="Duplicate voucher"
                           >
                             <Copy className="w-3.5 h-3.5" />
@@ -2106,7 +2032,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                               setMultiVouchers((prev) => prev.filter((item) => item.id !== vch.id));
                               toast.info('Deleted voucher');
                             }}
-                            className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                            className="p-1 rounded-md text-slate-500 hover:text-rose-600 hover:bg-rose-50"
                             title="Delete voucher"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -2135,7 +2061,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
 
                               return (
                                 <tr key={lIdx} className="hover:bg-slate-50/50 transition-colors">
-                                  <td className="py-2 px-3 text-center text-slate-400 font-mono text-[11px]">
+                                  <td className="py-2 px-3 text-center text-slate-500 font-mono text-[11px]">
                                     {lIdx + 1}
                                   </td>
 
@@ -2256,7 +2182,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                                         className="w-full text-right px-2.5 py-1 text-xs font-mono font-bold rounded-lg border border-blue-200 bg-blue-50/40 text-blue-900 focus:outline-none focus:ring-1 focus:ring-blue-500"
                                       />
                                     ) : (
-                                      <span className="text-slate-300 font-mono text-xs pr-2">-</span>
+                                      <span className="text-slate-700 font-mono text-xs pr-2">-</span>
                                     )}
                                   </td>
 
@@ -2286,7 +2212,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                                         className="w-full text-right px-2.5 py-1 text-xs font-mono font-bold rounded-lg border border-emerald-200 bg-emerald-50/40 text-emerald-900 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                                       />
                                     ) : (
-                                      <span className="text-slate-300 font-mono text-xs pr-2">-</span>
+                                      <span className="text-slate-700 font-mono text-xs pr-2">-</span>
                                     )}
                                   </td>
 
@@ -2309,8 +2235,8 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                                       }}
                                       className={`p-1 rounded transition-colors ${
                                         (vch.legs || []).length > 2
-                                          ? 'text-slate-300 hover:text-rose-500 hover:bg-rose-50'
-                                          : 'text-slate-200 cursor-not-allowed'
+                                          ? 'text-slate-700 hover:text-rose-500 hover:bg-rose-50'
+                                          : 'text-slate-800 cursor-not-allowed'
                                       }`}
                                       title={(vch.legs || []).length > 2 ? 'Delete line' : 'A voucher requires at least 2 legs'}
                                     >
@@ -2349,7 +2275,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                           </button>
 
                           <div className="flex-1 flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2.5 py-1 shadow-2xs">
-                            <span className="text-[10px] font-bold uppercase text-slate-400 shrink-0">Narration:</span>
+                            <span className="text-[10px] font-bold uppercase text-slate-500 shrink-0">Narration:</span>
                             <input
                               type="text"
                               value={vch.narration || ''}
@@ -2370,11 +2296,11 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                           <span className="text-blue-700 font-bold">
                             Total Dr: ₹{vDr.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </span>
-                          <span className="text-slate-300">|</span>
+                          <span className="text-slate-700">|</span>
                           <span className="text-emerald-700 font-bold">
                             Total Cr: ₹{vCr.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </span>
-                          <span className="text-slate-300">|</span>
+                          <span className="text-slate-700">|</span>
                           <span className={`font-bold ${diff > 0.005 ? 'text-amber-600' : 'text-slate-500'}`}>
                             Diff: ₹{diff.toFixed(2)}
                           </span>
@@ -2396,7 +2322,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
 
                     <div className="flex items-center gap-3">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-slate-400">Rows per page:</span>
+                        <span className="text-slate-500">Rows per page:</span>
                         <select
                           value={vouchersPageSize}
                           onChange={(e) => {
@@ -2446,7 +2372,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
         )}
 
         {/* TAB 2: GSTR-2B DIRECT INWARD ENTRY */}
-        {activeTab === 'gstr2b' && (
+        {activeTab === 'gstr2b' && subPanel === 'entry' && (
           <Gstr2bDirectEntryTab
             tallyHost={tallyHost}
             tallyPort={tallyPort}
@@ -2460,12 +2386,13 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                 return [...prev, ...newMasters];
               });
               setActiveTab('vouchers');
+              setSubPanel('entry');
             }}
           />
         )}
 
         {/* TAB 4: MASTERS (LEDGERS) TABLE */}
-        {activeTab === 'masters' && (
+        {subPanel === 'masters' && activeTab !== 'home' && (
           <div className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden">
             <div className="p-3.5 bg-slate-50/60 border-b border-slate-200 flex items-center justify-between text-xs text-slate-600">
               <span className="font-semibold">
@@ -2508,11 +2435,11 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                 <tbody className="divide-y divide-slate-100 font-mono text-[11.5px]">
                   {masters.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-16 text-center text-slate-400 font-sans">
+                      <td colSpan={8} className="px-4 py-16 text-center text-slate-500 font-sans">
                         <div className="flex flex-col items-center justify-center gap-2">
-                          <Server className="w-10 h-10 text-slate-300 stroke-[1.5]" />
+                          <Server className="w-10 h-10 text-slate-700 stroke-[1.5]" />
                           <span className="font-semibold text-slate-700 text-sm">No Ledger Masters Defined</span>
-                          <span className="text-xs text-slate-400 max-w-sm">
+                          <span className="text-xs text-slate-500 max-w-sm">
                             Click <strong className="text-rose-600 font-bold">+ Add Ledger</strong> or use <strong className="text-amber-600 font-bold">Fetch Ledgers to Masters</strong> to auto-extract missing ledgers from your voucher rows.
                           </span>
                         </div>
@@ -2521,7 +2448,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                   ) : (
                     masters.map((m, idx) => (
                     <tr key={m.id || idx} className="hover:bg-slate-50/80">
-                      <td className="px-3 py-2 text-center text-slate-400">{idx + 1}</td>
+                      <td className="px-3 py-2 text-center text-slate-500">{idx + 1}</td>
                       <td className="px-2 py-1.5 font-sans font-semibold text-slate-900">
                         <input
                           type="text"
@@ -2608,7 +2535,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                           onClick={() => {
                             setMasters((prev) => prev.filter((_, i) => i !== idx));
                           }}
-                          className="text-slate-300 hover:text-rose-500"
+                          className="text-slate-700 hover:text-rose-500"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -2621,8 +2548,21 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
             </div>
           </div>
         )}
+        {/* TAB: BANK STATEMENT IMPORT -> loads verified rows into the voucher list */}
+        {activeTab === 'bank' && subPanel === 'entry' && (
+          <BankStatementImport
+            onLoad={(loaded) => {
+              setMultiVouchers((prev) => [...loaded, ...prev]);
+              setVouchersPage(1);
+              setIsValidated(false);
+              setActiveTab('vouchers');
+              setSubPanel('entry');
+            }}
+          />
+        )}
+
         {/* TAB 5: PRE-IMPORT IMPACT REPORT */}
-        {activeTab === 'impact' && (
+        {subPanel === 'impact' && activeTab !== 'home' && (
           <div className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden p-4 space-y-4">
             <div className="flex items-center justify-between text-xs text-slate-600 border-b pb-3">
               <div>
@@ -2656,11 +2596,11 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                 <tbody className="divide-y divide-slate-100 font-mono text-[11.5px]">
                   {impactData.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-4 py-16 text-center text-slate-400 font-sans">
+                      <td colSpan={5} className="px-4 py-16 text-center text-slate-500 font-sans">
                         <div className="flex flex-col items-center justify-center gap-2">
-                          <DollarSign className="w-10 h-10 text-slate-300 stroke-[1.5]" />
+                          <DollarSign className="w-10 h-10 text-slate-700 stroke-[1.5]" />
                           <span className="font-semibold text-slate-700 text-sm">No Ledger Activity to Analyze</span>
-                          <span className="text-xs text-slate-400 max-w-sm">
+                          <span className="text-xs text-slate-500 max-w-sm">
                             Add transactions in Dual Entry, Multi Entry, or Quick Columnar tabs to view the simulated pre-import financial impact.
                           </span>
                         </div>
@@ -2685,7 +2625,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                             ? 'text-blue-900'
                             : row.netImpact < 0
                             ? 'text-emerald-900'
-                            : 'text-slate-400'
+                            : 'text-slate-500'
                         }`}
                       >
                         ₹{row.netImpact.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
@@ -2746,7 +2686,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                   className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border shadow-2xs transition-all cursor-pointer ${
                     multiVouchers.length > 0
                       ? 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200 hover:scale-[1.02]'
-                      : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                      : 'bg-slate-100 text-slate-500 border-slate-200 cursor-not-allowed'
                   }`}
                   title="Copy active vouchers from Data Entry Studio into Modifier Studio"
                 >
@@ -2777,7 +2717,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                   <button
                     type="button"
                     onClick={handleClearAllModifier}
-                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-slate-400 hover:text-rose-600 text-xs font-medium hover:bg-rose-50 transition-all cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-slate-500 hover:text-rose-600 text-xs font-medium hover:bg-rose-50 transition-all cursor-pointer"
                     title="Clear all modifier rows"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -2794,8 +2734,8 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                   disabled={modifierVouchers.length === 0}
                   className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xs transition-all ${
                     modifierVouchers.length > 0
-                      ? 'bg-slate-900 hover:bg-slate-800 text-white hover:scale-[1.02] cursor-pointer'
-                      : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                      ? 'bg-slate-50 hover:bg-slate-800 text-white hover:scale-[1.02] cursor-pointer'
+                      : 'bg-slate-100 text-slate-500 cursor-not-allowed'
                   }`}
                   title="Download Vouchers_Alteration.xml (ACTION=Alter)"
                 >
@@ -2810,7 +2750,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                   className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold shadow-xs transition-all ${
                     modifierVouchers.length > 0 && isTallyConnected
                       ? 'bg-indigo-600 hover:bg-indigo-700 text-white hover:scale-[1.02] cursor-pointer'
-                      : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'bg-slate-200 text-slate-500 cursor-not-allowed'
                   }`}
                   title="Push alterations directly into active TallyPrime company via Port 9000 (ACTION=Alter)"
                 >
@@ -2827,7 +2767,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                   <SlidersHorizontal className="w-4 h-4 text-indigo-600" />
                   <span>Bulk Find &amp; Replace &amp; Batch Modifiers</span>
                 </div>
-                <span className="text-[11px] text-slate-400 font-normal">
+                <span className="text-[11px] text-slate-500 font-normal">
                   Applies instantly in memory across all {modifierVouchers.length.toLocaleString('en-IN')} rows
                 </span>
               </div>
@@ -2946,7 +2886,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
             <div className="bg-white border border-slate-200/90 rounded-2xl p-3 shadow-2xs flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 flex-1 max-w-md">
                 <div className="relative w-full">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
                   <input
                     type="text"
                     value={modifierSearch}
@@ -3034,9 +2974,9 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                   <tbody className="divide-y divide-slate-100">
                     {paginatedModifierVouchers.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="px-4 py-12 text-center text-slate-400">
+                        <td colSpan={9} className="px-4 py-12 text-center text-slate-500">
                           <div className="max-w-md mx-auto space-y-3">
-                            <Edit3 className="w-10 h-10 mx-auto text-slate-300" />
+                            <Edit3 className="w-10 h-10 mx-auto text-slate-700" />
                             <div className="text-sm font-semibold text-slate-700">No vouchers in Data Modifier Studio</div>
                             <p className="text-xs text-slate-500">
                               Fetch existing vouchers from Tally DayBook via Port 9000, upload an Excel/CSV file to modify, or copy vouchers from Data Entry Studio.
@@ -3074,7 +3014,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                         const globalIndex = (currentModifierPage - 1) * modifierPageSize + idx + 1;
                         return (
                           <tr key={row.id || idx} className="hover:bg-slate-50/80 transition-colors">
-                            <td className="px-3 py-2 text-center font-mono text-[11px] text-slate-400">
+                            <td className="px-3 py-2 text-center font-mono text-[11px] text-slate-500">
                               {globalIndex}
                             </td>
                             <td className="px-3 py-1.5">
@@ -3148,7 +3088,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                                 <button
                                   type="button"
                                   onClick={() => handleModifierDuplicateRow(row.id!)}
-                                  className="p-1 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                                  className="p-1 rounded text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
                                   title="Duplicate row"
                                 >
                                   <Copy className="w-3.5 h-3.5" />
@@ -3156,7 +3096,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                                 <button
                                   type="button"
                                   onClick={() => handleModifierDeleteRow(row.id!)}
-                                  className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  className="p-1 rounded text-slate-500 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                                   title="Delete row"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -3251,7 +3191,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
             <div className="space-y-2">
               <label className="text-xs font-bold text-slate-700 flex items-center justify-between">
                 <span>Tally HTTP XML Port</span>
-                <span className="text-[11px] text-slate-400 font-normal">Default: 9000</span>
+                <span className="text-[11px] text-slate-500 font-normal">Default: 9000</span>
               </label>
               <div className="grid grid-cols-4 gap-2">
                 {[9000, 9001, 9002, 9005].map((presetPort) => (
@@ -3291,7 +3231,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                       toast.error('Invalid port number');
                     }
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                  className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-800 text-white text-xs font-semibold"
                 >
                   Apply
                 </button>
@@ -3331,7 +3271,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
             <button
               type="button"
               onClick={() => setIsSettingsOpen(false)}
-              className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-xs"
+              className="px-4 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-800 text-white text-xs font-semibold shadow-xs"
             >
               Done
             </button>
@@ -3420,7 +3360,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                 </>
               ) : (
                 <>
-                  <CheckCircle2 className="w-4 h-4 text-white" />
+                  <CheckCircle2 className="w-4 h-4 text-slate-900" />
                   <span>Create Ledgers & Push Vouchers</span>
                 </>
               )}

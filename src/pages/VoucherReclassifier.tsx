@@ -441,14 +441,14 @@ export default function VoucherReclassifier({ onBack }: Props) {
 
   /* ── Render ─────────────────────────────────────────── */
   const statusColors: Record<ConnectionStatus, string> = {
-    disconnected: 'text-slate-400 border-slate-600',
+    disconnected: 'text-slate-500 border-slate-600',
     connecting: 'text-amber-400 border-amber-500/40',
     connected: 'text-emerald-400 border-emerald-500/40',
     error: 'text-rose-400 border-rose-500/40',
   };
 
   return (
-    <div className="w-full text-white space-y-6">
+    <div className="w-full text-slate-900 space-y-6">
       <style>{`
         .vrc-glass { background: rgba(15, 23, 42, 0.55); backdrop-filter: blur(24px); border: 1px solid rgba(255,255,255,0.06); }
         .vrc-row:hover { background: rgba(99, 102, 241, 0.06); }
@@ -463,7 +463,7 @@ export default function VoucherReclassifier({ onBack }: Props) {
         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-4">
             <button onClick={onBack} className="p-2 rounded-xl bg-slate-800/60 hover:bg-slate-700/80 border border-slate-700 transition-all hover:scale-105">
-              <ArrowLeft className="w-4 h-4 text-slate-300" />
+              <ArrowLeft className="w-4 h-4 text-slate-700" />
             </button>
             <div>
               <div className="flex items-center gap-2">
@@ -471,14 +471,14 @@ export default function VoucherReclassifier({ onBack }: Props) {
                 <h1 className="text-xl font-black tracking-tight">Voucher Re-classifier</h1>
                 <span className="px-2 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 text-[9px] font-black uppercase tracking-widest">Module 1.8</span>
               </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">Batch reclassify Tally voucher entries from one ledger to another</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Batch reclassify Tally voucher entries from one ledger to another</p>
             </div>
           </div>
           <div className="flex items-center gap-3">
             {companyName && (
               <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800/50 border border-slate-700/50">
                 <Building2 className="w-3.5 h-3.5 text-indigo-400" />
-                <span className="text-xs font-semibold text-slate-300">{companyName}</span>
+                <span className="text-xs font-semibold text-slate-700">{companyName}</span>
               </div>
             )}
 
@@ -542,7 +542,7 @@ export default function VoucherReclassifier({ onBack }: Props) {
                 placeholder="Search ledgers..."
                 value={sourceLedgerSearch}
                 onChange={e => setSourceLedgerSearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-900/60 border border-slate-700/50 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500/50 transition"
+                className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50/60 border border-slate-700/50 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500/50 transition"
               />
             </div>
 
@@ -554,7 +554,7 @@ export default function VoucherReclassifier({ onBack }: Props) {
                   className={`flex items-center justify-between px-3 py-2 rounded-lg cursor-pointer transition-all text-xs ${
                     sourceLedger === l.name
                       ? 'bg-rose-500/15 border border-rose-500/30 text-rose-300'
-                      : 'hover:bg-slate-800/60 text-slate-300'
+                      : 'hover:bg-slate-800/60 text-slate-700'
                   }`}
                 >
                   <div className="truncate">
@@ -603,7 +603,7 @@ export default function VoucherReclassifier({ onBack }: Props) {
                 placeholder="Search ledgers..."
                 value={targetLedgerSearch}
                 onChange={e => setTargetLedgerSearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-900/60 border border-slate-700/50 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500/50 transition"
+                className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50/60 border border-slate-700/50 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500/50 transition"
               />
             </div>
 
@@ -615,7 +615,7 @@ export default function VoucherReclassifier({ onBack }: Props) {
                   className={`flex items-center justify-between px-3 py-2 rounded-lg cursor-pointer transition-all text-xs ${
                     targetLedger === l.name
                       ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-300'
-                      : 'hover:bg-slate-800/60 text-slate-300'
+                      : 'hover:bg-slate-800/60 text-slate-700'
                   }`}
                 >
                   <div className="truncate">
@@ -667,21 +667,21 @@ export default function VoucherReclassifier({ onBack }: Props) {
         {sourceLedger && connStatus === 'connected' && (
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="flex items-center justify-center gap-4">
             <div className="flex items-center gap-3 bg-slate-800/40 rounded-xl p-2 border border-slate-700/40">
-              <label className="text-[10px] text-slate-400 font-bold uppercase">From</label>
+              <label className="text-[10px] text-slate-500 font-bold uppercase">From</label>
               <input
                 type="text"
                 value={fromDate}
                 onChange={e => setFromDate(e.target.value)}
                 placeholder="YYYYMMDD"
-                className="w-24 px-2 py-1.5 rounded-lg bg-slate-900/60 border border-slate-700/50 text-xs text-white text-center focus:outline-none focus:border-indigo-500/50"
+                className="w-24 px-2 py-1.5 rounded-lg bg-slate-50/60 border border-slate-700/50 text-xs text-slate-900 text-center focus:outline-none focus:border-indigo-500/50"
               />
-              <label className="text-[10px] text-slate-400 font-bold uppercase">To</label>
+              <label className="text-[10px] text-slate-500 font-bold uppercase">To</label>
               <input
                 type="text"
                 value={toDate}
                 onChange={e => setToDate(e.target.value)}
                 placeholder="YYYYMMDD"
-                className="w-24 px-2 py-1.5 rounded-lg bg-slate-900/60 border border-slate-700/50 text-xs text-white text-center focus:outline-none focus:border-indigo-500/50"
+                className="w-24 px-2 py-1.5 rounded-lg bg-slate-50/60 border border-slate-700/50 text-xs text-slate-900 text-center focus:outline-none focus:border-indigo-500/50"
               />
             </div>
             <button
@@ -719,10 +719,10 @@ export default function VoucherReclassifier({ onBack }: Props) {
                     placeholder="Filter..."
                     value={voucherSearch}
                     onChange={e => setVoucherSearch(e.target.value)}
-                    className="pl-7 pr-3 py-1.5 rounded-lg bg-slate-900/60 border border-slate-700/50 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500/50 w-40"
+                    className="pl-7 pr-3 py-1.5 rounded-lg bg-slate-50/60 border border-slate-700/50 text-[11px] text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500/50 w-40"
                   />
                 </div>
-                <button onClick={toggleSelectAll} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/60 hover:bg-slate-700/80 border border-slate-700 text-xs text-slate-300 transition-all">
+                <button onClick={toggleSelectAll} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/60 hover:bg-slate-700/80 border border-slate-700 text-xs text-slate-700 transition-all">
                   {selectedGuids.size === filteredVouchers.length ? <CheckSquare className="w-3.5 h-3.5 text-indigo-400" /> : <Square className="w-3.5 h-3.5" />}
                   {selectedGuids.size === filteredVouchers.length ? 'Deselect All' : 'Select All'}
                 </button>
@@ -732,7 +732,7 @@ export default function VoucherReclassifier({ onBack }: Props) {
             {/* Table Body */}
             <div className="max-h-[400px] overflow-y-auto vrc-scrollbar">
               <table className="w-full text-xs">
-                <thead className="sticky top-0 bg-slate-900/90 backdrop-blur-sm">
+                <thead className="sticky top-0 bg-slate-50/90 backdrop-blur-sm">
                   <tr className="text-slate-500 uppercase text-[10px] tracking-wider">
                     <th className="px-4 py-3 text-left w-10"></th>
                     <th className="px-4 py-3 text-left">Date</th>
@@ -756,16 +756,16 @@ export default function VoucherReclassifier({ onBack }: Props) {
                           : <Square className="w-4 h-4 text-slate-600" />
                         }
                       </td>
-                      <td className="px-4 py-3 text-slate-300 font-mono">{v.date}</td>
-                      <td className="px-4 py-3 text-white font-semibold">{v.voucherNumber}</td>
+                      <td className="px-4 py-3 text-slate-700 font-mono">{v.date}</td>
+                      <td className="px-4 py-3 text-slate-900 font-semibold">{v.voucherNumber}</td>
                       <td className="px-4 py-3">
-                        <span className="px-2 py-0.5 rounded-md bg-slate-800/60 border border-slate-700/40 text-slate-300 text-[10px]">
+                        <span className="px-2 py-0.5 rounded-md bg-slate-800/60 border border-slate-700/40 text-slate-700 text-[10px]">
                           {v.voucherTypeName}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-slate-300 truncate max-w-[200px]">{v.counterLedger}</td>
-                      <td className="px-4 py-3 text-slate-400 truncate max-w-[200px]">{v.narration || '—'}</td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold text-white">
+                      <td className="px-4 py-3 text-slate-700 truncate max-w-[200px]">{v.counterLedger}</td>
+                      <td className="px-4 py-3 text-slate-500 truncate max-w-[200px]">{v.narration || '—'}</td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
                         {v.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </td>
                     </tr>
@@ -775,9 +775,9 @@ export default function VoucherReclassifier({ onBack }: Props) {
             </div>
 
             {/* Action Bar */}
-            <div className="px-6 py-4 border-t border-slate-700/40 flex items-center justify-between bg-slate-900/40">
-              <div className="text-xs text-slate-400">
-                <span className="font-bold text-white">{selectedGuids.size}</span> of {vouchers.length} voucher(s) selected
+            <div className="px-6 py-4 border-t border-slate-700/40 flex items-center justify-between bg-slate-50/40">
+              <div className="text-xs text-slate-500">
+                <span className="font-bold text-slate-900">{selectedGuids.size}</span> of {vouchers.length} voucher(s) selected
                 {selectedGuids.size > 0 && (
                   <> • Total: <span className="font-bold text-indigo-400">₹{selectedTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></>
                 )}
@@ -786,7 +786,7 @@ export default function VoucherReclassifier({ onBack }: Props) {
                 <button
                   onClick={() => setShowPreview(true)}
                   disabled={selectedGuids.size === 0 || !targetLedger}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800/60 hover:bg-slate-700/80 border border-slate-700 text-xs font-bold text-slate-300 transition-all disabled:opacity-30"
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800/60 hover:bg-slate-700/80 border border-slate-700 text-xs font-bold text-slate-700 transition-all disabled:opacity-30"
                 >
                   <Eye className="w-3.5 h-3.5" /> Preview
                 </button>
@@ -826,7 +826,7 @@ export default function VoucherReclassifier({ onBack }: Props) {
                   <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                   Reclassification Results
                 </h3>
-                <button onClick={() => setShowResults(false)} className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition">
+                <button onClick={() => setShowResults(false)} className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-500 hover:text-white transition">
                   <X className="w-4 h-4" />
                 </button>
               </div>
@@ -865,7 +865,7 @@ export default function VoucherReclassifier({ onBack }: Props) {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-6"
+              className="fixed inset-0 z-[60] bg-white/60 backdrop-blur-sm flex items-center justify-center p-6"
               onClick={() => setShowPreview(false)}
             >
               <motion.div
@@ -877,7 +877,7 @@ export default function VoucherReclassifier({ onBack }: Props) {
               >
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-bold">Preview Reclassification</h3>
-                  <button onClick={() => setShowPreview(false)} className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400">
+                  <button onClick={() => setShowPreview(false)} className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-500">
                     <X className="w-4 h-4" />
                   </button>
                 </div>
@@ -892,8 +892,8 @@ export default function VoucherReclassifier({ onBack }: Props) {
                   {vouchers.filter(v => selectedGuids.has(v.guid)).map(v => (
                     <div key={v.guid} className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-800/30 border border-slate-700/20 text-xs">
                       <div className="flex items-center gap-3">
-                        <span className="font-mono text-slate-400">{v.date}</span>
-                        <span className="font-semibold text-white">{v.voucherNumber}</span>
+                        <span className="font-mono text-slate-500">{v.date}</span>
+                        <span className="font-semibold text-slate-900">{v.voucherNumber}</span>
                         <span className="text-slate-500 truncate max-w-[200px]">{v.narration || v.counterLedger}</span>
                       </div>
                       <span className="font-mono font-bold text-indigo-400">₹{v.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
@@ -902,7 +902,7 @@ export default function VoucherReclassifier({ onBack }: Props) {
                 </div>
 
                 <div className="flex items-center justify-between pt-3 border-t border-slate-700/30">
-                  <span className="text-xs text-slate-400">{selectedGuids.size} voucher(s) • Total ₹{selectedTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                  <span className="text-xs text-slate-500">{selectedGuids.size} voucher(s) • Total ₹{selectedTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                   <button
                     onClick={() => { setShowPreview(false); applyReclassification(); }}
                     className="flex items-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-black uppercase transition-all"

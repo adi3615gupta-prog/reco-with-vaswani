@@ -289,7 +289,7 @@ export function classifyNoticeDocument(fileName = '', rawText = '', relPath = ''
     const isAppealHeader = /\bFORM\s*GST\s*APL\s*[-–]?\s*05\b/i.test(headerZone + ' ' + normName)
         ? 'APL-05'
         : (/\bFORM\s*GST\s*APL\s*[-–]?\s*01\b|APPEAL\s+TO\s+APPELLATE\s+AUTHORITY/i.test(headerZone + ' ' + normName) ? 'APL-01' : null);
-    const isAdjudicationOrderHeader = /\bAdjudication\s+Order\b|\[\s*U\/s\s*Section\s*7[34]A?\s*\(\s*9\s*\)|\b(?:FORM\s*GST\s*)?DRC-07\b|SUMMARY\s+OF\s+THE\s+ORDER/i.test(headerZone + ' ' + normName);
+    const isAdjudicationOrderHeader = /\bAdjudication\s+Order\b|\bOrder\s+under\s+section\s*7[34]A?\b|\bOrder\s+Reference\s*No\b|\[\s*U\/s\s*Section\s*7[34]A?\s*\(\s*9\s*\)|\b(?:FORM\s*GST\s*)?DRC-07\b|SUMMARY\s+OF\s+THE\s+ORDER/i.test(headerZone + ' ' + normName);
     const isPortalNoticePartA = /\bFORM\s*GST\s*DRC-01A\b[\s\S]{0,160}\bPart\s*A\b|\bIntimation\s+of\s+tax\s+ascertained\s+as\s+being\s+payable\b|\bSummary\s+of\s+Show\s+Cause\s+Notice\b|\bnot\s+filed\s+reply\b/i.test(headerZone);
     const isReplyDocHeader = !isPortalNoticePartA && /(?:^|\b)(?:Subject:\s*Reply|Reply\s+to\s+(?:GST\s+)?(?:Scrutiny|Intimation|Form\s*GST|ASMT-10|DRC-01A?|SCN)|Written\s+Submission|Clarification\s*&\s*Submission|GST\s*REPLY|REPLY\s*LETTER)\b/i.test(headerZone + ' ' + normName);
 
@@ -310,6 +310,11 @@ export function classifyNoticeDocument(fileName = '', rawText = '', relPath = ''
         matched = FORM_DEFINITIONS.find((d) => d.code === 'DRC-07');
     } else if (/^\s*FORM\s*GST\s*DRC\s*[-–]?\s*01\b(?!\s*[ABC])/i.test(headerZone) || /\bFORM\s*GST\s*DRC-01\b(?!\s*[ABC])/i.test(headerZone.slice(0, 350))) {
         matched = FORM_DEFINITIONS.find((d) => d.code === 'DRC-01');
+    }
+
+    // Refund order header: checked before the generic loop, because a refund order quotes a show cause notice number.
+    if (!matched && /\bRFD-?06\b/i.test(headerZone.slice(0, 400))) {
+        matched = FORM_DEFINITIONS.find((d) => d.code === 'RFD-06') || null;
     }
 
     // 2. Fallback: headerZone definitions -> fileName definitions -> full body definitions
@@ -360,7 +365,19 @@ export function classifyNoticeDocument(fileName = '', rawText = '', relPath = ''
     const ocrGstinFixMatch = !rawGstinMatch ? haystack.match(/\b(\d{2}[A-Z]{5}\d{4}[A-Z])([1-9A-Z])Z([0-9A-Z])\b/) : null;
     const gstinResolved = normalizeOcrGstin(rawGstinMatch ? rawGstinMatch[0] : (ocrGstinFixMatch ? `${ocrGstinFixMatch[1]}${ocrGstinFixMatch[2] === 'I' ? '1' : ocrGstinFixMatch[2]}Z${ocrGstinFixMatch[3]}` : null));
     const portalRefMatch = haystack.match(/\b(?:ZD|AD|AA|ZA)[A-Z0-9]{11,15}\b/);
+    // An order (DRC-07) carries its own number. The first portal-style number in the text is usually
+    // the intimation or SCN it refers to, so prefer the order's own reference when it is stated.
+    const isOrderDocument = matched.docType === 'ORDER' || /DRC-07/.test(matched.code);
+    const ownOrderRef = (() => {
+        // "Order" can lose its first letter in PDF text ("rder ReferenceNo"), so the O is optional.
+        const a = /(?:\bO?rder)\s*Reference\s*No\.?\s*[:.]?\s*([A-Z]{2}\d{10,15}[A-Z]?)/i.exec(haystack);
+        if (a) return a[1];
+        const b = /\bOrder\s*No\.?\s*[:.]?\s*([^\n]{4,80}?)\s*\.?\s*Dated?\b/i.exec(haystack);
+        return b ? b[1].trim() : null;
+    })();
     const genericRefMatch = haystack.match(/\b(?:Reference\s*(?:No\.?)?|Ref\s*(?:No\.?)?|Order\s*(?:No\.?)?|SCN\s*Ref\s*No\.?)[\s:-]*([A-Z0-9\/_-]{6,35})/i);
+    // A real reference has a digit. Plain words such as "Reference" or "selected" do not count.
+    const genericRefOk = genericRefMatch && /\d/.test(genericRefMatch[1]) ? genericRefMatch : null;
     const dinMatch = haystack.match(/\bDIN[\s:-]*(20\d{2}[A-Z0-9]{10,20})\b/i);
 
     // Prefer explicit tax period / FY declaration over stray order-issue FY (e.g. FY-2019-20 order passed in 2025-26)
@@ -393,7 +410,12 @@ export function classifyNoticeDocument(fileName = '', rawText = '', relPath = ''
     const jurisMatch = haystack.match(/\b([A-Z]{2,8}[_-](?:LTU|INV|NOD|APP)[_-][A-Z0-9_-]{1,18}|[A-Z]+_\d{3}:[A-Z0-9_:-]+)\b/);
 
     let sectionInvoked = matched.section;
-    if (/\b74A\b/i.test(headerZone)) sectionInvoked = 'Section 74A';
+    // A DRC-01A intimation is issued under 73(5) or 74(5) and names the one that applies in its header.
+    if (matched.code === 'DRC-01A' || matched.code === 'DRC-01A (Part B)') {
+        const has73 = /\b73\s*\(5\)|\bsection\s*73\b/i.test(headerZone);
+        const has74 = /\b74\s*\(5\)|\bsection\s*74\b/i.test(headerZone);
+        sectionInvoked = has73 && !has74 ? 'Section 73(5)' : has74 && !has73 ? 'Section 74(5)' : 'Section 73(5)/74(5)';
+    } else if (/\b74A\b/i.test(headerZone)) sectionInvoked = 'Section 74A';
     else if (/\b74\b/i.test(headerZone) && (matched.code.startsWith('DRC-') || matched.code.startsWith('APL-'))) sectionInvoked = 'Section 74';
     else if (/\b73\b/i.test(headerZone) && (matched.code.startsWith('DRC-') || matched.code.startsWith('APL-'))) sectionInvoked = 'Section 73';
     else if (/\b74\b/i.test(haystack) && matched.code.startsWith('DRC-')) sectionInvoked = 'Section 74';
@@ -407,7 +429,7 @@ export function classifyNoticeDocument(fileName = '', rawText = '', relPath = ''
         sectionCited: sectionInvoked,
         paramCodes,
         gstin: gstinResolved,
-        portalRefNo: portalRefMatch ? portalRefMatch[0] : (genericRefMatch ? genericRefMatch[1].trim() : null),
+        portalRefNo: (isOrderDocument && ownOrderRef) ? ownOrderRef : (portalRefMatch ? portalRefMatch[0] : (genericRefOk ? genericRefOk[1].trim() : null)),
         din: dinMatch ? dinMatch[1] : null,
         financialYear,
         issueDate: fmtDate(dateMatch?.[1]),
@@ -502,10 +524,45 @@ export function extractDemandBreakdown(rawText = '') {
         lateFee = parseNum(txt.match(/\bLate\s*Fee\b[^0-9]{0,25}(?:Rs\.?|₹|INR)\s*([\d,]+(?:\.\d{1,2})?)/i)?.[1]);
     }
 
+    // 4a. A show-cause notice states its liability in words: "Tax liability involved – Rs. 15526/-".
+    const scnLiability = txt.match(/Tax\s+liability\s+involved\s*[–—-]\s*Rs\.?\s*([\d,]+)/i);
+    if (scnLiability) tax = parseNum(scnLiability[1]);
+
+    // 4b. DRC-01A intimation states the tax as "Total 121630/-". Interest and penalty are not stated in that text.
+    if (tax === 0 && interest === 0 && penalty === 0) {
+        const slashDash = txt.match(/\bTotal\s+([\d,]+)\s*\/-/i);
+        if (slashDash) tax = parseNum(slashDash[1]);
+    }
+
+    // 5. Last resort for narrative adjudication orders whose demand table is misaligned in the PDF text.
+    let inferred = false;
+    // Inference is for adjudication orders only. ASMT-10, refund and other notices have no such table.
+    // Only the document's opening section decides it is an order. Submissions and notices quote
+    // "DRC-07" or "Order Reference" further down, and must not get inferred figures.
+    const openingSection = txt.slice(0, 1200);
+    const orderHeader = /Adjudication\s+Order|Order\s+under\s+section|Summary\s+of\s+the\s+order/i.test(openingSection);
+    const nonOrderOpening = /submission|reply|show\s+cause\s+notice|application|representation/i.test(openingSection);
+    const looksLikeOrder = !nonOrderOpening && (orderHeader || /DRC-?07/i.test(openingSection));
+    const balanced = looksLikeOrder ? inferBalancedTotals(txt) : null;
+    // Keep figures that were read directly when all three parts are present and their sum is printed in the text.
+    const sum = Math.round(tax + interest + penalty);
+    const printedNumbers = new Set((txt.match(/\d[\d,]*/g) || []).map((s) => Number(s.replace(/,/g, ''))));
+    const keepExtracted = tax > 0 && interest > 0 && penalty > 0 && printedNumbers.has(sum);
+    if (balanced && !keepExtracted) {
+        {
+            tax = balanced.tax;
+            interest = balanced.interest;
+            penalty = balanced.penalty;
+            lateFee = 0; // a stray late-fee match must not be added to an inferred total
+            inferred = true;
+        }
+    }
+
     return {
         igst,
         cgst,
         sgst,
+        inferredFromTotals: inferred,
         taxDemanded: Math.round(tax * 100) / 100,
         interestDemanded: Math.round(interest * 100) / 100,
         penaltyDemanded: Math.round(penalty * 100) / 100,
@@ -618,4 +675,29 @@ export function isSkippableScrutinyFile(fileName = '') {
     const lower = fileName.toLowerCase();
     return /\.(tsf|900|1800|500|bak|rar|exe|dll|zip\.tmp)$/i.test(lower)
         || /^(thumbs\.db|desktop\.ini|~\$)/i.test(path.basename(lower));
+}
+
+/**
+ * Infer tax, interest and penalty from a demand table whose columns are misaligned in the PDF text.
+ * Finds three consecutive amounts whose sum equals another amount in the same table, and takes the
+ * largest such total. Per-head rows (CGST/SGST) are smaller, so the grand total wins.
+ * Returns null when no balanced triple exists. Callers should show the result as "inferred".
+ */
+export function inferBalancedTotals(text = '') {
+    const anchor = text.search(/Objection\s+in\s+brief|Demand\s+Details|Details\s+of\s+demand|Summary\s+of\s+the\s+order/i);
+    const block = (anchor >= 0 ? text.slice(anchor, anchor + 2500) : text.slice(0, 4000));
+    const nums = (block.match(/\d[\d,]*(?:\.\d{1,2})?/g) || [])
+        .map(s => Number(String(s).replace(/,/g, '')) || 0)
+        .filter(n => n >= 100);
+    if (nums.length < 4) return null;
+    const present = new Set(nums);
+    let best = null;
+    for (let i = 0; i + 2 < nums.length; i++) {
+        const [a, b, c] = [nums[i], nums[i + 1], nums[i + 2]];
+        const total = a + b + c;
+        if (present.has(total) && total > (best?.total || 0) && total > a && total > b && total > c) {
+            best = { tax: a, interest: b, penalty: c, total };
+        }
+    }
+    return best;
 }

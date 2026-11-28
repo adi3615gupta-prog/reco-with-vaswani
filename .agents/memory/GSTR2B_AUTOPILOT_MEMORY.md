@@ -29,5 +29,4 @@
 1. **1-LOGIN 12-MONTH RESILIENCE:** Single CAPTCHA authentication processes all 12 months (April to March). Single month failure logs `FAILED` and preserves existing data.
 2. **GOLDEN RULE DATA PRESERVATION:** Existing 2B batches and invoices are NEVER deleted or overwritten on failure.
 3. **NIL RETURN EXPLICIT DISTINCTION:** Portal confirmed 0 records set to `NIL_SYNCED` (total_invoices = 0).
-4. **ZERO MERGE RULE ON EXCEL EXPORTS (`ws['!merges'] = []`):** Multi-sheet consolidated Excel strictly prohibits merged cells to ensure filtering and XLOOKUP compatibility.
 

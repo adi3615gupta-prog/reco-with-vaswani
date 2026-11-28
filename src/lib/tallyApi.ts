@@ -3235,7 +3235,9 @@ export interface TallyLedgerListItem {
   name: string;
   parent: string;
   closingBalance: number;
-  /** Signed closing balance: positive = Debit (Dr), negative = Credit (Cr) */
+  /** Signed opening balance from Tally memory: positive = Debit (Dr), negative = Credit (Cr) */
+  signedOpeningBalance?: number;
+  /** Signed closing balance from Tally memory: positive = Debit (Dr), negative = Credit (Cr) */
   signedClosingBalance?: number;
 }
 
@@ -3264,21 +3266,6 @@ export function parseTallySignedBalance(raw: string | undefined | null): number 
   return -num;
 }
 
-/** Subtract 1 calendar day from a YYYY-MM-DD or YYYYMMDD date string and return YYYYMMDD */
-function subtractOneDayTally(dateStr: string): string {
-  const tallyYmd = formatToTallyDate(dateStr);
-  if (!/^\d{8}$/.test(tallyYmd)) return '';
-  const y = parseInt(tallyYmd.slice(0, 4), 10);
-  const m = parseInt(tallyYmd.slice(4, 6), 10);
-  const d = parseInt(tallyYmd.slice(6, 8), 10);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  dt.setUTCDate(dt.getUTCDate() - 1);
-  const yy = dt.getUTCFullYear();
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(dt.getUTCDate()).padStart(2, '0');
-  return `${yy}${mm}${dd}`;
-}
-
 /** Fetch all ledger names from Tally for the user to search/select */
 export async function fetchAllLedgerNames(
   config: TallyConnectionConfig = DEFAULT_CONFIG
@@ -3299,7 +3286,7 @@ export async function fetchAllLedgerNames(
         <TDLMESSAGE>
           <COLLECTION NAME="AllLedgerList">
             <TYPE>Ledger</TYPE>
-            <FETCH>Name, Parent, ClosingBalance</FETCH>
+            <FETCH>Name, Parent, OpeningBalance, ClosingBalance</FETCH>
           </COLLECTION>
         </TDLMESSAGE>
       </TDL>
@@ -3319,11 +3306,14 @@ export async function fetchAllLedgerNames(
     const parentMatch = m[2].match(/<PARENT[^>]*>([^<]+)<\/PARENT>/i);
     const parent = parentMatch ? unescapeXml(parentMatch[1]).trim() : '';
 
+    const obMatch = m[2].match(/<OPENINGBALANCE[^>]*>([^<]+)<\/OPENINGBALANCE>/i);
+    const signedOpeningBalance = obMatch ? parseTallySignedBalance(obMatch[1]) : 0;
+
     const cbMatch = m[2].match(/<CLOSINGBALANCE[^>]*>([^<]+)<\/CLOSINGBALANCE>/i);
     const closingBalance = cbMatch ? safeNum(cbMatch[1]) : 0;
     const signedClosingBalance = cbMatch ? parseTallySignedBalance(cbMatch[1]) : 0;
 
-    results.push({ name, parent, closingBalance, signedClosingBalance });
+    results.push({ name, parent, closingBalance, signedOpeningBalance, signedClosingBalance });
   }
 
   return results.sort((a, b) => a.name.localeCompare(b.name));
@@ -3336,9 +3326,9 @@ export interface LedgerBalanceSummary {
   openingBalance: number;
   /** Signed closing balance as of toDate: positive = Debit (Dr), negative = Credit (Cr) */
   closingBalance: number;
-  /** Period Debit total reported directly by Tally */
+  /** Period Debit total */
   tallyDebitTotal: number;
-  /** Period Credit total reported directly by Tally */
+  /** Period Credit total */
   tallyCreditTotal: number;
 }
 
@@ -3347,57 +3337,6 @@ interface RawLedgerBalanceRecord {
   parent: string;
   openingBalance: number;
   closingBalance: number;
-  debitTotal: number;
-  creditTotal: number;
-}
-
-function buildLedgerBalanceCollectionXml(
-  collName: string,
-  fromTally: string,
-  toTally: string,
-  fetchFields: string,
-  filterNames?: string[]
-): string {
-  const canFilter =
-    filterNames &&
-    filterNames.length > 0 &&
-    filterNames.length <= 20 &&
-    !filterNames.some(n => n.includes('"'));
-
-  const filterTag = canFilter ? `<FILTER>${collName}_Filter</FILTER>` : '';
-  const formulaTag = canFilter
-    ? `<SYSTEM TYPE="FORMULAS" NAME="${collName}_Filter">${filterNames!
-        .map(n => `$Name = "${escapeXml(n)}"`)
-        .join(' OR ')}</SYSTEM>`
-    : '';
-
-  return `<ENVELOPE>
-  <HEADER>
-    <VERSION>1</VERSION>
-    <TALLYREQUEST>Export</TALLYREQUEST>
-    <TYPE>Collection</TYPE>
-    <ID>${collName}</ID>
-  </HEADER>
-  <BODY>
-    <DESC>
-      <STATICVARIABLES>
-        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
-        ${fromTally ? `<SVFROMDATE>${fromTally}</SVFROMDATE>` : ''}
-        ${toTally ? `<SVTODATE>${toTally}</SVTODATE>` : ''}
-      </STATICVARIABLES>
-      <TDL>
-        <TDLMESSAGE>
-          <COLLECTION NAME="${collName}">
-            <TYPE>Ledger</TYPE>
-            ${filterTag}
-            <FETCH>${fetchFields}</FETCH>
-          </COLLECTION>
-          ${formulaTag}
-        </TDLMESSAGE>
-      </TDL>
-    </DESC>
-  </BODY>
-</ENVELOPE>`;
 }
 
 function parseLedgerBalanceResponse(resp: string): Map<string, RawLedgerBalanceRecord> {
@@ -3413,142 +3352,114 @@ function parseLedgerBalanceResponse(resp: string): Map<string, RawLedgerBalanceR
 
     const obMatch = body.match(/<OPENINGBALANCE[^>]*>([^<]+)<\/OPENINGBALANCE>/i);
     const cbMatch = body.match(/<CLOSINGBALANCE[^>]*>([^<]+)<\/CLOSINGBALANCE>/i);
-    const dtMatch = body.match(/<DEBITTOTALS[^>]*>([^<]+)<\/DEBITTOTALS>/i);
-    const ctMatch = body.match(/<CREDITTOTALS[^>]*>([^<]+)<\/CREDITTOTALS>/i);
 
     const rec: RawLedgerBalanceRecord = {
       name,
       parent,
       openingBalance: obMatch ? parseTallySignedBalance(obMatch[1]) : 0,
       closingBalance: cbMatch ? parseTallySignedBalance(cbMatch[1]) : 0,
-      debitTotal: dtMatch ? safeNum(dtMatch[1]) : 0,
-      creditTotal: ctMatch ? safeNum(ctMatch[1]) : 0,
     };
 
-    const upperKey = name.toUpperCase().trim();
+    const upperKey = name.replace(/\s+/g, ' ').trim().toUpperCase();
     map.set(upperKey, rec);
   }
   return map;
 }
 
 /**
- * Resolve exact period Opening Balance (as of fromDate) and Closing Balance (as of toDate)
- * from TallyPrime for the requested ledgers.
+ * Fetch exact period Closing Balance (as of toDate) and derive exact period Opening Balance
+ * (as of fromDate) for the requested ledgers using ONE sequential, crash-safe Tally query.
  *
- * Strategy for 100% Tally parity across full FY, multi-year, and mid-year periods:
- *  1) Period query (SVFROMDATE=from, SVTODATE=to) returns ClosingBalance as of toDate,
- *     master OpeningBalance, and Tally's period DebitTotals / CreditTotals.
- *  2) Pre-period query (SVTODATE=fromDate - 1 day) returns ClosingBalance right before fromDate,
- *     which equals the exact carried-forward Opening Balance for mid-year or multi-year queries.
- *  3) When fromDate <= BooksFrom (no prior vouchers exist) or when the pre-period query fails
- *     the accounting identity while masterOpening satisfies it, masterOpening is used.
+ * Why a single sequential query without SVFROMDATE / DebitTotals / FILTER:
+ *  - Firing concurrent XML requests (Promise.all) or evaluating DebitTotals/CreditTotals +
+ *    pre-BooksFrom dates inside a Ledger collection can crash TallyPrime's XML server.
+ *  - Querying Ledger ClosingBalance as of SVTODATE (same safe pattern as AuditModule) returns
+ *    Tally's exact Closing Balance as of toDate.
+ *  - Subtracting net period vouchers (periodDebit - periodCredit) yields the exact Opening Balance
+ *    as of fromDate for full-year, multi-year, and mid-year periods alike.
  */
 export async function fetchLedgerBalances(
   ledgerNames: string[],
-  fromDate: string,
+  _fromDate: string,
   toDate: string,
   config: TallyConnectionConfig = DEFAULT_CONFIG,
-  booksFrom?: string
+  periodEntries?: LedgerVoucherEntry[]
 ): Promise<Map<string, LedgerBalanceSummary>> {
   const result = new Map<string, LedgerBalanceSummary>();
   if (!ledgerNames || ledgerNames.length === 0) return result;
 
-  const from = formatToTallyDate(fromDate);
   const to = formatToTallyDate(toDate);
-  const prevDay = from ? subtractOneDayTally(fromDate) : '';
-  const booksFromTally = booksFrom ? formatToTallyDate(booksFrom) : '';
 
-  const fetchPeriodBalances = async (filterNames?: string[]) => {
-    const xml = buildLedgerBalanceCollectionXml(
-      'LedgerPeriodBalances',
-      from,
-      to,
-      'Name, Parent, OpeningBalance, ClosingBalance, DebitTotals, CreditTotals',
-      filterNames
-    );
-    const resp = await sendTallyRequest(xml, config, 30000);
-    return parseLedgerBalanceResponse(resp);
-  };
+  const xml = `<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>LedgerBalancesAsOfDate</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        ${to ? `<SVTODATE>${to}</SVTODATE>` : ''}
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="LedgerBalancesAsOfDate">
+            <TYPE>Ledger</TYPE>
+            <FETCH>Name, Parent, OpeningBalance, ClosingBalance</FETCH>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>`;
 
-  const fetchPrevDayBalances = async (filterNames?: string[]) => {
-    if (!prevDay) return new Map<string, RawLedgerBalanceRecord>();
-    const xml = buildLedgerBalanceCollectionXml(
-      'LedgerPrevDayClosing',
-      '',
-      prevDay,
-      'Name, ClosingBalance',
-      filterNames
-    );
-    const resp = await sendTallyRequest(xml, config, 30000);
-    return parseLedgerBalanceResponse(resp);
-  };
+  const resp = await sendTallyRequest(xml, config, 30000);
+  const balMap = parseLedgerBalanceResponse(resp);
 
-  let [periodMap, prevMap] = await Promise.all([
-    fetchPeriodBalances(ledgerNames),
-    fetchPrevDayBalances(ledgerNames),
-  ]);
-
-  // If any requested ledger was missed due to double-spaces/TDL filter quirks, do an unfiltered fallback
-  const hasMissing = ledgerNames.some(
-    ln => !periodMap.has(ln.replace(/\s+/g, ' ').trim().toUpperCase())
-  );
-  if (hasMissing && ledgerNames.length <= 20) {
-    [periodMap, prevMap] = await Promise.all([
-      fetchPeriodBalances(undefined),
-      fetchPrevDayBalances(undefined),
-    ]);
+  // Aggregate period Debit & Credit from fetched vouchers per ledger
+  const voucherTotals = new Map<string, { debit: number; credit: number }>();
+  if (periodEntries && periodEntries.length > 0) {
+    for (const e of periodEntries) {
+      const k = e.ledgerName.replace(/\s+/g, ' ').trim().toUpperCase();
+      const curr = voucherTotals.get(k) || { debit: 0, credit: 0 };
+      curr.debit += e.debit || 0;
+      curr.credit += e.credit || 0;
+      voucherTotals.set(k, curr);
+    }
   }
-
-  const isAtOrBeforeBooksStart = Boolean(booksFromTally && from && from <= booksFromTally);
 
   for (const requestedName of ledgerNames) {
     const normKey = requestedName.replace(/\s+/g, ' ').trim().toUpperCase();
-    const pRec = periodMap.get(normKey);
-    const prevRec = prevMap.get(normKey);
+    const rec = balMap.get(normKey);
+    const vTot = voucherTotals.get(normKey) || { debit: 0, credit: 0 };
 
-    if (!pRec && !prevRec) {
+    if (!rec) {
       result.set(requestedName, {
         ledgerName: requestedName,
         parent: '',
         openingBalance: 0,
-        closingBalance: 0,
-        tallyDebitTotal: 0,
-        tallyCreditTotal: 0,
+        closingBalance: vTot.debit - vTot.credit,
+        tallyDebitTotal: vTot.debit,
+        tallyCreditTotal: vTot.credit,
       });
       continue;
     }
 
-    const masterOpening = pRec?.openingBalance ?? 0;
-    const closingBalance = pRec?.closingBalance ?? 0;
-    const tallyDebitTotal = pRec?.debitTotal ?? 0;
-    const tallyCreditTotal = pRec?.creditTotal ?? 0;
-    const prevDayClosing = prevRec?.closingBalance ?? 0;
-
-    let openingBalance = masterOpening;
-    if (!from || isAtOrBeforeBooksStart) {
-      openingBalance = masterOpening;
-    } else if (prevRec) {
-      const netTally = tallyDebitTotal - tallyCreditTotal;
-      const prevMatchesIdentity = Math.abs((prevDayClosing + netTally) - closingBalance) <= 0.05;
-      const masterMatchesIdentity = Math.abs((masterOpening + netTally) - closingBalance) <= 0.05;
-
-      if (prevMatchesIdentity) {
-        openingBalance = prevDayClosing;
-      } else if (masterMatchesIdentity) {
-        openingBalance = masterOpening;
-      } else {
-        // Prefer prevDayClosing for mid-year / multi-year periods
-        openingBalance = prevDayClosing;
-      }
-    }
+    const closingBalance = rec.closingBalance;
+    const netChange = vTot.debit - vTot.credit;
+    const openingBalance = periodEntries
+      ? Math.round((closingBalance - netChange) * 100) / 100
+      : rec.openingBalance;
 
     result.set(requestedName, {
       ledgerName: requestedName,
-      parent: pRec?.parent || '',
+      parent: rec.parent,
       openingBalance,
       closingBalance,
-      tallyDebitTotal,
-      tallyCreditTotal,
+      tallyDebitTotal: vTot.debit,
+      tallyCreditTotal: vTot.credit,
     });
   }
 

@@ -157,7 +157,7 @@ export function initGstNoticesDatabase(db) {
         )`);
 
         // Guarded schema extensions on existing gst_notices (reusing existing din TEXT column)
-        for (const colDef of ['case_id TEXT', 'demand_id TEXT', 'param_codes_json TEXT', 'issue_breakdown_json TEXT']) {
+        for (const colDef of ['case_id TEXT', 'demand_id TEXT', 'param_codes_json TEXT', 'issue_breakdown_json TEXT', 'portal_inputs_json TEXT']) {
             db.run(`ALTER TABLE gst_notices ADD COLUMN ${colDef}`, () => {});
         }
 
@@ -215,12 +215,23 @@ export function computeLimitationDueDate(noticeType, issueDate, explicitDays = n
     return dueDateObj.toISOString().split('T')[0];
 }
 
+/** Due date to ISO yyyy-mm-dd. Accepts dd/mm/yyyy (portal style) or yyyy-mm-dd. Returns null if unreadable. */
+function toIsoDueDate(value) {
+    const text = String(value || '').trim();
+    const dmy = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(text);
+    const iso = dmy ? dmy[3] + '-' + dmy[2] + '-' + dmy[1] : text.slice(0, 10);
+    return Number.isNaN(new Date(iso + 'T00:00:00Z').getTime()) ? null : iso;
+}
+
 export function getNoticeAlertStatus(dueDate) {
     if (!dueDate) {
         return { status: 'NORMAL', daysRemaining: 999, badgeColor: 'emerald', label: 'No Deadline' };
     }
-
-    const target = new Date(`${dueDate}T00:00:00Z`);
+    const isoDue = toIsoDueDate(dueDate);
+    if (!isoDue) {
+        return { status: 'NORMAL', daysRemaining: 999, badgeColor: 'emerald', label: 'No valid deadline' };
+    }
+    const target = new Date(isoDue + 'T00:00:00Z');
     const today = new Date();
     today.setUTCHours(0, 0, 0, 0);
 
@@ -697,5 +708,42 @@ export function deleteCase(db, caseId) {
             if (err) return reject(err);
             resolve({ deleted: this.changes > 0 });
         });
+    });
+}
+
+// ─── PORTAL INPUTS (reply panel fields that are not in the upload) ──────────
+// Stored as JSON on the notice so the same APL-01 / DRC-01A / DRC-01B values
+// are there the next time the notice is opened.
+export function saveNoticePortalInputs(db, id, inputs) {
+    return new Promise((resolve, reject) => {
+        if (!id) return reject(new Error('notice id required'));
+        const json = JSON.stringify(inputs || {});
+        db.run(
+            `UPDATE gst_notices SET portal_inputs_json = ?, updated_at = ? WHERE id = ?`,
+            [json, Date.now(), id],
+            function (err) {
+                if (err) return reject(err);
+                resolve({ id, changes: this.changes });
+            }
+        );
+    });
+}
+
+// ─── DUPLICATE GUARD FOR RE-UPLOADS ─────────────────────────────────────────
+// The same DRC-07 order can be reached under two references (its own number, or the intimation
+// number it cites). Before storing a new DRC-07 upload, reuse the reference of an existing record
+// for the same client, FY, issue date and total, so the upload updates that record instead of
+// creating a second one. Nothing is deleted.
+export function findSameOrderReference(db, { gstin, fy, issueDate, total, ref }) {
+    return new Promise((resolve, reject) => {
+        if (!gstin || !total || total <= 0) return resolve(null);
+        db.get(
+            `SELECT reference_no FROM gst_notices
+             WHERE client_gstin = ? AND financial_year = ? AND issue_date = ? AND total_demanded = ?
+               AND reference_no <> ? AND notice_type LIKE 'DRC-07%'
+             ORDER BY created_at ASC LIMIT 1`,
+            [gstin, fy, issueDate, total, ref || ''],
+            (err, row) => (err ? reject(err) : resolve(row ? row.reference_no : null))
+        );
     });
 }

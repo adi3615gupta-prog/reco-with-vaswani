@@ -600,7 +600,7 @@ export default function CmaReport({ onBack }: Props) {
 
       {/* 1. SELECTION LAUNCHER */}
       {!wizardType && (
-        <div className="max-w-4xl mx-auto py-12 space-y-8 animate-in fade-in duration-500">
+        <div className="max-w-7xl mx-auto py-12 space-y-8 animate-in fade-in duration-500">
           <div className="text-center space-y-2">
             <h2 className="text-2xl font-black text-slate-900 tracking-tight">Select Report Profile</h2>
             <p className="text-xs text-slate-500 max-w-md mx-auto">Choose whether to upload historical statements for an existing business or compile a new Greenfield project.</p>
@@ -645,7 +645,7 @@ export default function CmaReport({ onBack }: Props) {
       {wizardType === 'existing' && (
         <div className="space-y-6">
           {/* Stepper bar */}
-          <div className="flex justify-between items-center bg-white/30 border border-slate-200/80 rounded-2xl p-4 max-w-4xl mx-auto">
+          <div className="flex justify-between items-center bg-white/30 border border-slate-200/80 rounded-2xl p-4 max-w-7xl mx-auto">
             {['Upload ITR', 'Validate', 'Provisional', 'Forecasting', 'Project Cost', 'Report'].map((label, i) => {
               const active = step === i + 1;
               const completed = step > i + 1;
@@ -665,7 +665,7 @@ export default function CmaReport({ onBack }: Props) {
 
           {/* STEP 1: INGESTION SOURCE SELECTOR & FORMS */}
           {step === 1 && (
-            <div className="max-w-4xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
+            <div className="max-w-7xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
               {/* Tabs header */}
               <div className="flex border-b border-slate-200 pb-2 gap-4">
                 <button
@@ -847,7 +847,7 @@ export default function CmaReport({ onBack }: Props) {
 
           {/* STEP 2: VALIDATE EXTRACTED HISTORICALS */}
           {step === 2 && (
-            <div className="max-w-4xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
+            <div className="max-w-7xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
               <div>
                 <h2 className="text-md font-bold text-slate-900">Step 2: Validate Extracted Historical Data</h2>
                 <p className="text-xs text-slate-600">Review the baseline figures pulled from the files. Edit any fields if necessary to match audited statements.</p>
@@ -922,7 +922,7 @@ export default function CmaReport({ onBack }: Props) {
 
           {/* STEP 3: PROVISIONAL DATA */}
           {step === 3 && (
-            <div className="max-w-4xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
+            <div className="max-w-7xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
               <div>
                 <h2 className="text-md font-bold text-slate-900">Step 3: Enter Provisional / Current Year Balances</h2>
                 <p className="text-xs text-slate-600">Provide estimates for the closing fiscal year. These will bridge the gap between historical files and future capex projections.</p>
@@ -1029,7 +1029,7 @@ export default function CmaReport({ onBack }: Props) {
 
           {/* STEP 4: FORECASTING ASSUMPTIONS */}
           {step === 4 && (
-            <div className="max-w-4xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
+            <div className="max-w-7xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
               <div>
                 <h2 className="text-md font-bold text-slate-900">Step 4: Projections &amp; Operating Ratios</h2>
                 <p className="text-xs text-slate-600">Outline projection parameters over the 5-year forecast horizon. All calculations reference these coordinates directly.</p>
@@ -1127,7 +1127,7 @@ export default function CmaReport({ onBack }: Props) {
 
           {/* STEP 5: PROJECT COST & CAPEX */}
           {step === 5 && (
-            <div className="max-w-4xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
+            <div className="max-w-7xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
               <div>
                 <h2 className="text-md font-bold text-slate-900">Step 5: Project Cost &amp; Term Loan Structure</h2>
                 <p className="text-xs text-slate-600">Map capex and loan repayment terms. Principal payments and interest accruals are calculated monthly in the amortization block.</p>
@@ -1277,7 +1277,7 @@ export default function CmaReport({ onBack }: Props) {
       {wizardType === 'greenfield' && (
         <div className="space-y-6">
           {/* Stepper bar */}
-          <div className="flex justify-between items-center bg-white/30 border border-slate-200/80 rounded-2xl p-4 max-w-4xl mx-auto">
+          <div className="flex justify-between items-center bg-white/30 border border-slate-200/80 rounded-2xl p-4 max-w-7xl mx-auto">
             {['Project Setup', 'Project Cost', 'Base Year Estimates', 'Forecasting', 'Report'].map((label, i) => {
               const active = step === i + 1;
               const completed = step > i + 1;
@@ -1297,7 +1297,7 @@ export default function CmaReport({ onBack }: Props) {
 
           {/* GREENFIELD STEP 1: PROJECT SETUP */}
           {step === 1 && (
-            <div className="max-w-4xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
+            <div className="max-w-7xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
               <div>
                 <h2 className="text-md font-bold text-slate-900">Step 1: Project Setup — Greenfield Project</h2>
                 <p className="text-xs text-slate-600">Enter the basic details of your new project. Since this is a greenfield project, no historical financial data is required.</p>
@@ -1379,7 +1379,7 @@ export default function CmaReport({ onBack }: Props) {
 
           {/* GREENFIELD STEP 2: PROJECT COST */}
           {step === 2 && (
-            <div className="max-w-4xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
+            <div className="max-w-7xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
               <div>
                 <h2 className="text-md font-bold text-slate-900">Step 2: Project Cost &amp; Debt Funding</h2>
                 <p className="text-xs text-slate-600">Map capex and loan repayment terms. All figures are in actual Rupees (₹).</p>
@@ -1480,7 +1480,7 @@ export default function CmaReport({ onBack }: Props) {
 
           {/* GREENFIELD STEP 3: BASE YEAR ESTIMATES */}
           {step === 3 && (
-            <div className="max-w-4xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
+            <div className="max-w-7xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
               <div>
                 <h2 className="text-md font-bold text-slate-900">Step 3: Base Year Estimates &amp; CC limits</h2>
                 <p className="text-xs text-slate-600">Setup assumptions for working capital bank finance limits and promoter equity capital.</p>
@@ -1598,7 +1598,7 @@ export default function CmaReport({ onBack }: Props) {
 
           {/* GREENFIELD STEP 4: FORECASTING ASSUMPTIONS */}
           {step === 4 && (
-            <div className="max-w-4xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
+            <div className="max-w-7xl mx-auto bg-white/30 border border-slate-200/60 rounded-2xl p-6 space-y-6 animate-in fade-in duration-300">
               <div>
                 <h2 className="text-md font-bold text-slate-900">Step 4: Projections &amp; Operating Ratios</h2>
                 <p className="text-xs text-slate-600">Outline projection parameters over the 5-year forecast horizon.</p>
