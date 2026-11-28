@@ -2211,7 +2211,7 @@ export async function fetchFixedAssetsFromTally(
     const currentFyEnd = `${fyStart.getMonth() >= 3 ? fyStart.getFullYear() + 1 : fyStart.getFullYear()}-03-31`;
     const fetchTo = currentFyEnd > toDate ? currentFyEnd : toDate;
     const entriesXml = buildFixedAssetEntriesXml(fromDate, fetchTo);
-    const entriesResp = await sendTallyRequest(entriesXml, config, 35000);
+    const entriesResp = await sendTallyRequest(entriesXml, config, 120000); // FY start..current FY end can be years of vouchers
     const entriesDoc = parseXml(entriesResp);
     getAllElements(entriesDoc, 'LEDGERENTRY').forEach(entry => {
       let assetLedger = getTextContent(entry, 'ASSETLEDGER');

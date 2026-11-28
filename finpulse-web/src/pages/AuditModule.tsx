@@ -1233,7 +1233,8 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
       const netAfter = new Map<string, number>(); // Dr-positive movement after evaluationDate, per ledger
 
       const xml = buildAuditLedgerEntriesXml(from, to);
-      const resp = await sendTallyRequest(xml, config, 35000);
+      // shortcut: one request for prior FY start..current FY end; an old FY means several years of vouchers. Split by year if Tally times out.
+      const resp = await sendTallyRequest(xml, config, 120000);
 
       const partyVouchers = new Map<string, {
         date: string;
@@ -1510,7 +1511,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
       const currentFyEnd = `${fyStartYear() + 1}-03-31`;
       const fetchTo = currentFyEnd > evaluationDate ? currentFyEnd : evaluationDate;
       toast.loading(`Fetching vouchers ${fromDate} to ${fetchTo}...`, { id: toastId });
-      const resp = await sendTallyRequest(buildAuditLedgerEntriesXml(fromDate.replace(/-/g, ''), fetchTo.replace(/-/g, '')), config, 35000);
+      const resp = await sendTallyRequest(buildAuditLedgerEntriesXml(fromDate.replace(/-/g, ''), fetchTo.replace(/-/g, '')), config, 120000);
       const entries: { ledgerName: string; date: string; voucherType: string; voucherNumber: string; amount: number; isDebit: boolean }[] = [];
       const cashMap = new Map<string, TallyVoucherEntry[]>();
       const entryRegex = /<(?:AUDIT|ALL)?LEDGERENTR(?:IES|Y)(?:\.LIST)?[^>]*>([\s\S]*?)<\/(?:AUDIT|ALL)?LEDGERENTR(?:IES|Y)(?:\.LIST)?>/ig;
