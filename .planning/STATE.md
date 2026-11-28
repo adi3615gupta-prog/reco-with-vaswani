@@ -49,6 +49,7 @@ Last activity: 2026-11-15 — Executed all 3 plans and passed ponytail quality r
 
 | Task | Date | Status | Notes |
 |---|---|---|---|
+| 20261129-audit-linkage-fixes | 2026-11-29 | complete (tests; live Tally re-check pending) | Statutory Audit: FY-end closing (Tally ignores SVTODATE), Fixed assets additions/opening, SA 520 real ratios + exact groups, real days outstanding, SA 530 voucher population, Forensic custom types, FY change clears data. Web + desktop. |
 | 20261127-notices-pending-fixes | 2026-11-27 | complete (tests, browser check) | APL-01 pre-fill, order-own reference, inferred-amount warning, deadline label, filtered chips, client GSTIN label, same-order guard, zero-merge Excel helper, analysis engine order markers. Commits and finpulse-web sync pending user decision. |
 | 20261128-web-suite-parity | 2026-11-28 | complete (read-only audit, browser check, engine run) | Web: only GST Reco + Income Tax online. Income Tax output identical to desktop. Reco matching identical, but website file reading is older (sheet guessing, Sheet2/CDNR auto debit notes). Synced 2026-11-28: website now reads files like the software (parseFile, worker, asyncWorkerService, Index Sheet2/CDNR removed). |
 | 20261128-tally-bridge-extension | 2026-11-28 | complete (prototype; real Tally via test relay) | Chrome extension finpulse-web/tally-bridge-extension; website Tally Direct Import + Ledger Import use it. Extension not yet loaded in real Chrome or published to Chrome Web Store. |
