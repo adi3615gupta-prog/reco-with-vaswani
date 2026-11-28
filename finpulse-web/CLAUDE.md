@@ -40,7 +40,7 @@
 
 1. **GST Reco Engine (2B vs Books):** Multi-pass waterfall matching (Exact $\to$ Tolerance $\le$ ₹2 $\to$ Date Diff $\to$ Cleaned/Fuzzy $\to$ Core Serial $\to$ Rounding $\le$ ₹1 $\to$ PAN Cross-State $\to$ Unmatched). [`src/lib/reconciliation.ts`](src/lib/reconciliation.ts).
 2. **Vendor Party-Wise Report & Dispute Hub:** Party-level netting, 4-pass debit note pairing, communication notices. [`src/lib/partyWise.ts`](src/lib/partyWise.ts), [`src/components/PartyWiseReport.tsx`](src/components/PartyWiseReport.tsx).
-3. **Excel Export Suite:** Multi-tab audit-grade workbooks (`XLSX.writeFile`). **STRICT ZERO MERGE RULE**. [`src/lib/fileParser.ts`](src/lib/fileParser.ts).
+3. **Excel Export Suite:** Multi-tab audit-grade workbooks (`XLSX.writeFile`). [`src/lib/fileParser.ts`](src/lib/fileParser.ts).
 4. **GST IMS & 2B Autopilot (12M Consolidator):** 1-login 12-month loop, 8-sheet consolidated SectionWiseSummary. [`gstr2b/autopilot.js`](gstr2b/autopilot.js), [`gstr2b/fullYearExcel.js`](gstr2b/fullYearExcel.js).
 5. **GSTR-1 Downloader:** Autopilot & 12M Outward supplies consolidator. [`gstr1/autopilot.js`](gstr1/autopilot.js).
 6. **GSTR-3B Working Sheet & 12M FY Matrix:** Table 4 ITC breakdown, auto-save, PDF & Excel export. [`src/lib/gstr3bEngine.ts`](src/lib/gstr3bEngine.ts).
@@ -49,7 +49,7 @@
 9. **Income Tax Liability & Regime Engine:** Old vs New tax regime calculator with deductions & rebate. [`src/lib/incomeTaxEngine.ts`](src/lib/incomeTaxEngine.ts).
 10. **Bank CMA Appraisal & Financial Statements:** 5-year MPBF loan appraisal, ratio analysis, Tally P&L import. [`src/lib/cmaEngine.ts`](src/lib/cmaEngine.ts).
 11. **Statutory Audit & Tax Audit Clause 44:** Daybook sampling, GST registered vs unregistered vendor breakups. [`src/lib/auditEngine.ts`](src/lib/auditEngine.ts).
-12. **GST Notices & Orders Autonomous Suite:** ASMT-10, DRC-01/01A, DRC-07 notice tracking, auto-reconciliation, legal reply generator. [`src/lib/noticeReconciliation.ts`](src/lib/noticeReconciliation.ts), [`src/pages/GstNoticesDashboard.tsx`](src/pages/GstNoticesDashboard.tsx).
+12. **Notices & Orders Autonomous Suite:** ASMT-10, DRC-01/01A, DRC-07 notice tracking, auto-reconciliation, legal reply generator. [`src/lib/noticeReconciliation.ts`](src/lib/noticeReconciliation.ts), [`src/pages/GstNoticesDashboard.tsx`](src/pages/GstNoticesDashboard.tsx).
 13. **Suite 08 — Monthly Audit Working Paper Suite:** Audit checklists, observation log, client pending points tracker, Excel working papers. [`src/lib/monthlyAuditEngine.ts`](src/lib/monthlyAuditEngine.ts).
 14. **Suite 09 — Tally Entries Maker (Excel to Tally XML):** Sales, Purchase, Receipt, Payment, Contra, Journal, GSTR-2B Direct Inward XML generator. [`src/lib/tallyXmlEngine.ts`](src/lib/tallyXmlEngine.ts).
 
@@ -57,22 +57,17 @@
 
 ## 4. Strict Non-Negotiable Architectural Rules
 
-### Rule 1: Zero Merged Cells in All Excel Exports (`ws['!merges'] = []`)
-- **NEVER MERGE CELLS IN ANY EXCEL EXPORT.**
-- Merged cells break Excel filtering, sorting, column selection, and formulas (`VLOOKUP`, `XLOOKUP`).
-- Always run `removeAllMergesFromWorkbook(wb)` prior to writing any XLSX file. Title, subtitles, and headers must occupy single cells (e.g. Col A) without spanning merges.
-
-### Rule 2: Playwright GST Portal Navigation — Official On-Screen BACK Button Only
+### Rule 1: Playwright GST Portal Navigation — Official On-Screen BACK Button Only
 - In GST portal autopilot routines, **NEVER use `page.goto()` or push URLs directly to `return.gst.gov.in`**. GST Portal's SSO gateway intercepts direct navigation and throws "Access Denied".
 - Navigate strictly via the authentic on-screen `<button>` or `<input type="button">` with text `'BACK'`.
 - If an unexpected glitch lands on Returns Quick Links (`/services/auth/quicklinks/returns`), click the in-page DOM tile to safely return to Returns Dashboard.
 
-### Rule 3: Golden Rule of Data Preservation
+### Rule 2: Golden Rule of Data Preservation
 - Download failures, network disconnects, or cancellations must **NEVER DELETE OR TRUNCATE EXISTING DATA**.
 - Preserve existing invoices and batches in SQLite.
 - Only mark a month `NIL_SYNCED` if portal explicitly confirms 0 records; otherwise leave as `PENDING` or `FAILED`.
 
-### Rule 4: Tally XML Compatibility
+### Rule 3: Tally XML Compatibility
 - Target TallyPrime XML standard: `<ENVELOPE>`, `<HEADER>`, `<BODY>`, `<DATA>`, `<TALLYMESSAGE>`.
 - Dates must be formatted as `YYYYMMDD` (e.g. `20240401`).
 - Numerical values: Debits are positive, Credits are negative (or matched with `<ISDEEMEDPOSITIVE>`).

@@ -333,7 +333,7 @@
 
 ---
 
-## 12. GST Notices & Orders Autonomous Suite (Autopilot Scraper, Tracker & AI Reply Drafter)
+## 12. Notices & Orders Autonomous Suite (Autopilot Scraper, Tracker & AI Reply Drafter)
 
 ### A. Purpose & Rationale
 - **Kya karta hai:** GST portal se scrutiny notices (`ASMT-10`), Show Cause Notices (`DRC-01`), automated mismatch notices (`DRC-01B`, `DRC-01C`), assessment orders, aur cancellation notices ko automatically download karta hai, limitation periods track karta hai, local return tables (`gstr2b_invoices`, `gstr1_invoices`, `gstr3b_returns`, PR) ke sath cross-reconciliation karke Zero-Merge Excel annexure generate karta hai, aur statutory legal reply drafts (Form GST ASMT-11, Form GST DRC-06) produce karta hai.

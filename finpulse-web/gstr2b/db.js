@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from 'crypto';
+import { periodKeyOf, roundPaise } from './storage.js';
 
 // ─── CANONICAL RETURN PERIOD HELPERS (D-11 / G2B-BP-08, D-10 / G2B-BP-07) ──
 export const CANONICAL_MONTH_NAMES = [
@@ -282,6 +283,15 @@ export function initGstr2bDatabase(db) {
         const addCol = (colDef) => {
             db.run(`ALTER TABLE gstr2b_batches ADD COLUMN ${colDef}`, () => {});
         };
+        // Original invoice/note number and date for amended rows (B2BA, CDNRA)
+        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN orig_inum TEXT`, () => {});
+        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN orig_idt TEXT`, () => {});
+        // Canonical period key (YYYYMM) on every invoice row
+        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN period_key TEXT`, () => {});
+        // IRN, IRN date and source type of e-invoiced rows
+        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN irn TEXT`, () => {});
+        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN irn_date TEXT`, () => {});
+        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN source_type TEXT`, () => {});
         addCol('rcm_igst REAL DEFAULT 0');
         addCol('rcm_cgst REAL DEFAULT 0');
         addCol('rcm_sgst REAL DEFAULT 0');
@@ -614,8 +624,8 @@ export function bulkSaveGstr2bInvoices(db, clientGstin, returnPeriod, invoices, 
                     ctin, supplier_name, inum, idt, inv_typ,
                     pos, rchrg, itc_available, itc_reason,
                     txval, igst, cgst, sgst, cess,
-                    total_val, source_period, filing_date, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    total_val, source_period, filing_date, orig_inum, orig_idt, irn, irn_date, source_type, period_key, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(client_gstin, return_period, section, ctin, inum, idt) DO UPDATE SET
                     supplier_name = excluded.supplier_name,
                     inv_typ = excluded.inv_typ,
@@ -630,7 +640,12 @@ export function bulkSaveGstr2bInvoices(db, clientGstin, returnPeriod, invoices, 
                     cess = excluded.cess,
                     total_val = excluded.total_val,
                     source_period = COALESCE(excluded.source_period, gstr2b_invoices.source_period),
-                    filing_date = COALESCE(excluded.filing_date, gstr2b_invoices.filing_date)
+                    filing_date = COALESCE(excluded.filing_date, gstr2b_invoices.filing_date),
+                    orig_inum = excluded.orig_inum,
+                    orig_idt = excluded.orig_idt,
+                    irn = excluded.irn,
+                    irn_date = excluded.irn_date,
+                    source_type = excluded.source_type
             `);
 
             for (const inv of invoices) {
@@ -650,7 +665,7 @@ export function bulkSaveGstr2bInvoices(db, clientGstin, returnPeriod, invoices, 
                 if (isoMatch) {
                     normDate = `${isoMatch[3]}-${isoMatch[2]}-${isoMatch[1]}`;
                 }
-                const normInum = String(inv.inum || '').trim().toUpperCase();
+                const normInum = String(inv.inum || '').trim();
                 const normCtin = String(inv.ctin || '').trim().toUpperCase();
                 const rowPeriod = (inv.return_period ? normalizeReturnPeriod(inv.return_period) : '') || normPeriod || normalizeReturnPeriod('', inv.idt);
                 const invKey = `${normGstin}|${rowPeriod}|${normSec}|${normCtin}|${normInum}|${normDate}`.toUpperCase();
@@ -660,8 +675,10 @@ export function bulkSaveGstr2bInvoices(db, clientGstin, returnPeriod, invoices, 
                     id, 'BATCH', normGstin, rowPeriod, normSec,
                     normCtin, inv.supplier_name || null, normInum, normDate, inv.inv_typ || 'Regular',
                     inv.pos || null, inv.rchrg || 'N', inv.itc_available || 'Y', inv.itc_reason || null,
-                    inv.txval || 0, inv.igst || 0, inv.cgst || 0, inv.sgst || 0, inv.cess || 0,
-                    inv.total_val || 0, inv.source_period || null, inv.filing_date || null, now
+                    roundPaise(inv.txval), roundPaise(inv.igst), roundPaise(inv.cgst), roundPaise(inv.sgst), roundPaise(inv.cess),
+                    roundPaise(inv.total_val), inv.source_period || null, inv.filing_date || null,
+                    inv.orig_inum || null, inv.orig_idt || null,
+                    inv.irn || null, inv.irn_date || null, inv.source_type || null, periodKeyOf(rowPeriod), now
                 ], (runErr) => {
                     if (runErr && !txError) txError = runErr;
                 });

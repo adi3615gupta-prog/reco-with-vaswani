@@ -22,6 +22,7 @@ import {
     extractGstr2bPortalSummary
 } from './parsers.js';
 import { killBrowserWithPidFallback, resolveTargetPeriods } from './jobs.js';
+import { ensureStorageTables, saveRawPayload } from './storage.js';
 import { generateGstr2bFullYearWorkbook } from './fullYearExcel.js';
 import { launchAutopilotBrowser } from './browserLauncher.js';
 import * as xlsxModule from 'xlsx';
@@ -364,7 +365,12 @@ export async function runGstr2bAutopilot({
                     } else if (lower.endsWith('.json')) {
                         capturedJsonPath = savePath;
                         try {
-                            const raw = JSON.parse(fs.readFileSync(savePath, 'utf8'));
+                            const rawText = fs.readFileSync(savePath, 'utf8');
+                            const raw = JSON.parse(rawText);
+                            // Keep the portal JSON exactly as downloaded, before parsing
+                            await ensureStorageTables(db);
+                            await saveRawPayload(db, { gstin: gstinUpper, formType: 'GSTR2B', period: activeSyncPeriod, source: 'AUTOPILOT_JSON', payload: rawText })
+                                .catch(err => console.error('[GSTR-2B Autopilot] raw payload not stored:', err.message));
                             const res = parseGstr2bJsonHelper(raw, gstinUpper, activeSyncPeriod);
                             if (res && Array.isArray(res.invoices)) {
                                 parsedInvoices = res.invoices;

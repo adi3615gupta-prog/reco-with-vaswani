@@ -28,7 +28,7 @@ This software has evolved through extensive engineering sessions from a simple G
   - Single-session CAPTCHA handling, non-blocking resilience (`11/12 Synced` support).
   - Enterprise deep audit remediation & full-stack hardening.
 - **Milestone v2.8:**
-  - Suite 12: GST Notices & Orders Autonomous Suite (DRC-01, DRC-01A, DRC-07, ASMT-10 notice tracking, auto-reconciliation, legal reply generator).
+  - Suite 12: Notices & Orders Autonomous Suite (DRC-01, DRC-01A, DRC-07, ASMT-10 notice tracking, auto-reconciliation, legal reply generator).
 - **Milestone v2.9 (Current Active Milestone):**
   - Phase 40: Architectural decoupling, inter-module isolation, and scoped Tally session management.
   - Phase 41: GSTR-2B Direct Inward Entry to TallyPrime & Database Audit Ledger (100% test pass, UI review completed).
@@ -50,7 +50,7 @@ This software has evolved through extensive engineering sessions from a simple G
 | **09** | **Income Tax Engine (Old vs New Regime)**| `src/lib/incomeTaxEngine.ts`, `src/pages/IncomeTaxDashboard.tsx`, `tax_routes.js` |
 | **10** | **Bank CMA Loan Appraisal (MPBF)** | `src/lib/cmaEngine.ts`, `src/pages/BankCmaAppraisal.tsx`, `src/pages/CmaReport.tsx` |
 | **11** | **Statutory & Tax Audit Clause 44** | `src/lib/auditEngine.ts`, `src/pages/AuditModule.tsx`, `src/pages/TaxAuditClause44.tsx` |
-| **12** | **GST Notices & Orders Autonomous Suite** | `src/lib/noticeReconciliation.ts`, `src/lib/noticeReplyGenerator.ts`, `notices_routes.js` |
+| **12** | **Notices & Orders Autonomous Suite** | `src/lib/noticeReconciliation.ts`, `src/lib/noticeReplyGenerator.ts`, `notices_routes.js` |
 | **13** | **Monthly Audit Working Paper Suite** | `src/lib/monthlyAuditEngine.ts`, `src/lib/monthlyAuditExcel.ts`, `monthly_audit_routes.js` |
 | **14** | **Suite 09: Tally XML Voucher Maker** | `src/lib/tallyXmlEngine.ts`, `src/pages/TallyXmlSuite.tsx` |
 

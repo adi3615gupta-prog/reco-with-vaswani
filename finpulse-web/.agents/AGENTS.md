@@ -19,7 +19,7 @@
 | **9** | **Income Tax Liability & Regime Engine** | `src/pages/IncomeTaxDashboard.tsx` | `src/lib/incomeTaxEngine.ts`, `src/server_lib/incomeTaxEngine.js` | `tax_routes.js` | SQLite: `Taxpayer_Profiles`, `Tax_Computations` |
 | **10**| **Bank CMA Appraisal & Financial Statements** | `src/pages/BankCmaAppraisal.tsx`, `src/pages/CmaReport.tsx` | `src/lib/cmaEngine.ts`, `src/lib/tallyCmaApi.ts` | `server.js` | Tally Balance Sheet / P&L XML |
 | **11**| **Statutory Audit & Tax Audit Clause 44** | `src/pages/AuditModule.tsx`, `src/pages/TaxAuditClause44.tsx` | `src/lib/auditEngine.ts` | `server.js` | Tally Daybook / Clause 44 Ledgers |
-| **12**| **GST Notices & Orders Autonomous Suite** | `src/pages/GstNoticesDashboard.tsx` | `src/lib/noticeReconciliation.ts`, `src/lib/noticeReplyGenerator.ts` | `notices_routes.js`, `notices/autopilot.js` | SQLite: `gst_notices`, `gst_notice_attachments`, `gst_notice_replies` |
+| **12**| **Notices & Orders Autonomous Suite** | `src/pages/GstNoticesDashboard.tsx` | `src/lib/noticeReconciliation.ts`, `src/lib/noticeReplyGenerator.ts` | `notices_routes.js`, `notices/autopilot.js` | SQLite: `gst_notices`, `gst_notice_attachments`, `gst_notice_replies` |
 | **13**| **Suite 08 — Monthly Audit Working Paper Suite** | `src/pages/MonthlyAuditSuite.tsx` | `src/lib/monthlyAuditEngine.ts`, `src/lib/monthlyAuditExcel.ts` | `monthly_audit_routes.js` | SQLite: `monthly_audits`, `audit_checklists`, `audit_observations`, `audit_pending_points`, `audit_verification_data` |
 | **14**| **Suite 09 — Tally Entries Maker** | `src/pages/TallyXmlSuite.tsx` | `src/lib/tallyXmlEngine.ts` | Direct HTTP Port `9000` / Offline XML | In-Memory Grid / Local XML Packages |
 
@@ -102,10 +102,6 @@
 ### A. Purpose & Rationale
 - **Kya karta hai:** Reconciliation data ko multi-tab, audit-grade Excel workbooks me export karta hai (`Party_Wise_Report.xlsx`, `Monthly_Comparison.xlsx`, `Monthly_Difference_Sheets.xlsx`, etc.).
 - **Kyu karta hai:** GST audit defense, management reporting, aur vendor communication ke liye.
-- **CRITICAL ARCHITECTURAL RULE — STRICT ZERO MERGES (`ws['!merges'] = []`):**
-  - Exports me **KAHI BHI CELL MERGE NAHI HONA CHAIYE**.
-  - Merged cells Excel me Column Sorting, Filtering, formula reference (`VLOOKUP`, `XLOOKUP`), aur single-column selection ko completely block kar dete hain ("To do this, all the merged cells need to be the same size").
-  - `removeAllMergesFromWorkbook(wb)` ensures zero `<mergeCell>` entries across all sheets.
 
 ### B. File Map & Exact Line Reference
 - **Export Module:** [`src/lib/fileParser.ts`](file:///E:/backup/full%20and%20final/full%20and%20final/gst%20consolidater/reco-with-vaswani-main/src/lib/fileParser.ts)
@@ -140,7 +136,6 @@
   - Annual returns (GSTR-9/9C) aur yearly reconciliation ke liye CAs/Tax consultants ko poore saal ka consolidated 2B data chahiye hota hai jisme month-wise aur party-wise summary side-by-side matrices ke sath ho.
 - **CRITICAL RULES:**
   - **STRICT PROHIBITION (PHASE 2 NEVER CLICKS GENERATE):** IMS Phase 2 me Playwright ko download link target karna hai; dubara `GENERATE JSON FILE` click nahi karna.
-  - **ZERO MERGE RULE ON CONSOLIDATED EXCEL (`ws['!merges'] = []`):** Poori 8 sheets me kahin bhi cell merge nahi hona chahiye taaki sorting, filtering aur XLOOKUP break na ho. Defense-in-depth helper `removeAllMergesFromWorkbook(wb)` strictly strips any residual merges prior to serialization.
   - **1-LOGIN 12-MONTH AUTOPILOT WITH NON-BLOCKING RESILIENCE:** Taxpayer ko 12 alag alag CAPTCHA fill nahi karne padte; ek hi baar login hone ke baad portal session me April se March tak ka period select karke download karta hai. Agar kisi single month me portal delay ya glitch aaye, autopilot us month ko `FAILED` log karta hai, purana data preserve rakhta hai, aur remaining months continue karta hai (e.g. `11/12 Synced`).
   - **GOLDEN RULE DATA PRESERVATION ("New data download nahi toh purana data remove nahi hoga"):** Download failure ya timeout par existing 2B invoices aur batches kabhi delete ya truncate nahi hote.
   - **NIL RETURN EXPLICIT DISTINCTION:** Portal confirmed 0 records par hi batch ko `NIL_SYNCED` (total_invoices = 0) mark karta hai via `markGstr2bMonthNilSynced`; unconfirmed timeouts `PENDING` rehte hain.
@@ -198,8 +193,6 @@
     - **Case A (Link Available Par Expired Hai - Error Tab Scenario):** Agar `Click here to download - File 1` link dikh rahi hai, autopilot link click karne se pehle `context.on('page')` aur `page.on('download')` listeners attach karta hai. Click karne par agar naya tab open hota hai jisme error message show ho raha ho (link expired) aur koi download start na ho, toh autopilot turant us naye tab ko close kar deta hai (`await newPage.close()`), wapas original portal tab par switch karta hai (`await page.bringToFront()`), expired link ko DOM me `data-expired="true"` set karke permanently disable karta hai taaki wo dubara click na ho, aur directly `GENERATE JSON FILE TO DOWNLOAD` button par click karke portal ke 20-min processing wait (Case C) me move kar jata hai (expired link par dobara click karne ka infinite loop strictly prohibited hai).
     - **Case B (Link Available Hai Aur Valid Hai - Instant Download):** Agar `Click here to download - File 1` link par click karne par koi error tab open nahi hota aur file download event trigger hota hai, Playwright download stream intercept karke `.zip`/`.json` file ko `scratch/downloads/gstr1/<GSTIN>/` me save karta hai, SQLite DB me invoices aur summary persist karta hai, on-screen `BACK` button click karta hai, aur status `SYNCED` mark karta hai.
     - **Case C (Link Ready Nahi Hai / First Time Request / After Expired Link):** Agar koi link nahi hai ya Case A handle hone ke baad fresh generation request generate hui hai, toh `GENERATE JSON FILE TO DOWNLOAD` click karke autopilot 5 seconds wait karta hai. Agar portal confirmation deta hai (*"Your request has been received... check after 20 minutes"*), toh batch status `REQUESTED` aur timestamp save karta hai, on-screen `BACK` button se return search dashboard par aata hai aur browser safely close karta hai. 3B Working Sheet UI me live 20-minute countdown timer shuru ho jata hai, aur timer 0 hote hi autopilot auto-trigger hoke Case B me file download kar leta hai.
-  - **ZERO MERGE RULE ON EXCEL EXPORTS (`ws['!merges'] = []`):**
-    - Full-year GSTR-1 workbooks me kisi bhi sheet me cell merge allow nahi hai taaki column sorting, filtering aur XLOOKUP smooth rahein.
   - **NIL RETURN SUPPORT:**
     - Zero invoices wale files ingest hone par `markGstr1MonthSyncedEmpty` batch ko `SYNCED` mark karta hai taaki infinite loop na ho.
 
@@ -372,7 +365,7 @@
 
 ---
 
-## 12. GST Notices & Orders Autonomous Suite (Autopilot Scraper, Tracker & AI Reply Drafter)
+## 12. Notices & Orders Autonomous Suite (Autopilot Scraper, Tracker & AI Reply Drafter)
 
 ### A. Purpose & Rationale
 - **Kya karta hai:** GST portal se scrutiny notices (`ASMT-10`), Show Cause Notices (`DRC-01`), automated mismatch notices (`DRC-01B`, `DRC-01C`), assessment orders, aur cancellation notices ko automatically download karta hai, limitation periods track karta hai, local return tables (`gstr2b_invoices`, `gstr1_invoices`, `gstr3b_returns`, PR) ke sath cross-reconciliation karke Zero-Merge Excel annexure generate karta hai, aur statutory legal reply drafts (Form GST ASMT-11, Form GST DRC-06) produce karta hai.
@@ -417,7 +410,6 @@
        - **3.6 Cash 40A(3) > ₹10,000:** Negative cash days, closing provisions, FA ITC u/s 17(5).
      - Section 4: 4. Current Period Observations (Labor compliances PF/ESIC/PT u/s 36(1)(va) and Categorized current period audit observations & deficiencies).
      - Section 5: Persistent cross-month pending points tracker (`Pending` &rarr; `In Progress` &rarr; `Cleared`) with assignment, target dates, and resolution audit notes.
-  3. **Strict Zero-Merge Architecture (`ws['!merges'] = []`):** All 8 sheets in the generated Excel working paper have zero merged cells, preserving AutoFilters, sorting, and lookup formulas.
   4. **Multi-Source Auto-Populator:** 1-click evidence extraction connecting to live Tally Port 9000 and local GST tables.
 
 ### B. File Map & Exact Line Reference
