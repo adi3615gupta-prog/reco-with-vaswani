@@ -303,7 +303,9 @@ export const WorksWheel = React.forwardRef<WorksWheelHandle, WorksWheelProps>(fu
 
       for (let i = 0; i < count; i++) {
         const d = i - pos;
-        const drumDeg = d * STEP;
+        // Negated so the next card rises from below as the wheel turns down
+        // (scroll / drag up), matching the page and finger direction.
+        const drumDeg = -d * STEP;
         const card = cardRefs.current[i];
         if (card) {
           card.style.transform = place(
