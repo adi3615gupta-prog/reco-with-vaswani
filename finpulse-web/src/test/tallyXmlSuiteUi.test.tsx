@@ -26,51 +26,56 @@ describe('TallyXmlSuite UI Component Tests', () => {
     await act(async () => {
       render(<TallyXmlSuite />);
     });
-    expect(screen.getByText('SUITE 09')).toBeInTheDocument();
-    expect(screen.getByText('Tally Entries Maker')).toBeInTheDocument();
+    expect(screen.getByText('Suite 09')).toBeInTheDocument();
+    expect(screen.getAllByText(/Tally Entries Maker/i).length).toBeGreaterThan(0);
   });
 
   it('renders all 5 navigation tabs', async () => {
     await act(async () => {
       render(<TallyXmlSuite />);
     });
-    expect(screen.getByText('Vouchers (Dual Entry)')).toBeInTheDocument();
-    expect(screen.getByText('Vouchers (Multi Entry)')).toBeInTheDocument();
-    expect(screen.getByText('Vouchers (Quick Columnar)')).toBeInTheDocument();
+    // Home lists the modules; the Entry / Masters / Impact tabs appear once a module is open.
+    expect(screen.getByText('Data Entry Studio')).toBeInTheDocument();
+    expect(screen.getByText('Data Modifier Studio')).toBeInTheDocument();
+    expect(screen.getByText('Universal Vouchers')).toBeInTheDocument();
+    expect(screen.getByText('GSTR-2B Direct Entry')).toBeInTheDocument();
+    expect(screen.getByText('Bank Statement Import')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Universal Vouchers'));
+    });
     expect(screen.getByText('Masters (Ledgers)')).toBeInTheDocument();
     expect(screen.getByText('Impact Report')).toBeInTheDocument();
   });
-
   it('switches between tabs when clicked', async () => {
     await act(async () => {
       render(<TallyXmlSuite />);
     });
 
-    // Click Multi Entry Tab
-    const multiTab = screen.getByText('Vouchers (Multi Entry)');
     await act(async () => {
-      fireEvent.click(multiTab);
+      fireEvent.click(screen.getByText('Universal Vouchers'));
     });
-    expect(screen.getByText(/Multi-Entry Vouchers/i)).toBeInTheDocument();
+    expect(screen.getByText('Universal Vouchers (Multi-Entry)')).toBeInTheDocument();
 
     // Click Masters Tab
-    const mastersTab = screen.getByText('Masters (Ledgers)');
     await act(async () => {
-      fireEvent.click(mastersTab);
+      fireEvent.click(screen.getByText('Masters (Ledgers)'));
     });
     expect(screen.getAllByText(/Ledger Masters/i).length).toBeGreaterThan(0);
 
     // Click Impact Report Tab
-    const impactTab = screen.getByText('Impact Report');
     await act(async () => {
-      fireEvent.click(impactTab);
+      fireEvent.click(screen.getByText('Impact Report'));
     });
     expect(screen.getByText(/Pre-Import Financial Scrutiny/i)).toBeInTheDocument();
   });
-
   it('validates rows on Validate Rows button click', async () => {
     await act(async () => {
       render(<TallyXmlSuite />);
+    });
+    // Home page: open the Universal Vouchers module card first
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Universal Vouchers.*Multi-entry/i }));
     });
 
     const validateBtn = screen.getByText('Validate Rows');
@@ -85,6 +90,10 @@ describe('TallyXmlSuite UI Component Tests', () => {
   it('fetches ledgers from vouchers into Masters table', async () => {
     await act(async () => {
       render(<TallyXmlSuite />);
+    });
+    // Home page: open the Universal Vouchers module card first
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Universal Vouchers.*Multi-entry/i }));
     });
 
     const fetchBtn = screen.getByText('Fetch Ledgers to Masters');
@@ -122,18 +131,19 @@ describe('TallyXmlSuite UI Component Tests', () => {
       fireEvent.click(connectBtn);
     });
 
-    // Add a voucher row with a new ledger
-    const addRowBtn = screen.getByText('Add Row');
+    // Open Universal Vouchers and add a voucher with a new ledger
     await act(async () => {
-      fireEvent.click(addRowBtn);
+      fireEvent.click(screen.getByText('Universal Vouchers'));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getAllByText('Add Voucher')[0]);
     });
 
-    // Populate debit and credit ledgers
-    const debitInput = screen.getByPlaceholderText('Debit Ledger');
-    const creditInput = screen.getByPlaceholderText('Credit Ledger');
+    // Populate the first two ledger lines (debit, then credit)
+    const ledgerInputs = screen.getAllByPlaceholderText('Type or select ledger name...');
     await act(async () => {
-      fireEvent.change(debitInput, { target: { value: 'New Test Supplier' } });
-      fireEvent.change(creditInput, { target: { value: 'Cash' } });
+      fireEvent.change(ledgerInputs[0], { target: { value: 'New Test Supplier' } });
+      fireEvent.change(ledgerInputs[1], { target: { value: 'Cash' } });
     });
 
     // Click Push to Tally
@@ -153,12 +163,14 @@ describe('TallyXmlSuite UI Component Tests', () => {
     await act(async () => {
       render(<TallyXmlSuite />);
     });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Universal Vouchers'));
+    });
 
     expect(screen.getAllByText('Upload Excel / CSV').length).toBeGreaterThan(0);
-    expect(screen.getByText('Download Template')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Search ledger, vch no...')).toBeInTheDocument();
+    expect(screen.getAllByText('Download Template').length).toBeGreaterThan(0);
+    expect(screen.getByPlaceholderText('Search voucher no, ledger, narration...')).toBeInTheDocument();
   });
-
   it('renders the Top-Level Mode Switcher for Data Entry Studio and Data Modifier Studio', async () => {
     await act(async () => {
       render(<TallyXmlSuite />);

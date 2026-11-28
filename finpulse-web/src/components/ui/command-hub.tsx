@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { IS_WEB_BUILD } from "@/lib/webBuild";
+import { IS_WEB_BUILD, isRouteAvailableOnWeb } from "@/lib/webBuild";
 import { WorksWheel, type WorksWheelItem } from "@/components/ui/works-wheel";
 
 export type HubCardId = "reco" | "collector" | "returns" | "audit" | "tax" | "wip";
@@ -245,7 +245,9 @@ export function CommandHub({
     title: card.title,
     image: SUITE_PHOTOS[index % SUITE_PHOTOS.length] as string,
     suite: card.suite,
-    badge: SUITE_BADGES[card.id] || card.items?.[0]?.badge || "Active",
+    badge: IS_WEB_BUILD
+      ? ([card.route, ...(card.items ?? []).map((i) => i.route)].some((r) => r && isRouteAvailableOnWeb(r)) ? "Web par available" : "Desktop app")
+      : SUITE_BADGES[card.id] || card.items?.[0]?.badge || "Active",
     tone: card.tone,
     subtitle: card.description,
     items: card.items,

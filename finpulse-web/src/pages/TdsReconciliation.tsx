@@ -1751,7 +1751,7 @@ export default function TdsReconciliation({ onBack }: TdsReconciliationProps) {
     const fmtAmt = (val: number) => '₹' + Math.abs(val).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 
     return (
-        <div className="w-full max-w-6xl mx-auto space-y-2 silk-reveal">
+        <div className="w-full max-w-7xl mx-auto space-y-2 silk-reveal">
             {/* Header */}
             <header className="bg-white/95 backdrop-blur-xl shadow-xs rounded-2xl px-5 py-2.5 flex flex-wrap items-center justify-between gap-4 border border-slate-200/80">
                 <div className="flex items-center gap-3">

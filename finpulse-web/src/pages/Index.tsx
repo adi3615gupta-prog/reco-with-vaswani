@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { IS_WEB_BUILD, isRouteAvailableOnWeb } from '@/lib/webBuild';
 import { WebLanding } from '@/components/WebLanding';
 import { DesktopOnlyNotice } from '@/components/DesktopOnlyNotice';
+import { cardReveal } from '@/components/ui/blur-fade';
 import {
   ShieldCheck, ArrowRight, ArrowLeft, Plus, Sparkles, Building2,
   FileSpreadsheet, RotateCcw, CloudDownload, Settings, Cloud, History,
@@ -68,6 +69,7 @@ const AuditModule = lazy(() => import('./AuditModule'));
 const UserGuideCenter = lazy(() => import('@/components/UserGuideCenter'));
 const IncomeTaxDashboard = lazy(() => import('./IncomeTaxDashboard'));
 const GstNoticesDashboard = lazy(() => import('./GstNoticesDashboard'));
+import { NoticesHub, IncomeTaxNoticesComingSoon } from '@/components/NoticesHub';
 const TallyXmlSuite = lazy(() => import('./TallyXmlSuite'));
 const TaxAuditClause44 = lazy(() => import('./TaxAuditClause44'));
 const VoucherReclassifier = lazy(() => import('./VoucherReclassifier'));
@@ -242,7 +244,7 @@ export default function Index() {
 
   // --- 4. DASHBOARD ROUTER & SPLASH SCREEN LAYOUT STATES ---
   const [showSplash, setShowSplash] = useState<boolean>(() => {
-    return localStorage.getItem('np_splash_shown') !== 'true';
+    return !IS_WEB_BUILD && localStorage.getItem('np_splash_shown') !== 'true';
   });
   const [showFeedback, setShowFeedback] = useState(false);
   const [showUserGuide, setShowUserGuide] = useState(false);
@@ -255,7 +257,31 @@ export default function Index() {
   });
 
   const [activeCategoryCard, setActiveCategoryCard] = useState<'returns' | 'wip' | 'reco' | 'collector' | 'audit' | 'tax' | null>(null);
-  const [returnsInitialTab, setReturnsInitialTab] = useState<'working3b' | 'matrix' | 'ims2b' | 'gstr2b_downloader' | 'gstr1_working' | 'gstr1_downloader' | 'returns_tracking'>('working3b');
+  // Sidebar suite clicks open the same card page as the hub, not the module directly
+  const [pendingDrill, setPendingDrill] = useState<'returns' | 'wip' | 'reco' | 'collector' | 'tax' | null>(null);
+  // Hub opens the overview by default, or the card page a sidebar click asked for
+  useEffect(() => {
+    if (appRoute === 'hub') { setActiveCategoryCard(pendingDrill); setPendingDrill(null); }
+  }, [appRoute]);
+  const SIDEBAR_HUB_DRILL: Record<string, 'returns' | 'wip' | 'reco' | 'collector' | 'tax'> = {
+    reco: 'reco',
+    'tally-direct': 'collector',
+    returns: 'returns',
+    'income-tax': 'tax',
+    dashboard: 'wip',
+  };
+  const navigateFromSidebar = (route: AppRoute) => {
+    // Hub button while already on the hub: the route does not change, so close any open card here
+    if (route === 'hub' && appRoute === 'hub') { setActiveCategoryCard(null); return; }
+    const drill = SIDEBAR_HUB_DRILL[route as string];
+    if (drill) {
+      // Already on the hub: the route will not change, so open the card now
+      if (appRoute === 'hub') setActiveCategoryCard(drill);
+      else { setPendingDrill(drill); setAppRoute('hub'); }
+    }
+    else setAppRoute(route);
+  };
+  const [returnsInitialTab, setReturnsInitialTab] = useState<'working3b' | 'matrix' | 'ims2b' | 'gstr2b_downloader' | 'gstr3b_downloader' | 'gstr1_working' | 'gstr1_downloader' | 'returns_tracking'>('working3b');
   const [returnsTargetClient, setReturnsTargetClient] = useState<{
     gstin?: string;
     clientName?: string;
@@ -302,6 +328,7 @@ export default function Index() {
         // Gracefully fallback to initialized local database statistics
       }
     };
+    if (IS_WEB_BUILD) return; // no local server on the website
     fetchCounts();
     const interval = setInterval(fetchCounts, 30000); // 30s live poll
     return () => { isMounted = false; clearInterval(interval); };
@@ -474,7 +501,7 @@ export default function Index() {
     } else {
       setAppMode('server');
       setAppModeLoaded(true);
-      syncServerActivation();
+      if (!IS_WEB_BUILD) syncServerActivation();
     }
   }, []);
 
@@ -797,7 +824,7 @@ export default function Index() {
 
   const handlePrDnUpload = async (f: File, headersOnly = false) => {
     setPrDnFile(f);
-    const { headers } = await parseFileAsync(f, { headersOnly, findHeader: true, sheetName: 'Sheet2' }, (stage, pct) => { setProgressStage(stage); setProgressValue(pct); });
+    const { headers } = await parseFileAsync(f, { headersOnly, findHeader: true }, (stage, pct) => { setProgressStage(stage); setProgressValue(pct); });
     setPrDnHeaders(headers);
     setPrDnMapping(detectColumnMapping(headers));
   };
@@ -811,7 +838,7 @@ export default function Index() {
 
   const handleTwoBDnUpload = async (f: File, headersOnly = false) => {
     setTwoBDnFile(f);
-    const { headers } = await parseFileAsync(f, { headersOnly, findHeader: true, docType: 'cn', sheetName: 'CDNR' }, (stage, pct) => { setProgressStage(stage); setProgressValue(pct); });
+    const { headers } = await parseFileAsync(f, { headersOnly, findHeader: true, docType: 'cn' }, (stage, pct) => { setProgressStage(stage); setProgressValue(pct); });
     setTwoBDnHeaders(headers);
     setTwoBDnMapping(detectColumnMapping(headers));
   };
@@ -892,7 +919,7 @@ export default function Index() {
       const parsedTwoBDn: DebitNoteRecord[] = [];
       if (prDnFile) {
         try {
-          const parsed = await parseFileAsync(prDnFile, { findHeader: true, sheetName: 'Sheet2' });
+          const parsed = await parseFileAsync(prDnFile, { findHeader: true });
           const effectivePrDnMapping = { ...detectColumnMapping(parsed.headers), ...(prDnMapping && Object.keys(prDnMapping).length > 0 ? prDnMapping : {}) } as ColumnMapping;
           const recs = mapToRecords(parsed.rows, effectivePrDnMapping, 'PR', 'Purchase Return');
           parsedPrDn.push(...recs.map((r, idx) => ({
@@ -910,32 +937,10 @@ export default function Index() {
         } catch (e) {
           console.warn('Failed to parse Books Debit Note file:', e);
         }
-      } else if (prFile && mode === 'input') {
-        try {
-          const parsed = await parseFileAsync(prFile, { findHeader: true, sheetName: 'Sheet2' });
-          if (parsed && parsed.rows && parsed.rows.length > 0) {
-            const effectivePrDnMapping = { ...detectColumnMapping(parsed.headers), ...(prDnMapping && Object.keys(prDnMapping).length > 0 ? prDnMapping : {}) } as ColumnMapping;
-            const recs = mapToRecords(parsed.rows, effectivePrDnMapping, 'PR', 'Purchase Return');
-            parsedPrDn.push(...recs.map((r, idx) => ({
-              invoiceDate: r.invoiceDate,
-              cgst: r.cgst,
-              sgst: r.sgst,
-              igst: r.igst,
-              gstin: r.gstin || '',
-              supplierName: r.supplierName || '',
-              invoiceNo: r.invoiceNo || '',
-              taxableValue: r.taxableValue,
-              invoiceValue: r.invoiceValue,
-              raw: parsed.rows[idx] || (r as any).raw || r
-            })));
-          }
-        } catch (e) {
-          // Ignore if no Sheet2
-        }
       }
       if (twoBDnFile) {
         try {
-          const parsed = await parseFileAsync(twoBDnFile, { findHeader: true, docType: 'cn', sheetName: 'CDNR' });
+          const parsed = await parseFileAsync(twoBDnFile, { findHeader: true, docType: 'cn' });
           const effectiveTwoBDnMapping = { ...detectColumnMapping(parsed.headers), ...(twoBDnMapping && Object.keys(twoBDnMapping).length > 0 ? twoBDnMapping : {}) } as ColumnMapping;
           const recs = mapToRecords(parsed.rows, effectiveTwoBDnMapping, '2B', 'cn');
           parsedTwoBDn.push(...recs.map((r, idx) => ({
@@ -952,28 +957,6 @@ export default function Index() {
           })));
         } catch (e) {
           console.warn('Failed to parse Portal Debit Note file:', e);
-        }
-      } else if (primaryPortalFile && mode === 'input') {
-        try {
-          const parsed = await parseFileAsync(primaryPortalFile, { findHeader: true, docType: 'cn', sheetName: 'CDNR' });
-          if (parsed && parsed.rows && parsed.rows.length > 0) {
-            const effectiveTwoBDnMapping = { ...detectColumnMapping(parsed.headers), ...(twoBDnMapping && Object.keys(twoBDnMapping).length > 0 ? twoBDnMapping : {}) } as ColumnMapping;
-            const recs = mapToRecords(parsed.rows, effectiveTwoBDnMapping, '2B', 'cn');
-            parsedTwoBDn.push(...recs.map((r, idx) => ({
-              invoiceDate: r.invoiceDate,
-              cgst: r.cgst,
-              sgst: r.sgst,
-              igst: r.igst,
-              gstin: r.gstin || '',
-              supplierName: r.supplierName || '',
-              invoiceNo: r.invoiceNo || '',
-              taxableValue: r.taxableValue,
-              invoiceValue: r.invoiceValue,
-              raw: parsed.rows[idx] || (r as any).raw || r
-            })));
-          }
-        } catch (e) {
-          // Ignore if no CDNR sheet
         }
       }
       // Debit notes present in both the main purchase register and the debit-note sheet
@@ -1032,7 +1015,7 @@ export default function Index() {
           booksSales.push(...applyMap(jp.rows, j.mapping));
         }
 
-        const prDnParsed = prDnFile ? await parseFileAsync(prDnFile, { findHeader: true, sheetName: 'Sheet2' }) : null;
+        const prDnParsed = prDnFile ? await parseFileAsync(prDnFile, { findHeader: true }) : null;
         const prCnParsed = prCnFile ? await parseFileAsync(prCnFile) : null;
 
         const booksReturns = prDnParsed ? applyMap(prDnParsed.rows, prDnMapping) : [];
@@ -1083,7 +1066,7 @@ export default function Index() {
           const fileKey = `${twoBDnFile.name}_${twoBDnFile.size}_cn`;
           if (!processedPortalFileKeys.has(fileKey)) {
             processedPortalFileKeys.add(fileKey);
-            const p = await parseFileAsync(twoBDnFile, { findHeader: true, docType: 'cn', sheetName: 'CDNR' });
+            const p = await parseFileAsync(twoBDnFile, { findHeader: true, docType: 'cn' });
             portalCN.push(...applyMap(p.rows, twoBDnMapping));
           }
         }
@@ -1900,13 +1883,27 @@ export default function Index() {
     return <Splash themeStyles={themeStyles} onComplete={handleSplashComplete} />;
   }
 
+  // Audit workbench and GST Notices run full screen: no side menu bar
+  if (isRouteAvailableOnWeb(appRoute) && (appRoute === 'depreciation' || appRoute === 'clause44' || appRoute === 'gst-notices')) {
+    return (
+      <>
+        <style dangerouslySetInnerHTML={{ __html: themeStyles }} />
+        <Suspense fallback={null}>
+          {appRoute === 'depreciation' && <DepreciationModule onBack={() => setAppRoute('audit')} />}
+          {appRoute === 'clause44' && <TaxAuditClause44 onBack={() => setAppRoute('audit')} />}
+          {appRoute === 'gst-notices' && <GstNoticesDashboard onBack={() => setAppRoute('notices')} />}
+        </Suspense>
+      </>
+    );
+  }
+
   // LAYER 4 & 5: Bridges decoupled to standalone Excel workflows
   return (
     <>
       <style dangerouslySetInnerHTML={{ __html: themeStyles }} />
       <AppShell
         appRoute={appRoute}
-        setAppRoute={setAppRoute}
+        setAppRoute={navigateFromSidebar}
         returnsTab={returnsInitialTab}
         setReturnsTab={setReturnsInitialTab}
         companyName={companyName}
@@ -1937,7 +1934,6 @@ export default function Index() {
           else if (appRoute === 'tds-reco') targetModule = 'tds-reco';
           else if (appRoute === 'cma') targetModule = 'cma';
           else if (appRoute === 'voucher-reclass') targetModule = 'voucher-reclass';
-          else if (appRoute === 'depreciation') targetModule = 'depreciation';
 
           setGuideActiveModule(targetModule);
           setShowUserGuide(true);
@@ -1971,7 +1967,7 @@ export default function Index() {
                     if (route === 'reco') setMode('input');
                     setAppRoute(route as AppRoute);
                   }}
-                  onOpenDrill={(drill) => setActiveCategoryCard(drill)}
+                  onOpenDrill={(drill) => (drill === 'audit' ? setAppRoute('audit') : setActiveCategoryCard(drill))}
                 />
               ) : (
                 /* SELECTED CATEGORY CARD DRILL-DOWN VIEW */
@@ -1996,402 +1992,100 @@ export default function Index() {
 
                   {/* RETURNS PREPARATION & FILING SUITE DRILL-DOWN (5 DEDICATED CARDS) */}
                   {activeCategoryCard === 'returns' && (
-                    <div className="rounded-2xl border border-slate-200/90 bg-white shadow-xs p-6 md:p-8 relative overflow-hidden space-y-6">
-                      <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-500"></div>
-                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200/80">
+                    <div className="space-y-4">
+                      {/* Header: back and title on the left, badge on the right (same as the Statutory workbench) */}
+                      <div className="rounded-2xl border border-slate-200/90 bg-white shadow-xs px-5 py-4 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-200/80 flex items-center justify-center text-indigo-600 shadow-2xs">
-                            <Send className="w-6 h-6" />
-                          </div>
                           <div>
-                            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/80 text-indigo-700 text-[10px] font-bold uppercase tracking-widest">
-                              Suite 03 • 7 Modules
-                            </div>
-                            <h3 className="text-2xl font-bold text-slate-900 tracking-tight mt-1">Returns Preparation &amp; Filing</h3>
+                            <h3 className="text-lg font-semibold text-slate-900">Returns preparation &amp; filing</h3>
+                            <p className="text-xs text-slate-500">GSTR-3B, GSTR-1, IMS, 2B download, FY matrix and tracking</p>
                           </div>
                         </div>
-                        <p className="text-xs text-slate-500 max-w-md leading-relaxed">
-                          Comprehensive filing suite: GSTR-3B tax computation, Rule 88A set-off, multi-period comparative matrix, IMS invoice actions &amp; automated portal downloads.
-                        </p>
+                        <span className="text-[11px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-full">Suite 03 · 8 modules</span>
                       </div>
 
-                      {/* 5 Distinct Interactive Module Cards */}
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-
-                        {/* Card 1: 01. GSTR-3B Working Sheet */}
-                        <div
-                          onClick={() => {
-                            setReturnsInitialTab('working3b');
-                            setAppRoute('returns');
-                          }}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[190px] shadow-2xs relative overflow-hidden"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <Calculator className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">
-                              Module 3.1
-                            </span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              01. GSTR-3B Working Sheet <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                              Master monthly tax computation, auto-pilot ingestion deck, Table 3.1 &amp; Table 4 set-off cascade, and official GSTN portal JSON.
-                            </p>
-                          </div>
-                          <div className="pt-3 border-t border-slate-200/80 flex items-center justify-between text-indigo-600 text-[11px] font-bold">
-                            <span>Open Working Sheet</span>
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </div>
-                        </div>
-
-                        {/* Card 2: 02. GSTR-1 Working Sheet */}
-                        <div
-                          onClick={() => {
-                            setReturnsInitialTab('gstr1_working');
-                            setAppRoute('returns');
-                          }}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[190px] shadow-2xs relative overflow-hidden"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <ArrowUpRight className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">
-                              Module 3.2
-                            </span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              02. GSTR-1 Working Sheet <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                              Interactive outward supplies computation, HSN &amp; Doc summary, and 3B auto-fill.
-                            </p>
-                          </div>
-                          <div className="pt-3 border-t border-slate-200/80 flex items-center justify-between text-indigo-600 text-[11px] font-bold">
-                            <span>Open GSTR-1 Working</span>
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </div>
-                        </div>
-
-                        {/* Card 3: 03. GST IMS & 2B Manager */}
-                        <div
-                          onClick={() => {
-                            setReturnsInitialTab('ims2b');
-                            setAppRoute('returns');
-                          }}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[190px] shadow-2xs relative overflow-hidden"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <Sparkles className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">
-                              Module 3.3
-                            </span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              03. GST IMS &amp; 2B Manager <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                              Multi-client Inward Supplies action portal: Accept, Reject, or mark Pending inward B2B invoices &amp; CDNR with 300+ client selector.
-                            </p>
-                          </div>
-                          <div className="pt-3 border-t border-slate-200/80 flex items-center justify-between text-indigo-600 text-[11px] font-bold">
-                            <span>Open IMS Manager</span>
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </div>
-                        </div>
-
-                        {/* Card 4: 04. GSTR-2B Downloader (Autopilot) */}
-                        <div
-                          onClick={() => {
-                            setReturnsInitialTab('gstr2b_downloader');
-                            setAppRoute('returns');
-                          }}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[190px] shadow-2xs relative overflow-hidden"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <DownloadCloud className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">
-                              Module 3.4
-                            </span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              04. GSTR-2B Downloader <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                              1-Login 12-month autonomous loop download, non-blocking resilience, multi-period ingestion, and local SQLite persistence.
-                            </p>
-                          </div>
-                          <div className="pt-3 border-t border-slate-200/80 flex items-center justify-between text-indigo-600 text-[11px] font-bold">
-                            <span>Launch 2B Autopilot</span>
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </div>
-                        </div>
-
-                        {/* Card 7: 07. GSTR-1 12M Autopilot Downloader (standalone, next to 2B Downloader) */}
-                        <div
-                          onClick={() => {
-                            setReturnsInitialTab('gstr1_downloader');
-                            setAppRoute('returns');
-                          }}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[190px] shadow-2xs relative overflow-hidden"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <DownloadCloud className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">
-                              Module 3.7
-                            </span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              07. GSTR-1 12M Autopilot Downloader <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                              Single-login 12-month GSTR-1 outward sales autonomous downloader, multi-period parsing, and 12-sheet SectionWiseSummary Excel.
-                            </p>
-                          </div>
-                          <div className="pt-3 border-t border-slate-200/80 flex items-center justify-between text-indigo-600 text-[11px] font-bold">
-                            <span>Launch GSTR-1 Autopilot</span>
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </div>
-                        </div>
-
-                        {/* Card 5: 05. 12-Month FY Matrix */}
-                        <div
-                          onClick={() => {
-                            setReturnsInitialTab('matrix');
-                            setAppRoute('returns');
-                          }}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[190px] shadow-2xs relative overflow-hidden"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <Table className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">
-                              Module 3.5
-                            </span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              05. 12-Month FY Matrix <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                              Full-year April–March comparative tax matrix, annual tax liability trends, ITC claims, and monthly cash outflow analysis.
-                            </p>
-                          </div>
-                          <div className="pt-3 border-t border-slate-200/80 flex items-center justify-between text-indigo-600 text-[11px] font-bold">
-                            <span>Open FY Matrix</span>
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </div>
-                        </div>
-
-                        {/* Card 6: 06. Returns Tracking */}
-                        <div
-                          onClick={() => {
-                            setReturnsInitialTab('returns_tracking');
-                            setAppRoute('returns');
-                          }}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[190px] shadow-2xs relative overflow-hidden"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <CalendarClock className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">
-                              Module 3.6
-                            </span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              06. Returns Tracker <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                              High-density compliance cockpit, statutory filing matrix, deadline alerts, late fees &amp; 1-click jump into working.
-                            </p>
-                          </div>
-                          <div className="pt-3 border-t border-slate-200/80 flex items-center justify-between text-indigo-600 text-[11px] font-bold">
-                            <span>Open Returns Tracker</span>
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </div>
-                        </div>
-
+                      {/* Module cards: flat, one icon, one title, one line */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {[
+                          { key: 'working3b', title: 'GSTR-3B working sheet', desc: 'Monthly tax computation, Table 3.1 and Table 4 set-off, and GSTN portal JSON.', icon: Calculator, tile: 'bg-indigo-50 text-indigo-600', tab: 'working3b' },
+                          { key: 'gstr1_working', title: 'GSTR-1 working sheet', desc: 'Outward supplies computation, HSN and document summary, and 3B auto-fill.', icon: ArrowUpRight, tile: 'bg-sky-50 text-sky-700', tab: 'gstr1_working' },
+                          { key: 'ims2b', title: 'GST IMS and 2B manager', desc: 'Accept, reject or mark pending inward invoices across many clients.', icon: Sparkles, tile: 'bg-violet-50 text-violet-700', tab: 'ims2b' },
+                          { key: 'gstr2b', title: 'GSTR-2B downloader', desc: '12-month autonomous download loop with local SQLite persistence.', icon: DownloadCloud, tile: 'bg-emerald-50 text-emerald-700', tab: 'gstr2b_downloader' },
+                          { key: 'gstr1dl', title: 'GSTR-1 12-month downloader', desc: 'Single-login outward sales download and a 12-sheet summary Excel.', icon: DownloadCloud, tile: 'bg-cyan-50 text-cyan-700', tab: 'gstr1_downloader' },
+                          { key: 'gstr3bdl', title: 'GSTR-3B downloader', desc: 'Portal download of monthly GSTR-3B returns for the selected client and financial year.', icon: DownloadCloud, tile: 'bg-blue-50 text-blue-700', tab: 'gstr3b_downloader' },
+                          { key: 'matrix', title: '12-month FY matrix', desc: 'April to March comparative tax matrix, ITC claims and cash outflow trend.', icon: Table, tile: 'bg-amber-50 text-amber-700', tab: 'matrix' },
+                          { key: 'tracker', title: 'Returns tracker', desc: 'Filing calendar, deadline alerts and late fees, with a jump into working.', icon: CalendarClock, tile: 'bg-rose-50 text-rose-600', tab: 'returns_tracking' },
+                        ].map((m, idx) => {
+                          const Icon = m.icon;
+                          return (
+                            <motion.button {...cardReveal(idx)}
+                              key={m.key}
+                              type="button"
+                              onClick={() => {
+                                setReturnsInitialTab(m.tab as any);
+                                setAppRoute('returns');
+                              }}
+                              className="relative text-left bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm rounded-xl p-4 flex flex-col gap-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                            >
+                              <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${m.tile}`}>
+                                <Icon className="w-4 h-4" aria-hidden="true" />
+                              </div>
+                              <div>
+                                <p className="text-sm font-medium text-slate-900 leading-snug">{m.title}</p>
+                                <p className="text-xs text-slate-500 leading-relaxed mt-0.5">{m.desc}</p>
+                              </div>
+                            </motion.button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
 
                   {/* CARD 8 DRILL-DOWN: WIP SUITE (WITH BANK CMA CREDIT & RATIOS) */}
                   {activeCategoryCard === 'wip' && (
-                    <div className="rounded-2xl border border-slate-200/90 bg-white shadow-xs p-6 md:p-8 relative overflow-hidden space-y-6">
-                      <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-500"></div>
-                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200/80">
+                    <div className="space-y-4">
+                      {/* Header: back and title on the left, badge on the right (same as the Statutory workbench) */}
+                      <div className="rounded-2xl border border-slate-200/90 bg-white shadow-xs px-5 py-4 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-200/80 flex items-center justify-center text-indigo-600 shadow-2xs">
-                            <Zap className="w-6 h-6" />
-                          </div>
                           <div>
-                            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/80 text-indigo-700 text-[10px] font-bold uppercase tracking-widest">
-                              Suite 08 • 7 Modules
-                            </div>
-                            <h3 className="text-2xl font-bold text-slate-900 tracking-tight mt-1">Work In Progress (WIP) Suite</h3>
+                            <h3 className="text-lg font-semibold text-slate-900">Work in progress</h3>
+                            <p className="text-xs text-slate-500">Practice control, GSTIN audit, returns tracking, financial reports and bank CMA</p>
                           </div>
                         </div>
-                        <p className="text-xs text-slate-500 max-w-md leading-relaxed">
-                          Comprehensive practice control, GSTIN auditing, returns tracking, financial reports &amp; Bank CMA Credit &amp; Ratios.
-                        </p>
+                        <span className="text-[11px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-full">Suite 08 · 9 modules</span>
                       </div>
 
-                      {/* Modules inside WIP Suite */}
+                      {/* Module cards: flat, one icon, one title, one line */}
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-
-                        {/* 01. Practice Dashboard */}
-                        <div
-                          onClick={() => moduleConfig['Dashboard'] !== 0 && setAppRoute('dashboard')}
-                          className={`p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white hover:shadow-xs transition-all group ${moduleConfig['Dashboard'] !== 0 ? 'cursor-pointer hover:scale-[1.02]' : 'opacity-50 cursor-not-allowed'} flex flex-col justify-between min-h-[170px] relative`}
-                        >
-                          {moduleConfig['Dashboard'] === 0 && <div className="absolute top-3 right-3"><Lock className="w-3.5 h-3.5 text-slate-500" /></div>}
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <Users className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">Module 8.1</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              01. Practice Dashboard <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Manage client lists, track filing due dates, and back up database tables.</p>
-                          </div>
-                        </div>
-
-                        {/* 02. GSTIN Smart Scanner */}
-                        <div
-                          onClick={() => setAppRoute('gstin-scan')}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white hover:shadow-xs transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[170px] relative"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <Search className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">Module 8.2</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              02. GSTIN Smart Scanner <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Run duplicate &amp; wrong-GSTIN checks and review matching rules.</p>
-                          </div>
-                        </div>
-
-                        {/* 03. GSTR-2B & 3B Tracker */}
-                        <div
-                          onClick={() => moduleConfig['Tracker'] !== 0 && setAppRoute('tracker')}
-                          className={`p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white hover:shadow-xs transition-all group ${moduleConfig['Tracker'] !== 0 ? 'cursor-pointer hover:scale-[1.02]' : 'opacity-50 cursor-not-allowed'} flex flex-col justify-between min-h-[170px] relative`}
-                        >
-                          {moduleConfig['Tracker'] === 0 && <div className="absolute top-3 right-3"><Lock className="w-3.5 h-3.5 text-slate-500" /></div>}
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <Search className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">Module 8.3</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              03. GSTR-2B &amp; 3B Tracker <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Invoice-wise 2B matching &amp; monthly GSTR-3B summary analysis.</p>
-                          </div>
-                        </div>
-
-                        {/* 06. Financial Statements */}
-                        <div
-                          onClick={() => moduleConfig['FinStatements'] !== 0 && setAppRoute('fin-statements')}
-                          className={`p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white hover:shadow-xs transition-all group ${moduleConfig['FinStatements'] !== 0 ? 'cursor-pointer hover:scale-[1.02]' : 'opacity-50 cursor-not-allowed'} flex flex-col justify-between min-h-[170px] relative`}
-                        >
-                          {moduleConfig['FinStatements'] === 0 && <div className="absolute top-3 right-3"><Lock className="w-3.5 h-3.5 text-slate-500" /></div>}
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <FileSpreadsheet className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">Module 8.4</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              06. Financial Statements Engine <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Automated BS, P&amp;L, Cash Flow compliant with Companies Act.</p>
-                          </div>
-                        </div>
-
-                        {/* 07. CMA Data & Project Report */}
-                        <div
-                          onClick={() => setAppRoute('cma')}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white hover:shadow-xs transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[170px] relative"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <FileSpreadsheet className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">Module 8.5</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              07. CMA Data &amp; Project Report <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Credit monitoring arrangement reports &amp; amortization schedules.</p>
-                          </div>
-                        </div>
-
-                        {/* 08. Voucher Re-classifier */}
-                        <div
-                          onClick={() => setAppRoute('voucher-reclass')}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white hover:shadow-xs transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[170px] relative"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <ArrowRightLeft className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">Module 8.6</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              08. Voucher Re-classifier <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Batch reclassify Tally voucher entries from one ledger to another in one click.</p>
-                          </div>
-                        </div>
-
-                        {/* 09. CMA Bank Credit & Ratio Engine */}
-                        <div
-                          onClick={() => setAppRoute('bank-cma')}
-                          className="p-5 rounded-2xl bg-teal-50/50 border border-teal-200 hover:border-teal-400 hover:bg-white hover:shadow-xs transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[170px] relative"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-teal-50 border border-teal-200/80 text-teal-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <Calculator className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-teal-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200/80">Module 8.7</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-teal-700 transition-colors flex items-center gap-1.5">
-                              09. Bank CMA Credit &amp; Ratios <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-teal-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Extract Tally TB, normalize to CMA standards, calculate 10 ratios &amp; Tandon Method II MPBF.</p>
-                          </div>
-                        </div>
-
+                        {[
+                          { key: 'dashboard', title: 'Practice dashboard', desc: 'Manage client lists, track filing due dates and back up database tables.', icon: Users, tile: 'bg-indigo-50 text-indigo-600', locked: moduleConfig['Dashboard'] === 0, open: () => setAppRoute('dashboard') },
+                          { key: 'gstin', title: 'GSTIN smart scanner', desc: 'Run duplicate and wrong-GSTIN checks and review matching rules.', icon: Search, tile: 'bg-sky-50 text-sky-700', locked: false, open: () => setAppRoute('gstin-scan') },
+                          { key: 'tracker', title: 'GSTR-2B and 3B tracker', desc: 'Invoice-wise 2B matching and monthly GSTR-3B summary analysis.', icon: Search, tile: 'bg-violet-50 text-violet-700', locked: moduleConfig['Tracker'] === 0, open: () => setAppRoute('tracker') },
+                          { key: 'finstatements', title: 'Financial statements engine', desc: 'Balance sheet, P&L and cash flow, compliant with the Companies Act.', icon: FileSpreadsheet, tile: 'bg-emerald-50 text-emerald-700', locked: moduleConfig['FinStatements'] === 0, open: () => setAppRoute('fin-statements') },
+                          { key: 'cma', title: 'CMA data and project report', desc: 'Credit monitoring arrangement reports and amortisation schedules.', icon: FileSpreadsheet, tile: 'bg-amber-50 text-amber-700', locked: false, open: () => setAppRoute('cma') },
+                          { key: 'reclass', title: 'Voucher re-classifier', desc: 'Batch reclassify Tally voucher entries from one ledger to another in one click.', icon: ArrowRightLeft, tile: 'bg-rose-50 text-rose-600', locked: false, open: () => setAppRoute('voucher-reclass') },
+                          { key: 'bankcma', title: 'Bank CMA credit and ratios', desc: 'Extract Tally TB, normalise to CMA standards, 10 ratios and Tandon Method II MPBF.', icon: Calculator, tile: 'bg-teal-50 text-teal-700', locked: false, open: () => setAppRoute('bank-cma') },
+                        ].map((m, idx) => {
+                          const Icon = m.icon;
+                          return (
+                            <motion.button {...cardReveal(idx)}
+                              key={m.key}
+                              type="button"
+                              onClick={() => !m.locked && m.open()}
+                              aria-disabled={m.locked || undefined}
+                              className="relative text-left bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm rounded-xl p-4 flex flex-col gap-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 aria-disabled:opacity-60 aria-disabled:cursor-not-allowed"
+                            >
+                              <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${m.tile}`}>
+                                <Icon className="w-4 h-4" aria-hidden="true" />
+                              </div>
+                              <div>
+                                <p className="text-sm font-medium text-slate-900 leading-snug">{m.title}</p>
+                                <p className="text-xs text-slate-500 leading-relaxed mt-0.5">{m.desc}</p>
+                              </div>
+                              {m.locked && <Lock className="absolute top-3 right-3 w-3.5 h-3.5 text-rose-500" aria-label="Disabled" />}
+                            </motion.button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -2636,7 +2330,7 @@ export default function Index() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => setActiveCategoryCard('audit')}
+                            onClick={() => setAppRoute('audit')}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 dark:bg-slate-800/80 hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold border border-slate-200/80 dark:border-slate-700/80 shadow-2xs hover:shadow-xs transition-all hover:scale-[1.02] cursor-pointer"
                           >
                             <span>Suite 04 · Statutory Audit</span>
@@ -2654,219 +2348,110 @@ export default function Index() {
 
                   {/* CARD 2 DRILL-DOWN: DATA COLLECTOR */}
                   {activeCategoryCard === 'collector' && (
-                    <div className="rounded-2xl border border-slate-200/90 bg-white shadow-xs p-6 md:p-8 relative overflow-hidden space-y-6">
-                      <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-500"></div>
-                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200/80">
+                    <div className="space-y-4">
+                      {/* Header: back and title on the left, badge on the right (same as the Statutory workbench) */}
+                      <div className="rounded-2xl border border-slate-200/90 bg-white shadow-xs px-5 py-4 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-200/80 flex items-center justify-center text-indigo-600 shadow-2xs">
-                            <Server className="w-6 h-6" />
-                          </div>
                           <div>
-                            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/80 text-indigo-700 text-[10px] font-bold uppercase tracking-widest">
-                              Suite 02 • 3 Modules
-                            </div>
-                            <h3 className="text-2xl font-bold text-slate-900 tracking-tight mt-1">Data Collector &amp; Connectors</h3>
+                            <h3 className="text-lg font-semibold text-slate-900">Data collector &amp; connectors</h3>
+                            <p className="text-xs text-slate-500">Fast XML parsing and direct TallyPrime data extraction</p>
                           </div>
                         </div>
-                        <p className="text-xs text-slate-500 max-w-md leading-relaxed">
-                          Fast XML parsing &amp; real-time TallyPrime XML API direct data extractions.
-                        </p>
+                        <span className="text-[11px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-full">Suite 02 · 3 modules</span>
                       </div>
 
-                      {/* Modules inside Card 2 */}
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-
-                        {/* 01. Tally Dual-Engine Converter */}
-                        <div
-                          onClick={() => moduleConfig['TallyConverter'] !== 0 && setAppRoute('tally')}
-                          className={`p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white hover:shadow-xs transition-all group ${moduleConfig['TallyConverter'] !== 0 ? 'cursor-pointer hover:scale-[1.02]' : 'opacity-50 cursor-not-allowed'} flex flex-col justify-between min-h-[170px] relative`}
-                        >
-                          {moduleConfig['TallyConverter'] === 0 && <div className="absolute top-3 right-3"><Lock className="w-3.5 h-3.5 text-slate-500" /></div>}
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <FileCode2 className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">Module 2.1</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              01. Tally Dual-Engine XML Converter <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Decode raw Tally XML files into styled Excel workbooks in 500ms.</p>
-                          </div>
-                        </div>
-
-                        {/* 02. Tally Direct Import */}
-                        <div
-                          onClick={() => moduleConfig['TallyDirect'] !== 0 && setAppRoute('tally-direct')}
-                          className={`p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white hover:shadow-xs transition-all group ${moduleConfig['TallyDirect'] !== 0 ? 'cursor-pointer hover:scale-[1.02]' : 'opacity-50 cursor-not-allowed'} flex flex-col justify-between min-h-[170px] relative`}
-                        >
-                          {moduleConfig['TallyDirect'] === 0 && <div className="absolute top-3 right-3"><Lock className="w-3.5 h-3.5 text-slate-500" /></div>}
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <Server className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">Module 2.2</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              02. Tally Direct XML API Import <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Connect directly to TallyPrime via XML API to auto-fetch ledgers &amp; vouchers.</p>
-                          </div>
-                        </div>
-
-                        {/* 03. Tally Ledger Voucher Import */}
-                        <div
-                          onClick={() => setAppRoute('ledger-import')}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white hover:shadow-xs transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[170px] relative"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <BookOpen className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">Module 2.3</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              03. Tally Ledger Voucher Import <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Select specific Tally ledgers &amp; import complete transaction details &amp; entries.</p>
-                          </div>
-                        </div>
-
+                      {/* Module cards: flat, one icon, one title, one line */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {[
+                          {
+                            key: 'converter',
+                            title: 'Tally dual-engine XML converter',
+                            desc: 'Decode raw Tally XML files into styled Excel workbooks in 500 ms.',
+                            icon: FileCode2,
+                            tile: 'bg-indigo-50 text-indigo-600',
+                            locked: moduleConfig['TallyConverter'] === 0,
+                            open: () => setAppRoute('tally'),
+                          },
+                          {
+                            key: 'direct',
+                            title: 'Tally direct XML API import',
+                            desc: 'Connect to TallyPrime and fetch ledgers and vouchers automatically.',
+                            icon: Server,
+                            tile: 'bg-emerald-50 text-emerald-700',
+                            locked: moduleConfig['TallyDirect'] === 0,
+                            open: () => setAppRoute('tally-direct'),
+                          },
+                          {
+                            key: 'ledger',
+                            title: 'Tally ledger voucher import',
+                            desc: 'Pick specific ledgers and import their complete transaction details.',
+                            icon: BookOpen,
+                            tile: 'bg-cyan-50 text-cyan-700',
+                            locked: false,
+                            open: () => setAppRoute('ledger-import'),
+                          },
+                        ].map((m, idx) => {
+                          const Icon = m.icon;
+                          return (
+                            <motion.button {...cardReveal(idx)}
+                              key={m.key}
+                              type="button"
+                              onClick={() => !m.locked && m.open()}
+                              aria-disabled={m.locked || undefined}
+                              className="relative text-left bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm rounded-xl p-4 flex flex-col gap-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 aria-disabled:opacity-60 aria-disabled:cursor-not-allowed"
+                            >
+                              <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${m.tile}`}>
+                                <Icon className="w-4 h-4" aria-hidden="true" />
+                              </div>
+                              <div>
+                                <p className="text-sm font-medium text-slate-900 leading-snug">{m.title}</p>
+                                <p className="text-xs text-slate-500 leading-relaxed mt-0.5">{m.desc}</p>
+                              </div>
+                              {m.locked && <Lock className="absolute top-3 right-3 w-3.5 h-3.5 text-rose-500" aria-label="Disabled" />}
+                            </motion.button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
-
                   {/* CARD 4 DRILL-DOWN: STATUTORY AUDIT */}
-                  {activeCategoryCard === 'audit' && (
-                    <div className="rounded-2xl border border-slate-200/90 bg-white shadow-xs p-6 md:p-8 relative overflow-hidden space-y-6">
-                      <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-500"></div>
-                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200/80">
-                        <div className="flex items-center gap-3">
-                          <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-200/80 flex items-center justify-center text-indigo-600 shadow-2xs">
-                            <ShieldAlert className="w-6 h-6" />
-                          </div>
-                          <div>
-                            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/80 text-indigo-700 text-[10px] font-bold uppercase tracking-widest">
-                              Suite 04 • 3 Modules
-                            </div>
-                            <h3 className="text-2xl font-bold text-slate-900 tracking-tight mt-1">Statutory Audit Modules</h3>
-                          </div>
-                        </div>
-                        <p className="text-xs text-slate-500 max-w-md leading-relaxed">
-                          Dual depreciation (Schedule II &amp; Sec 32), Form 3CD Clause 44 &amp; analytical audit sampling.
-                        </p>
-                      </div>
-
-                      {/* Modules inside Card 4 */}
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-
-                        {/* 01. Dual Depreciation */}
-                        <div
-                          onClick={() => setAppRoute('depreciation')}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white hover:shadow-xs transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[170px] relative"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <FileSpreadsheet className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">Module 4.1</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              01. Dual Depreciation Engine <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Automate Companies Act (Schedule II) &amp; Income Tax (Sec 32) depreciation.</p>
-                          </div>
-                        </div>
-
-                        {/* 02. Tax Audit Clause 44 */}
-                        <div
-                          onClick={() => setAppRoute('clause44')}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white hover:shadow-xs transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[170px] relative"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <ShieldCheck className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">Module 4.2</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              02. Tax Audit — Clause 44 Parser <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Bifurcate expenses into GST &amp; Non-GST buckets for Winman Form 3CD.</p>
-                          </div>
-                        </div>
-
-                        {/* 03. Analytical Audit Module */}
-                        <div
-                          onClick={() => setAppRoute('audit')}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white hover:shadow-xs transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[170px] relative"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <ShieldAlert className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">Module 4.3</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              03. Analytical Audit &amp; Sampling <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Integrated analytical audits, FIFO ageing &amp; SA 530 audit sampling.</p>
-                          </div>
-                        </div>
-
-                      </div>
-                    </div>
-                  )}
-
                   {/* CARD 5 DRILL-DOWN: TAXATION */}
                   {activeCategoryCard === 'tax' && (
-                    <div className="rounded-2xl border border-slate-200/90 bg-white shadow-xs p-6 md:p-8 relative overflow-hidden space-y-6">
-                      <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-500"></div>
-                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200/80">
+                    <div className="space-y-4">
+                      {/* Header: back and title on the left, badge on the right (same as the Statutory workbench) */}
+                      <div className="rounded-2xl border border-slate-200/90 bg-white shadow-xs px-5 py-4 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-200/80 flex items-center justify-center text-indigo-600 shadow-2xs">
-                            <Landmark className="w-6 h-6" />
-                          </div>
                           <div>
-                            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/80 text-indigo-700 text-[10px] font-bold uppercase tracking-widest">
-                              Suite 05 • 1 Module
-                            </div>
-                            <h3 className="text-2xl font-bold text-slate-900 tracking-tight mt-1">Taxation &amp; Calculator Suite</h3>
+                            <h3 className="text-lg font-semibold text-slate-900">Taxation &amp; calculator</h3>
+                            <p className="text-xs text-slate-500">Tax liability for FY 2025-26 and FY 2026-27</p>
                           </div>
                         </div>
-                        <p className="text-xs text-slate-500 max-w-md leading-relaxed">
-                          Tax liability calculation for FY 2025-26 &amp; FY 2026-27 with Old vs New regime optimization.
-                        </p>
+                        <span className="text-[11px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-full">Suite 05 · 1 module</span>
                       </div>
 
-                      {/* Modules inside Card 5 */}
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-
-                        {/* 01. Income Tax Calculator */}
-                        <div
-                          onClick={() => setAppRoute('income-tax')}
-                          className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200 hover:border-indigo-400 hover:bg-white hover:shadow-xs transition-all cursor-pointer group hover:scale-[1.02] flex flex-col justify-between min-h-[170px] relative"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <Landmark className="w-5 h-5" />
-                            </div>
-                            <span className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/60">Module 5.1</span>
-                          </div>
-                          <div className="mt-4">
-                            <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors flex items-center gap-1.5">
-                              01. Income Tax Calculator <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-indigo-600" />
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">Compare Old vs New regimes, optimize deductions &amp; compute surcharge with marginal relief.</p>
-                          </div>
-                        </div>
-
+                      {/* Module cards: flat, one icon, one title, one line */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {[
+                          { key: 'income-tax', title: 'Income tax calculator', desc: 'Compare old and new regimes, optimise deductions, and compute surcharge with marginal relief.', icon: Landmark, tile: 'bg-indigo-50 text-indigo-600', route: 'income-tax' },
+                        ].map((m, idx) => {
+                          const Icon = m.icon;
+                          return (
+                            <motion.button {...cardReveal(idx)}
+                              key={m.key}
+                              type="button"
+                              onClick={() => setAppRoute(m.route as any)}
+                              className="relative text-left bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm rounded-xl p-4 flex flex-col gap-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                            >
+                              <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${m.tile}`}>
+                                <Icon className="w-4 h-4" aria-hidden="true" />
+                              </div>
+                              <div>
+                                <p className="text-sm font-medium text-slate-900 leading-snug">{m.title}</p>
+                                <p className="text-xs text-slate-500 leading-relaxed mt-0.5">{m.desc}</p>
+                              </div>
+                            </motion.button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -2877,6 +2462,7 @@ export default function Index() {
             </div>
           )}
 
+          {isRouteAvailableOnWeb(appRoute) && appRoute === 'audit' && <AuditModule onBack={() => setAppRoute('hub')} onOpenRoute={(r) => setAppRoute(r)} />}
           {isRouteAvailableOnWeb(appRoute) && appRoute === 'dashboard' && <ClientDashboard onBack={() => setAppRoute('hub')} />}
 
           {isRouteAvailableOnWeb(appRoute) && appRoute === 'consolidation' && <Consolidation onBack={() => setAppRoute('hub')} />}
@@ -2915,9 +2501,7 @@ export default function Index() {
 
           {isRouteAvailableOnWeb(appRoute) && appRoute === 'voucher-reclass' && <VoucherReclassifier onBack={() => setAppRoute('hub')} />}
 
-          {isRouteAvailableOnWeb(appRoute) && appRoute === 'depreciation' && <DepreciationModule onBack={() => setAppRoute('hub')} />}
 
-          {isRouteAvailableOnWeb(appRoute) && appRoute === 'audit' && <AuditModule onBack={() => setAppRoute('hub')} />}
 
           {isRouteAvailableOnWeb(appRoute) && appRoute === 'monthly-audit' && <MonthlyAuditSuite onBack={() => setAppRoute('hub')} />}
 
@@ -2950,22 +2534,17 @@ export default function Index() {
             </Suspense>
           )}
 
-          {isRouteAvailableOnWeb(appRoute) && appRoute === 'clause44' && <TaxAuditClause44 onBack={() => setAppRoute('hub')} />}
 
           {isRouteAvailableOnWeb(appRoute) && appRoute === 'notices' && (
-            <Suspense fallback={
-              <div className="min-h-[480px] w-full flex flex-col items-center justify-center p-12">
-                <div className="flex flex-col items-center gap-3.5 max-w-sm w-full p-8 rounded-2xl bg-white/90 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 shadow-sm text-center">
-                  <div className="h-8 w-8 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
-                  <div>
-                    <div className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">Loading GST Notices Suite</div>
-                    <p className="text-[11px] text-slate-500 mt-1">Querying encrypted database and defense models...</p>
-                  </div>
-                </div>
-              </div>
-            }>
-              <GstNoticesDashboard />
-            </Suspense>
+            <NoticesHub
+              onBack={() => setAppRoute('hub')}
+              onOpenGst={() => setAppRoute('gst-notices')}
+              onOpenIncomeTax={() => setAppRoute('income-tax-notices')}
+            />
+          )}
+
+          {isRouteAvailableOnWeb(appRoute) && appRoute === 'income-tax-notices' && (
+            <IncomeTaxNoticesComingSoon onBack={() => setAppRoute('notices')} />
           )}
 
           {isRouteAvailableOnWeb(appRoute) && appRoute === 'reco' && <Reconciliation

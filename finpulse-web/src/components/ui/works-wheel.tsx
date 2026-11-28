@@ -21,6 +21,7 @@ import * as React from "react";
 import { ArrowUpRight, ArrowRight } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { InteractiveHoverButton } from "@/components/ui/interactive-hover-button";
 
 export interface WorksWheelItem {
   /** Project name. Shown beside the front card and in the index. */
@@ -458,7 +459,7 @@ export const WorksWheel = React.forwardRef<WorksWheelHandle, WorksWheelProps>(fu
       >
         {/* Core dynamic ambient bloom centered behind the wheel */}
         <div
-          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[760px] h-[540px] rounded-full blur-[140px] transition-colors duration-1000 ease-in-out animate-pulse"
+          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[760px] h-[540px] rounded-full blur-[140px] transition-colors duration-1000 ease-in-out"
           style={{
             backgroundColor: activeToneConfig.ambient,
             animationDuration: "5s",
@@ -662,7 +663,7 @@ export const WorksWheel = React.forwardRef<WorksWheelHandle, WorksWheelProps>(fu
           {/* 8 Suites Ring Overview Panel on the Left Side */}
           <div
             ref={labelRef}
-            className="absolute top-1/2 left-[4%] -translate-y-1/2 max-w-[26rem] z-20 select-none transition-opacity duration-300 pointer-events-auto"
+            className="absolute top-1/2 left-[1%] -translate-y-1/2 max-w-[22rem] z-20 select-none transition-opacity duration-300 pointer-events-auto"
           >
             {/* 1. Overview Pill */}
             <div className="flex items-center gap-2 mb-2">
@@ -684,15 +685,12 @@ export const WorksWheel = React.forwardRef<WorksWheelHandle, WorksWheelProps>(fu
 
             {/* 4. Action CTA */}
             <div className="mt-4 flex items-center gap-3">
-              <button
-                type="button"
+              <InteractiveHoverButton
+                text="Launch Suite 01"
                 onClick={() => goTo(1)}
-                className="group/cta inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/90 dark:bg-slate-900/90 hover:bg-white dark:hover:bg-slate-800 backdrop-blur-md border border-slate-200/80 dark:border-slate-800/80 shadow-2xs hover:shadow-xs transition-all duration-200 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
-              >
-                <span>Launch Suite 01</span>
-                <ArrowRight className="size-3.5 text-slate-400 group-hover/cta:text-indigo-600 dark:group-hover/cta:text-indigo-400 transition-transform group-hover/cta:translate-x-0.5" />
-              </button>
-              <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
+                className="w-44 text-xs"
+              />
+              <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 whitespace-nowrap">
                 or click any card
               </span>
             </div>
@@ -781,12 +779,18 @@ export const WorksWheel = React.forwardRef<WorksWheelHandle, WorksWheelProps>(fu
                 type="button"
                 onClick={() => goTo(i + 1)}
                 className={cn(
-                  "group relative flex items-center justify-end gap-2.5 px-3 py-1.5 rounded-xl text-xs sm:text-[13px] transition-all duration-200 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+                  "group relative isolate overflow-hidden flex items-center justify-end gap-2.5 px-3 py-1.5 rounded-xl text-xs sm:text-[13px] transition-all duration-200 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
                   isActive
                     ? "text-slate-900 dark:text-white font-semibold bg-white/75 dark:bg-slate-900/75 backdrop-blur-md shadow-xs border border-slate-200/70 dark:border-slate-800/70 translate-x-[-3px]"
                     : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100/60 dark:hover:bg-slate-800/40 hover:backdrop-blur-xs hover:translate-x-[-2px] font-medium"
                 )}
               >
+                {/* Hover fill: grows from a dot to the full row, same motion as the hover button */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -z-10 left-[78%] top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-xl bg-indigo-500/15 transition-all duration-300 group-hover:left-0 group-hover:top-0 group-hover:h-full group-hover:w-full group-hover:translate-y-0"
+                />
+
                 {/* Suite Number prefix */}
                 <span
                   className={cn(

@@ -11,7 +11,6 @@ export interface FinalisationScrutinyObservation {
     | 'Transporter Sec 194C(6) Declaration'
     | 'Purchase Sec 194Q (0.1% TDS)'
     | 'Hire Charges Sec 194I(a)'
-    | 'Advance Pending Bill Booking'
     | 'Duplicate Invoice Risk'
     | 'Payment Only (No Expense Bill)'
     | 'Vehicle Repairs Outstanding'
@@ -3661,19 +3660,6 @@ export function runCreditorFinalisationScrutiny(
         `Equipment/Plant hire charges ₹${totalExpenses.toLocaleString('en-IN')} booked. Check TDS u/s 194I(a).`,
         'Verify if total annual hire charges breach threshold before deducting 194I(a) TDS.',
         totalExpenses
-      );
-    }
-
-    // Rule 6: Advance Payments Pending Bill Booking ("Whichever is earlier" rule)
-    if (totalPayments > totalExpenses && (totalPayments - totalExpenses) > 5000) {
-      const advAmt = totalPayments - totalExpenses;
-      addObs(
-        partyName,
-        'Advance Pending Bill Booking',
-        'High',
-        `Advance Payment of ₹${advAmt.toLocaleString('en-IN')} (Payments ₹${totalPayments.toLocaleString('en-IN')} > Expenses ₹${totalExpenses.toLocaleString('en-IN')}). Bill booking & TDS pending.`,
-        'Book pending vendor bill and deduct TDS on advance payment under "whichever is earlier" rule.',
-        advAmt
       );
     }
 

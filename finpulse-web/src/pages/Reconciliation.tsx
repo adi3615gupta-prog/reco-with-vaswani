@@ -1178,8 +1178,8 @@ export default function Reconciliation(props: any) {
 
                   {/* Cleanly Grouped Action Strips */}
                   <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full xl:w-auto flex-wrap">
-                    {/* Group 1: Session Persistence (desktop only — needs local SQLite / Drive) */}
-                    {!IS_WEB_BUILD && <div className="flex items-center gap-2 flex-wrap">
+                    {/* Group 1: Session Persistence (website saves to the user's data folder; Drive is desktop only) */}
+                    <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
                         onClick={handleSaveReconciliationRun}
@@ -1197,15 +1197,15 @@ export default function Reconciliation(props: any) {
                       >
                         <History className="w-3.5 h-3.5 text-purple-600" /> History
                       </button>
-                      <button
+                      {!IS_WEB_BUILD && <button
                         type="button"
                         onClick={handleSaveToDrive}
                         className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer"
                         title="Save current reconciliation snapshot to Google Drive"
                       >
                         <UploadCloud className="w-3.5 h-3.5" /> Drive
-                      </button>
-                    </div>}
+                      </button>}
+                    </div>
 
                     {/* Group 2: Excel Report Suite */}
                     <div className="inline-flex items-center flex-wrap gap-1 p-1 rounded-xl bg-slate-50 border border-slate-200">
@@ -1471,14 +1471,14 @@ export default function Reconciliation(props: any) {
       />
 
       {/* Cloud & SQLite History Restorer Modal */}
-      {!IS_WEB_BUILD && <RecoHistoryModal
+      <RecoHistoryModal
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}
         onRestoreSession={handleRestoreSession}
         onOpenConnectModal={() => setIsGDriveConnectOpen(true)}
         clientGstin={getRecoClientGstin()}
         fy={getRecoFy()}
-      />}
+      />
 
     </div>
   );

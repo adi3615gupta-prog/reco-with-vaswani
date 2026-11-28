@@ -117,10 +117,10 @@ ${issues.map((iss, i) => `${i + 1}. **${iss.allegationTitle}:** Alleging liabili
 
 ### 2. PRELIMINARY LEGAL OBJECTIONS
 2.1. **Books & Portal Compliance:** The Noticee has maintained regular audited books of accounts and discharged self-assessed taxes through statutory GSTR-1, GSTR-3B, and GSTR-9 filings without any concealment.
-2.2. **Unlawful Invocation of Section 74 (No Suppression / Mens Rea):** All figures compared by the department originate from the taxpayer's own portal filings (GSTR-1/3B/2A/9). Absent deliberate fraud or suppression, extended invocation u/s 74 is untenable per Supreme Court judgment in *Uniworth Textiles Ltd. v. CCE (2013) 9 SCC 753*.
+2.2. **Unlawful Invocation of Section 74 (No Suppression / Mens Rea):** All figures compared by the department originate from the taxpayer's own portal filings (GSTR-1/3B/2A/9). Absent deliberate fraud or suppression, extended invocation u/s 74 is untenable per Supreme Court judgment in *Supreme Court case law on suppression (verify before citing). v. CCE (2013) 9 SCC 753*.
 2.3. **Bar on Parallel Proceedings u/s 6(2)(b):** Parallel or overlapping proceedings on identical return periods/paras are barred under Section 6(2)(b) (*M/s G.K. Trading Company v. Union of India*, Allahabad High Court).
 2.4. **Section 169 Proper Service & Limitation:** Mere portal upload without statutory communication under Section 169(1)(a)-(c) cannot curtail statutory appeal limitation under Section 107 (*Mr. Sahulhameed v. CTO*, Madras High Court); 10% pre-deposit is complied with.
-2.5. **Section 16(5) Retrospective ITC Protection:** Under Section 16(5) inserted vide Finance (No. 2) Act, 2024 & Circular 211/2024-GST, ITC for FY 2017-18 to 2020-21 claimed in returns filed up to 30.11.2021 stands statutorily validated.
+2.5. **Section 16(5) Retrospective ITC Protection:** Under Section 16(5) inserted vide Finance (No. 2) Act, 2024 & Circular 237/31/2024-GST, ITC for FY 2017-18 to 2020-21 claimed in returns filed up to 30.11.2021 stands statutorily validated.
 
 ---
 

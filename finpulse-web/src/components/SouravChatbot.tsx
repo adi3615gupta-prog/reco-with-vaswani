@@ -476,7 +476,7 @@ export const SouravChatbot: React.FC<SouravChatbotProps> = ({
   return (
     <div
       data-floating-widget
-      className={`fixed bottom-20 right-6 z-50 flex flex-col items-end transition-all duration-300 ${
+      className={`fixed bottom-2 right-3 z-50 flex flex-col items-end transition-all duration-300 ${
         isOpen ? 'w-[410px] max-w-[calc(100vw-2rem)] h-[580px] max-h-[calc(100vh-5rem)]' : 'w-auto h-auto'
       }`}
       onMouseEnter={handleMouseEnter}

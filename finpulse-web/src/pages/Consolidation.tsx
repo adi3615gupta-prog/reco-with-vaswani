@@ -164,7 +164,7 @@ export default function Consolidation({ onBack }: ConsolidationProps = {}) {
 
   return (
     <div className="relative min-h-screen py-12 px-4 overflow-hidden">
-      <div className="max-w-6xl mx-auto relative">
+      <div className="max-w-7xl mx-auto relative">
         <div className="text-center mb-10 max-w-xl mx-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200/80 text-indigo-700 text-xs font-bold uppercase tracking-wider mb-4 shadow-2xs">
             <Database className="w-3.5 h-3.5 text-indigo-600" />
@@ -179,7 +179,7 @@ export default function Consolidation({ onBack }: ConsolidationProps = {}) {
         </div>
 
         {/* Collapsible Quick Guide */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 text-slate-700 shadow-xs max-w-4xl mx-auto mb-8">
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 text-slate-700 shadow-xs max-w-7xl mx-auto mb-8">
           <button 
             onClick={() => setShowQuickGuide(!showQuickGuide)} 
             className="flex items-center justify-between w-full text-slate-800 hover:text-slate-900 transition-colors"
@@ -220,7 +220,7 @@ export default function Consolidation({ onBack }: ConsolidationProps = {}) {
             <CompanyInfoForm initial={company ?? undefined} onContinue={handleCompany} />
             
             {networkConsolidations.length > 0 && (
-              <div className="w-full max-w-4xl mx-auto animate-slow-reveal" style={{ animationDelay: '0.2s' }}>
+              <div className="w-full max-w-7xl mx-auto animate-slow-reveal" style={{ animationDelay: '0.2s' }}>
                 <div className="flex items-center justify-center gap-3 mb-8 px-2">
                   <Database className="w-5 h-5 text-purple-500" />
                   <h3 className="text-lg font-bold text-slate-900 tracking-tight">Saved Consolidations</h3>

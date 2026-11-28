@@ -3911,25 +3911,25 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 {/* Vouching Key Metrics Ribbon */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
                     <div className="space-y-0.5">
-                        <span className="text-[10px] uppercase font-bold text-slate-400">Total Population</span>
+                        <span className="text-[10px] uppercase font-bold text-slate-500">Total Population</span>
                         <div className="text-sm font-bold text-slate-800 font-mono">
                             {totalPopCount.toLocaleString('en-IN')} <span className="text-[10px] text-slate-500 font-normal">vouchers</span>
                         </div>
                     </div>
                     <div className="space-y-0.5">
-                        <span className="text-[10px] uppercase font-bold text-slate-400">Sample Drawn (SA 530)</span>
+                        <span className="text-[10px] uppercase font-bold text-slate-500">Sample Drawn (SA 530)</span>
                         <div className="text-sm font-bold text-indigo-700 font-mono">
                             {totalSampleCount} <span className="text-[10px] text-indigo-500 font-normal">({totalPopCount > 0 ? Math.round((totalSampleCount / totalPopCount) * 100) : 0}%)</span>
                         </div>
                     </div>
                     <div className="space-y-0.5">
-                        <span className="text-[10px] uppercase font-bold text-slate-400">Audited Sample Value</span>
+                        <span className="text-[10px] uppercase font-bold text-slate-500">Audited Sample Value</span>
                         <div className="text-sm font-bold text-slate-900 font-mono">
                             ₹{totalAuditedVal.toLocaleString('en-IN')}
                         </div>
                     </div>
                     <div className="space-y-0.5">
-                        <span className="text-[10px] uppercase font-bold text-slate-400">Audit Scrutiny Status</span>
+                        <span className="text-[10px] uppercase font-bold text-slate-500">Audit Scrutiny Status</span>
                         <div className="text-xs font-semibold flex items-center gap-2 flex-wrap">
                             <span className="text-emerald-700 font-mono">{totalVerifiedCount} Verified</span>
                             {totalQueryCount > 0 && <span className="text-amber-700 font-mono">({totalQueryCount} Queries)</span>}
@@ -4013,7 +4013,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     title={`Open ${r.registerName} Tab`}
                                                 >
                                                     <span>{r.registerName}</span>
-                                                    <ExternalLink className="w-3 h-3 text-slate-400 group-hover:text-indigo-600 opacity-60 group-hover:opacity-100 transition" />
+                                                    <ExternalLink className="w-3 h-3 text-slate-500 group-hover:text-indigo-600 opacity-60 group-hover:opacity-100 transition" />
                                                 </button>
                                             </td>
                                             <td className="py-3 px-4">
@@ -4292,7 +4292,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                         <span className="font-bold text-slate-800">
                                             {activeReg.registerName} Samples ({regVouchers.length})
                                         </span>
-                                        <span className="text-slate-400">•</span>
+                                        <span className="text-slate-500">•</span>
                                         <span className="text-emerald-700 font-semibold">{regVerified} Verified</span>
                                         {regQueries > 0 && <span className="text-amber-700 font-bold">({regQueries} Queries)</span>}
                                         {regMissing > 0 && <span className="text-rose-700 font-bold">({regMissing} Missing)</span>}
@@ -4301,7 +4301,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     {/* Register Filter Controls */}
                                     <div className="flex items-center gap-2 flex-wrap">
                                         <div className="relative">
-                                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                                            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2" />
                                             <input
                                                 type="text"
                                                 placeholder="Search in this register..."
@@ -4331,10 +4331,10 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                                 <div className="p-3.5 space-y-2.5 max-h-[500px] overflow-y-auto bg-[#F8FAFC]">
                                     {regFilteredVouchers.length === 0 ? (
-                                        <div className="text-center py-10 text-slate-400 text-xs">
+                                        <div className="text-center py-10 text-slate-500 text-xs">
                                             {regVouchers.length === 0 ? (
                                                 <div className="space-y-2">
-                                                    <Layers className="w-8 h-8 text-slate-300 mx-auto" />
+                                                    <Layers className="w-8 h-8 text-slate-700 mx-auto" />
                                                     <p className="font-semibold text-slate-600">No samples drawn for {activeReg.registerName} yet.</p>
                                                     <p>Click "Pull &amp; Sample from Tally" to extract live or test vouchers under SA 530.</p>
                                                     <button
@@ -4498,7 +4498,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                 {/* ─── MODAL / DRAWER: SA 530 SUBSTANTIVE VOUCHER SAMPLES ─────────── */}
                 {sampleDrawerOpen && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-50/60 backdrop-blur-xs animate-fade-in">
                         <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
                             {/* Drawer Header */}
                             <div className="p-5 border-b border-slate-200 flex items-center justify-between bg-slate-50/80">
@@ -4573,7 +4573,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-white shrink-0">
                                 <div className="flex items-center gap-2 flex-1 min-w-[260px]">
                                     <div className="relative flex-1">
-                                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                                        <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
                                         <input
                                             type="text"
                                             placeholder="Search by party, voucher no., amount..."
@@ -4586,7 +4586,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                         <button
                                             type="button"
                                             onClick={() => setSampleSearchQuery('')}
-                                            className="text-xs text-slate-400 hover:text-slate-600 font-bold"
+                                            className="text-xs text-slate-500 hover:text-slate-600 font-bold"
                                         >
                                             Clear
                                         </button>
@@ -4629,10 +4629,10 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             {/* Samples Table / List */}
                             <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#F8FAFC]">
                                 {filteredSamples.length === 0 ? (
-                                    <div className="text-center py-12 text-slate-400 text-xs">
+                                    <div className="text-center py-12 text-slate-500 text-xs">
                                         {voucherSamples.length === 0 ? (
                                             <div className="space-y-2">
-                                                <Layers className="w-8 h-8 text-slate-300 mx-auto" />
+                                                <Layers className="w-8 h-8 text-slate-700 mx-auto" />
                                                 <p className="font-semibold text-slate-600">No voucher samples pulled yet.</p>
                                                 <p>Click "Pull &amp; Sample from Tally" to extract live or test vouchers under SA 530.</p>
                                                 <button
@@ -4832,7 +4832,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             </div>
                             <div className="flex items-center gap-2 text-xs text-slate-500 font-mono flex-wrap">
                                 <span>GST No. <strong className="text-slate-700">{selectedClientGstin}</strong></span>
-                                <span className="text-slate-300 hidden sm:inline">•</span>
+                                <span className="text-slate-700 hidden sm:inline">•</span>
                                 <span className="hidden sm:inline text-slate-600 truncate max-w-md">
                                     Period: <strong>
                                         {auditHeader.periodMode === 'multiple'
@@ -4858,7 +4858,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 <span className="text-[10px] font-mono font-bold bg-slate-100 text-slate-700 px-1.5 py-0.2 rounded-full">
                                     {clients.length}
                                 </span>
-                                <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isClientDropdownOpen ? 'rotate-180' : ''}`} />
+                                <ChevronDown className={`w-3.5 h-3.5 text-slate-500 transition-transform ${isClientDropdownOpen ? 'rotate-180' : ''}`} />
                             </button>
 
                             {isClientDropdownOpen && (
@@ -4901,7 +4901,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                         )}
 
                                         <div className="relative mb-2">
-                                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                                            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                                             <input
                                                 type="text"
                                                 value={clientSearchQuery}
@@ -4938,7 +4938,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                                     <Building2 className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                                                                     <span className="truncate">{c.tradeName || c.legalName}</span>
                                                                 </div>
-                                                                <div className="text-[11px] font-mono text-slate-400 mt-0.5 flex items-center gap-2">
+                                                                <div className="text-[11px] font-mono text-slate-500 mt-0.5 flex items-center gap-2">
                                                                     <span>{c.gstin && c.gstin.length === 15 ? c.gstin : 'Non-GST Client'}</span>
                                                                     {c.tallyCompanyName && (
                                                                         <span className="text-[9px] text-emerald-700 bg-emerald-50 px-1 rounded border border-emerald-200 font-semibold">
@@ -4957,7 +4957,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                                 <button
                                                                     type="button"
                                                                     onClick={(e) => handleDeleteClient(c.gstin, c.legalName, c.id)}
-                                                                    className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                                                                    className="p-1 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
                                                                     title="Delete client from Monthly Audit DB"
                                                                 >
                                                                     <Trash2 className="w-3.5 h-3.5" />
@@ -4984,7 +4984,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     <span>Import Tally</span>
                                                 </button>
                                             ) : (
-                                                <span className="text-[10px] text-slate-400 font-mono">Tally: {isTallyOnline ? 'Online' : 'Offline'}</span>
+                                                <span className="text-[10px] text-slate-500 font-mono">Tally: {isTallyOnline ? 'Online' : 'Offline'}</span>
                                             )}
                                             <button
                                                 type="button"
@@ -5231,7 +5231,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : statusDot}`} />
                                     <span>{m.slice(0, 3)}</span>
                                     {auditHeader.periodMode === 'multiple' && isSelected && (
-                                        <Check className="w-3 h-3 text-white stroke-[3]" />
+                                        <Check className="w-3 h-3 text-slate-900 stroke-[3]" />
                                     )}
                                 </button>
                             );
@@ -5251,40 +5251,40 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             <span className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition ${
                                 auditHeader.auditStatus === 'DRAFT' || auditHeader.auditStatus === 'REVISION_REQUESTED'
                                     ? 'bg-blue-50 text-blue-800 border border-blue-200 shadow-2xs'
-                                    : 'bg-slate-50 text-slate-400 border border-slate-200/50'
+                                    : 'bg-slate-50 text-slate-500 border border-slate-200/50'
                             }`}>
                                 <FileText className="w-3.5 h-3.5" /> 1. Draft
                             </span>
 
-                            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                            <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
 
                             {/* Step 2: Under Review */}
                             <span className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition ${
                                 auditHeader.auditStatus === 'SUBMITTED_FOR_REVIEW'
                                     ? 'bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs'
-                                    : 'bg-slate-50 text-slate-400 border border-slate-200/50'
+                                    : 'bg-slate-50 text-slate-500 border border-slate-200/50'
                             }`}>
                                 <Clock className="w-3.5 h-3.5" /> 2. Senior Review
                             </span>
 
-                            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                            <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
 
                             {/* Step 3: Approved */}
                             <span className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition ${
                                 auditHeader.auditStatus === 'APPROVED'
                                     ? 'bg-indigo-50 text-indigo-800 border border-indigo-200 shadow-2xs'
-                                    : 'bg-slate-50 text-slate-400 border border-slate-200/50'
+                                    : 'bg-slate-50 text-slate-500 border border-slate-200/50'
                             }`}>
                                 <CheckCircle2 className="w-3.5 h-3.5" /> 3. Approved
                             </span>
 
-                            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                            <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
 
                             {/* Step 4: Released */}
                             <span className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition ${
                                 auditHeader.auditStatus === 'RELEASED'
                                     ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-2xs'
-                                    : 'bg-slate-50 text-slate-400 border border-slate-200/50'
+                                    : 'bg-slate-50 text-slate-500 border border-slate-200/50'
                             }`}>
                                 <Send className="w-3.5 h-3.5" /> 4. Released to Client
                             </span>
@@ -5372,7 +5372,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     {currentTab.count}
                                                 </span>
                                             )}
-                                            <ChevronDown className={`w-3.5 h-3.5 text-slate-400 group-hover:text-slate-600 transition-transform duration-200 ${isNavDropdownOpen ? 'rotate-180' : ''}`} />
+                                            <ChevronDown className={`w-3.5 h-3.5 text-slate-500 group-hover:text-slate-600 transition-transform duration-200 ${isNavDropdownOpen ? 'rotate-180' : ''}`} />
                                         </>
                                     );
                                 })()}
@@ -5382,9 +5382,9 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 <>
                                     <div className="fixed inset-0 z-40" onClick={() => setIsNavDropdownOpen(false)} />
                                     <div className="absolute right-0 top-full mt-2 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 z-50 animate-pop-in ring-1 ring-slate-200">
-                                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-3 py-1.5 border-b border-slate-100 flex items-center justify-between">
+                                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-1.5 border-b border-slate-100 flex items-center justify-between">
                                             <span>Audit Sections &amp; Workings</span>
-                                            <span className="text-[9px] font-mono font-normal text-slate-400">5 Sections</span>
+                                            <span className="text-[9px] font-mono font-normal text-slate-500">5 Sections</span>
                                         </div>
                                         <div className="py-1 flex flex-col gap-0.5">
                                             {auditNavTabs.map(tab => {
@@ -5432,7 +5432,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition shadow-xs ${
                                         canSubmitForReview(auditHeader.auditStatus)
                                             ? 'bg-amber-600 hover:bg-amber-700 text-white cursor-pointer'
-                                            : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                                            : 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
                                     }`}
                                 >
                                     <Send className="w-3.5 h-3.5" />
@@ -5479,7 +5479,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition shadow-xs ${
                                         auditHeader.auditStatus !== 'APPROVED'
                                             ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
-                                            : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                                            : 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
                                     }`}
                                 >
                                     <CheckCircle2 className="w-3.5 h-3.5" />
@@ -5494,7 +5494,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition ${
                                         auditHeader.auditStatus !== 'APPROVED'
                                             ? 'bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 cursor-pointer'
-                                            : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                                            : 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
                                     }`}
                                 >
                                     <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
@@ -5511,7 +5511,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             className={`flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition shadow-sm ${
                                 isReleaseAllowed
                                     ? 'bg-gradient-to-r from-indigo-600 to-indigo-600 hover:from-indigo-500 hover:to-indigo-500 text-white shadow-indigo-200 cursor-pointer animate-pulse'
-                                    : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                                    : 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
                             }`}
                         >
                             <Send className="w-3.5 h-3.5" />
@@ -5657,7 +5657,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                 }))}
                                                 className="mt-0.5 rounded border-rose-300 text-rose-600 focus:ring-rose-500"
                                             />
-                                            <span className={resolvedRevisionPoints[`point_${idx}`] ? 'line-through text-slate-400' : 'text-slate-800'}>
+                                            <span className={resolvedRevisionPoints[`point_${idx}`] ? 'line-through text-slate-500' : 'text-slate-800'}>
                                                 {line}
                                             </span>
                                         </label>
@@ -5874,7 +5874,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     <tbody className="divide-y divide-slate-100">
                                         {normalizedTeamMembers.map((member, idx) => (
                                             <tr key={member.id || idx} className="hover:bg-slate-50/80 transition-colors">
-                                                <td className="py-2.5 px-3 text-center text-slate-400 font-mono font-bold">
+                                                <td className="py-2.5 px-3 text-center text-slate-500 font-mono font-bold">
                                                     {idx + 1}
                                                 </td>
                                                 <td className="py-2.5 px-3">
@@ -5917,7 +5917,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                         <button
                                                             type="button"
                                                             onClick={() => handleRemoveTeamMember(idx)}
-                                                            className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                                            className="p-1 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                                                             title="Remove Team Member"
                                                         >
                                                             <Trash2 className="w-3.5 h-3.5" />
@@ -6115,7 +6115,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     >
                                                         <span>{m}</span>
                                                         <span className={`w-4 h-4 rounded flex items-center justify-center ${
-                                                            isChecked ? 'bg-white/20 text-white' : 'border border-slate-300'
+                                                            isChecked ? 'bg-white/20 text-slate-900' : 'border border-slate-300'
                                                         }`}>
                                                             {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
                                                         </span>
@@ -6210,7 +6210,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 {/* File Path, Reload & Reset Bar */}
                                 <div className="flex flex-wrap items-center gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
                                     <div className="flex items-center gap-1.5 px-2">
-                                        <FileText className="w-4 h-4 text-slate-400" />
+                                        <FileText className="w-4 h-4 text-slate-500" />
                                         <input
                                             type="text"
                                             value={profitabilityFilePath}
@@ -6722,7 +6722,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     {showNotesGuidance ? (
                                         <ChevronDown className="w-4 h-4 text-slate-500" />
                                     ) : (
-                                        <ChevronRight className="w-4 h-4 text-slate-400" />
+                                        <ChevronRight className="w-4 h-4 text-slate-500" />
                                     )}
                                 </div>
                             </button>
@@ -6809,7 +6809,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                         {/* Sub-working Navigation Dropdown Menu */}
                         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-2.5 flex items-center justify-between gap-3 flex-wrap">
                             <div className="flex items-center gap-3">
-                                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 pl-1 hidden sm:inline">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 pl-1 hidden sm:inline">
                                     Working Paper:
                                 </span>
                                 <div className="relative">
@@ -6850,16 +6850,16 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${currentBg} ${currentColor} border border-slate-200/60`}>
                                                         {currentBadge}
                                                     </span>
-                                                    <ChevronDown className={`w-3.5 h-3.5 text-slate-400 group-hover:text-slate-600 transition-transform duration-200 ${isVerificationSubTabOpen ? 'rotate-180' : ''}`} />
+                                                    <ChevronDown className={`w-3.5 h-3.5 text-slate-500 group-hover:text-slate-600 transition-transform duration-200 ${isVerificationSubTabOpen ? 'rotate-180' : ''}`} />
                                                 </button>
 
                                                 {isVerificationSubTabOpen && (
                                                     <>
                                                         <div className="fixed inset-0 z-40" onClick={() => setIsVerificationSubTabOpen(false)} />
                                                         <div className="absolute left-0 top-full mt-2 w-76 sm:w-80 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 z-50 animate-pop-in ring-1 ring-slate-200">
-                                                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between">
+                                                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between">
                                                                 <span>Core Verification Workings</span>
-                                                                <span className="text-[9px] font-mono font-normal text-slate-400">7 Modules</span>
+                                                                <span className="text-[9px] font-mono font-normal text-slate-500">7 Modules</span>
                                                             </div>
                                                             <div className="py-1 flex flex-col gap-0.5 max-h-[300px] overflow-y-auto">
                                                                 {verificationSubTabs.map(tab => {
@@ -6943,7 +6943,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             <ChevronLeft className="w-3.5 h-3.5" />
                                             <span className="hidden sm:inline">Prev</span>
                                         </button>
-                                        <span className="text-[11px] font-mono text-slate-400 px-1 font-bold">
+                                        <span className="text-[11px] font-mono text-slate-500 px-1 font-bold">
                                             {currentStepIndex + 1} / {STEPPER_STEPS.length}
                                         </span>
                                         <button
@@ -6970,7 +6970,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 {/* GST Sub-Module Switcher Bar */}
                                 <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-2.5 flex items-center justify-between gap-3 flex-wrap">
                                     <div className="flex items-center gap-2.5">
-                                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 pl-1 hidden sm:inline">
+                                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 pl-1 hidden sm:inline">
                                             GST Module:
                                         </span>
                                         <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 border border-slate-200/80">
@@ -7016,7 +7016,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     <div className="text-[11px] text-slate-500 pr-2 hidden md:flex items-center gap-2">
                                         <span className="inline-block w-2 h-2 rounded-full bg-blue-500" />
                                         <span>R1 Outward vs Books</span>
-                                        <span className="text-slate-300">•</span>
+                                        <span className="text-slate-700">•</span>
                                         <span className="inline-block w-2 h-2 rounded-full bg-emerald-500" />
                                         <span>2B Inward vs Books (Sec 16(2)(aa))</span>
                                     </div>
@@ -7131,7 +7131,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     <td className="p-3 text-right font-mono text-xs">
                                         <span className={`px-2.5 py-1 rounded-lg inline-block ${
                                             isZero
-                                                ? 'text-slate-400 font-normal bg-slate-50'
+                                                ? 'text-slate-500 font-normal bg-slate-50'
                                                 : (diff > 0 ? 'text-amber-700 bg-amber-50 font-bold border border-amber-200' : 'text-rose-700 bg-rose-50 font-bold border border-rose-200')
                                         }`}>
                                             {isZero ? '₹0' : (diff > 0 ? `+₹${diff.toLocaleString('en-IN')}` : `-₹${Math.abs(diff).toLocaleString('en-IN')}`)}
@@ -7441,7 +7441,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                 <button
                                                     type="button"
                                                     onClick={handleRemoveSalesAttachment}
-                                                    className="p-1.5 rounded-lg bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition cursor-pointer border border-slate-200"
+                                                    className="p-1.5 rounded-lg bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 transition cursor-pointer border border-slate-200"
                                                     title="Remove attachment"
                                                 >
                                                     <Trash2 className="w-3.5 h-3.5" />
@@ -7537,7 +7537,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                 onClick={() => setSalesSelectedPeriod('FULL_FY')}
                                                 className={`px-3 py-1 rounded-lg text-xs transition cursor-pointer font-bold ${
                                                     salesSelectedPeriod === 'FULL_FY'
-                                                        ? 'bg-slate-900 text-amber-400 shadow-2xs'
+                                                        ? 'bg-slate-50 text-amber-400 shadow-2xs'
                                                         : 'bg-white text-slate-800 border border-slate-200 hover:bg-slate-100'
                                                 }`}
                                             >
@@ -7878,7 +7878,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                 placeholder="Record notes on observed differences, timing discrepancies in credit/debit notes, unfiled amendments, or management explanation..."
                                                 className="w-full p-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-slate-100 disabled:text-slate-500"
                                             />
-                                            <span className="text-[11px] text-slate-400 block">
+                                            <span className="text-[11px] text-slate-500 block">
                                                 Auto-saved with working sheet. Included in final Zero-Merge Excel audit package.
                                             </span>
                                         </div>
@@ -7996,7 +7996,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     <td className="p-3 text-right font-mono text-xs">
                                         <span className={`px-2.5 py-1 rounded-lg inline-block ${
                                             isZero
-                                                ? 'text-slate-400 font-normal bg-slate-50'
+                                                ? 'text-slate-500 font-normal bg-slate-50'
                                                 : (diff > 0 ? 'text-amber-700 bg-amber-50 font-bold border border-amber-200' : 'text-rose-700 bg-rose-50 font-bold border border-rose-200')
                                         }`}>
                                             {isZero ? '₹0' : (diff > 0 ? `+₹${diff.toLocaleString('en-IN')}` : `-₹${Math.abs(diff).toLocaleString('en-IN')}`)}
@@ -8306,7 +8306,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                 <button
                                                     type="button"
                                                     onClick={handleRemovePurchaseAttachment}
-                                                    className="p-1.5 rounded-lg bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition cursor-pointer border border-slate-200"
+                                                    className="p-1.5 rounded-lg bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 transition cursor-pointer border border-slate-200"
                                                     title="Remove attachment"
                                                 >
                                                     <Trash2 className="w-3.5 h-3.5" />
@@ -8402,7 +8402,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                 onClick={() => setPurchaseSelectedPeriod('FULL_FY')}
                                                 className={`px-3 py-1 rounded-lg text-xs transition cursor-pointer font-bold ${
                                                     purchaseSelectedPeriod === 'FULL_FY'
-                                                        ? 'bg-slate-900 text-amber-400 shadow-2xs'
+                                                        ? 'bg-slate-50 text-amber-400 shadow-2xs'
                                                         : 'bg-white text-slate-800 border border-slate-200 hover:bg-slate-100'
                                                 }`}
                                             >
@@ -8798,7 +8798,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                 placeholder="Record notes on missing 2B supplier invoices, debit note timing, Rule 88D response, or ineligible credit..."
                                                 className="w-full p-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-slate-100 disabled:text-slate-500"
                                             />
-                                            <span className="text-[11px] text-slate-400 block">
+                                            <span className="text-[11px] text-slate-500 block">
                                                 Auto-saved with working sheet. Included in final Zero-Merge Excel audit package.
                                             </span>
                                         </div>
@@ -8866,7 +8866,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                         <span className="text-sm font-bold font-mono text-slate-900 mt-0.5">
                                             ₹{tdsMatrixTotals.totalBooksTds.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
                                         </span>
-                                        <span className="text-[9.5px] text-slate-400">
+                                        <span className="text-[9.5px] text-slate-500">
                                             Taxable: ₹{tdsMatrixTotals.totalBooksTaxable.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                                         </span>
                                     </div>
@@ -8956,7 +8956,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 <div className="flex items-center justify-between flex-wrap gap-1.5 py-0.5">
                                     <div className="flex items-center gap-1">
                                         <span className="text-[11px] font-bold text-slate-500 mr-1 flex items-center gap-1">
-                                            <Filter className="w-3 h-3 text-slate-400" />
+                                            <Filter className="w-3 h-3 text-slate-500" />
                                             Filter:
                                         </span>
                                         {[
@@ -8990,7 +8990,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                                     {/* Quick Presets for Adding Specific Sections */}
                                     <div className="flex items-center gap-1">
-                                        <span className="text-[10px] text-slate-400 font-semibold">Quick Add:</span>
+                                        <span className="text-[10px] text-slate-500 font-semibold">Quick Add:</span>
                                         {[
                                             { sec: '194C', nat: 'Contractors & Transporters', rate: 2 },
                                             { sec: '194J', nat: 'Professional & Tech Fees', rate: 10 },
@@ -9176,7 +9176,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                                     <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                                                                 </div>
                                                             ) : (
-                                                                <span className="text-slate-400 font-normal">₹0</span>
+                                                                <span className="text-slate-500 font-normal">₹0</span>
                                                             )}
                                                         </td>
 
@@ -9232,7 +9232,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => handleDeleteTdsSection(row.id)}
-                                                                    className="p-0.5 rounded text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                                                    className="p-0.5 rounded text-slate-700 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                                                                     title="Delete row"
                                                                 >
                                                                     <Trash2 className="w-3 h-3" />
@@ -9245,7 +9245,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                                             {filteredTdsRows.length === 0 && (
                                                 <tr>
-                                                    <td colSpan={13} className="py-4 text-center text-slate-400 text-xs">
+                                                    <td colSpan={13} className="py-4 text-center text-slate-500 text-xs">
                                                         No TDS sections match the selected filter.
                                                     </td>
                                                 </tr>
@@ -9254,14 +9254,14 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                                         {/* Full Grand Total Row */}
                                         <tfoot>
-                                            <tr className="bg-slate-900 text-white font-bold text-[11px] border-t-2 border-slate-900">
+                                            <tr className="bg-slate-50 text-slate-900 font-bold text-[11px] border-t-2 border-slate-900">
                                                 <td className="py-1.5 px-1.5 uppercase tracking-wider font-mono">
                                                     TOTAL
                                                 </td>
-                                                <td className="py-1.5 px-1.5 text-slate-300">
+                                                <td className="py-1.5 px-1.5 text-slate-700">
                                                     {tdsSectionMatrixData.length} Sections
                                                 </td>
-                                                <td className="py-1.5 px-1 text-right border-r border-slate-700 text-slate-400">
+                                                <td className="py-1.5 px-1 text-right border-r border-slate-700 text-slate-500">
                                                     -
                                                 </td>
 
@@ -9320,7 +9320,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     <div className="bg-slate-50/80 border border-slate-200 rounded-lg p-2 flex items-center justify-between">
                                         <div>
                                             <span className="text-slate-600 font-bold uppercase text-[10px] tracking-wider block">Transporter 194C(6) Missing PAN Scrutiny</span>
-                                            <p className="text-[10px] text-slate-400">Without valid PAN subject to 20% TDS u/s 206AA.</p>
+                                            <p className="text-[10px] text-slate-500">Without valid PAN subject to 20% TDS u/s 206AA.</p>
                                         </div>
                                         <span className="text-xs font-bold font-mono text-rose-700 px-2 py-0.5 bg-white border border-rose-200 rounded-md shrink-0">
                                             {verification?.journal?.tds194C_MissingPanCount ?? 0} Vouchers
@@ -9329,7 +9329,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     <div className="bg-slate-50/80 border border-slate-200 rounded-lg p-2 flex items-center justify-between">
                                         <div>
                                             <span className="text-slate-600 font-bold uppercase text-[10px] tracking-wider block">Section 194Q High Volume Purchase (&gt; ₹50L)</span>
-                                            <p className="text-[10px] text-slate-400">Aggregate goods purchase &gt; ₹50L subject to 0.1% TDS.</p>
+                                            <p className="text-[10px] text-slate-500">Aggregate goods purchase &gt; ₹50L subject to 0.1% TDS.</p>
                                         </div>
                                         <span className="text-xs font-bold font-mono text-blue-700 px-2 py-0.5 bg-white border border-blue-200 rounded-md shrink-0">
                                             {verification?.journal?.tds194Q_HighVolumeCount ?? 0} Vendors
@@ -9411,7 +9411,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             <button
                                                 type="button"
                                                 onClick={handleRemoveTdsAttachment}
-                                                className="p-1 rounded-md bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition cursor-pointer border border-slate-200"
+                                                className="p-1 rounded-md bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 transition cursor-pointer border border-slate-200"
                                                 title="Remove attachment"
                                             >
                                                 <Trash2 className="w-3 h-3" />
@@ -9524,7 +9524,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     </div>
                                     <div className={`rounded-xl p-3 flex flex-col border ${bankFacilitiesTotals.notMatchedCount > 0 ? 'bg-rose-50 border-rose-200' : 'bg-slate-50 border-slate-200'}`}>
                                         <span className={`text-[11px] font-semibold uppercase flex items-center gap-1 ${bankFacilitiesTotals.notMatchedCount > 0 ? 'text-rose-700' : 'text-slate-500'}`}>
-                                            <AlertTriangle className={`w-3.5 h-3.5 ${bankFacilitiesTotals.notMatchedCount > 0 ? 'text-rose-600' : 'text-slate-400'}`} />
+                                            <AlertTriangle className={`w-3.5 h-3.5 ${bankFacilitiesTotals.notMatchedCount > 0 ? 'text-rose-600' : 'text-slate-500'}`} />
                                             <span>Unmatched / Review</span>
                                         </span>
                                         <span className={`text-base font-bold font-mono mt-0.5 ${bankFacilitiesTotals.notMatchedCount > 0 ? 'text-rose-800' : 'text-slate-700'}`}>
@@ -9560,8 +9560,8 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                                     <option key={ft} value={ft}>{ft}</option>
                                                                 ))}
                                                             </select>
-                                                            <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
-                                                                <Landmark className="w-3 h-3 text-slate-400" />
+                                                            <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500">
+                                                                <Landmark className="w-3 h-3 text-slate-500" />
                                                                 <span>Facility #{index + 1}</span>
                                                             </div>
                                                         </td>
@@ -9575,7 +9575,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                                 placeholder="e.g. HDFC Current A/c 502000..., SBI CC A/c, ICICI FD 4921"
                                                                 className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs font-medium"
                                                             />
-                                                            <span className="text-[10px] text-slate-400 block mt-0.5">
+                                                            <span className="text-[10px] text-slate-500 block mt-0.5">
                                                                 Bank / Branch / A/c No.
                                                             </span>
                                                         </td>
@@ -9650,7 +9650,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                             <button
                                                                 type="button"
                                                                 onClick={() => handleDeleteBankFacility(item.id)}
-                                                                className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition cursor-pointer"
+                                                                className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-500 hover:text-rose-600 transition cursor-pointer"
                                                                 title="Delete facility row"
                                                             >
                                                                 <Trash2 className="w-3.5 h-3.5" />
@@ -9661,9 +9661,9 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             })}
                                         </tbody>
                                         <tfoot>
-                                            <tr className="bg-slate-900 text-white font-bold text-xs">
+                                            <tr className="bg-slate-50 text-slate-900 font-bold text-xs">
                                                 <td className="p-3">FULL TOTAL ({bankFacilitiesTotals.totalCount} ACCOUNTS)</td>
-                                                <td className="p-3 text-slate-300 text-[11px] font-normal">
+                                                <td className="p-3 text-slate-700 text-[11px] font-normal">
                                                     {bankFacilitiesTotals.matchCount} Matched · {bankFacilitiesTotals.notMatchedCount} Discrepancies · {bankFacilitiesTotals.selfCommentCount} Self Comments
                                                 </td>
                                                 <td className="p-3 text-right font-mono text-emerald-300 text-sm">
@@ -9815,7 +9815,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     ? 'text-rose-600'
                                                     : rocLoansTotals.pendingCount > 0
                                                     ? 'text-amber-600'
-                                                    : 'text-slate-400'
+                                                    : 'text-slate-500'
                                             }`} />
                                             <span>Charge &amp; 269SS Alerts</span>
                                         </span>
@@ -9859,8 +9859,8 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                                 placeholder="e.g. HDFC Bank Term Loan, SBI CC"
                                                                 className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs font-medium"
                                                             />
-                                                            <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
-                                                                <Building2 className="w-3 h-3 text-slate-400" />
+                                                            <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500">
+                                                                <Building2 className="w-3 h-3 text-slate-500" />
                                                                 <span>Borrowing #{index + 1}</span>
                                                             </div>
                                                         </td>
@@ -9914,7 +9914,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                                     <option key={st} value={st}>{st}</option>
                                                                 ))}
                                                             </select>
-                                                            <span className="text-[10px] text-slate-400 block mt-0.5">
+                                                            <span className="text-[10px] text-slate-500 block mt-0.5">
                                                                 {item.chargeStatus.includes('Created') ? '✓ Form CHG-1 Registered' : item.chargeStatus.includes('Overdue') ? '⚠ Section 77(1) Breach' : 'MCA Status'}
                                                             </span>
                                                         </td>
@@ -9977,7 +9977,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                             <button
                                                                 type="button"
                                                                 onClick={() => handleDeleteRocLoan(item.id)}
-                                                                className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition cursor-pointer"
+                                                                className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-500 hover:text-rose-600 transition cursor-pointer"
                                                                 title="Delete borrowing record"
                                                             >
                                                                 <Trash2 className="w-3.5 h-3.5" />
@@ -9988,9 +9988,9 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             })}
                                         </tbody>
                                         <tfoot>
-                                            <tr className="bg-slate-900 text-white font-bold text-xs">
+                                            <tr className="bg-slate-50 text-slate-900 font-bold text-xs">
                                                 <td className="p-3">FULL TOTAL ({rocLoansTotals.totalCount} BORROWINGS)</td>
-                                                <td className="p-3 text-slate-300 text-[11px] font-normal">
+                                                <td className="p-3 text-slate-700 text-[11px] font-normal">
                                                     {rocLoansTotals.createdCount} Charges Created · {rocLoansTotals.pendingCount} Pending · {rocLoansTotals.unsecuredCount} Unsecured
                                                 </td>
                                                 <td className="p-3 text-right font-mono text-emerald-300 text-sm">
@@ -10005,7 +10005,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                         {rocLoansTotals.isFullyCompliant ? '✓ All Charges Registered with MCA' : '⚠ Action Required: Pending Charges / Cash Violations'}
                                                     </span>
                                                 </td>
-                                                <td colSpan={3} className="p-3 text-right text-slate-400 text-[11px] font-normal">
+                                                <td colSpan={3} className="p-3 text-right text-slate-500 text-[11px] font-normal">
                                                     Section 77(1) Companies Act &amp; Sec 269SS Verified
                                                 </td>
                                             </tr>
@@ -10243,7 +10243,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             Record Observation (Horizontal Entry Line)
                                         </span>
                                     </div>
-                                    <span className="text-[11px] text-slate-400 font-medium hidden sm:inline">
+                                    <span className="text-[11px] text-slate-500 font-medium hidden sm:inline">
                                         Fill details in this horizontal line &amp; press <strong className="text-slate-700">Enter</strong> or click <strong className="text-indigo-600 font-bold">Record</strong>
                                     </span>
                                 </div>
@@ -10368,7 +10368,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             </div>
                         ) : (
                             <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3 text-xs text-slate-500 flex items-center gap-2">
-                                <Lock className="w-4 h-4 text-slate-400" />
+                                <Lock className="w-4 h-4 text-slate-500" />
                                 <span>Observations are locked because this audit period is currently in senior review or has been released.</span>
                             </div>
                         )}
@@ -10393,7 +10393,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     }`}>
                                                         {obs.severity}
                                                     </span>
-                                                    <span className="text-slate-400 font-mono text-[11px]">{obs.sectionKey.toUpperCase()}</span>
+                                                    <span className="text-slate-500 font-mono text-[11px]">{obs.sectionKey.toUpperCase()}</span>
                                                     <h3 className="text-sm font-bold text-slate-900">{obs.title}</h3>
                                                 </div>
                                                 <p className="text-slate-600 text-xs leading-relaxed">{obs.description}</p>
@@ -10412,7 +10412,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     <button
                                                         type="button"
                                                         onClick={() => handleDeleteObservation(obs.id)}
-                                                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                                                     >
                                                         <Trash2 className="w-4 h-4" />
                                                     </button>
@@ -10422,15 +10422,15 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                                         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-3 border-t border-slate-100 text-[11px]">
                                             <div>
-                                                <span className="text-slate-400 font-semibold block mb-0.5">Financial Exposure</span>
+                                                <span className="text-slate-500 font-semibold block mb-0.5">Financial Exposure</span>
                                                 <span className="font-bold font-mono text-rose-700">₹{(obs.financialExposure ?? 0).toLocaleString('en-IN')}</span>
                                             </div>
                                             <div>
-                                                <span className="text-slate-400 font-semibold block mb-0.5">Auditor Recommendation</span>
+                                                <span className="text-slate-500 font-semibold block mb-0.5">Auditor Recommendation</span>
                                                 <span className="text-slate-700">{obs.auditorRecommendation}</span>
                                             </div>
                                             <div>
-                                                <span className="text-slate-400 font-semibold block mb-0.5">Management Response</span>
+                                                <span className="text-slate-500 font-semibold block mb-0.5">Management Response</span>
                                                 {isJuniorAllowedToEdit ? (
                                                     <input
                                                         type="text"
@@ -10506,7 +10506,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     }`}>
                                                         {point.status}
                                                     </span>
-                                                    <span className="text-slate-400 font-mono text-[11px]">{point.originMonth} {point.originFy}</span>
+                                                    <span className="text-slate-500 font-mono text-[11px]">{point.originMonth} {point.originFy}</span>
                                                     <h3 className="text-sm font-bold text-slate-900">{point.pointTitle}</h3>
                                                 </div>
                                                 <p className="text-slate-600 text-xs leading-relaxed">{point.pointDescription}</p>
@@ -10528,19 +10528,19 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                                         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-3 border-t border-slate-100 text-[11px]">
                                             <div>
-                                                <span className="text-slate-400 font-semibold block mb-0.5">Assigned To</span>
+                                                <span className="text-slate-500 font-semibold block mb-0.5">Assigned To</span>
                                                 <span className="text-slate-900 font-medium">{point.assignedTo || 'Unassigned'}</span>
                                             </div>
                                             <div>
-                                                <span className="text-slate-400 font-semibold block mb-0.5">Target Date</span>
+                                                <span className="text-slate-500 font-semibold block mb-0.5">Target Date</span>
                                                 <span className="text-slate-700 font-mono">{point.targetDate || 'Immediate'}</span>
                                             </div>
                                             <div>
-                                                <span className="text-slate-400 font-semibold block mb-0.5">Resolution Remarks</span>
+                                                <span className="text-slate-500 font-semibold block mb-0.5">Resolution Remarks</span>
                                                 <span className="text-slate-600 italic">{point.resolutionRemarks || 'Open'}</span>
                                             </div>
                                             <div>
-                                                <span className="text-slate-400 font-semibold block mb-0.5">Resolution Trail</span>
+                                                <span className="text-slate-500 font-semibold block mb-0.5">Resolution Trail</span>
                                                 <span className="text-emerald-700 font-semibold">
                                                     {point.status === 'Cleared' ? `Cleared in ${point.resolvedInMonth} by ${point.verifiedBy}` : 'Pending Action'}
                                                 </span>
@@ -10555,12 +10555,12 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 0: Submit for Senior Review Modal (Junior -> Senior Selection with Firebase Cloud Sync) ─── */}
             {submitReviewModalOpen && (
-                <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-2xl">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2.5">
                                 <div className="p-2 bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-xl shadow-xs">
-                                    <Cloud className="w-5 h-5 text-white" />
+                                    <Cloud className="w-5 h-5 text-slate-900" />
                                 </div>
                                 <div>
                                     <h3 className="text-sm font-bold text-slate-900">Submit for Senior Partner Review</h3>
@@ -10570,7 +10570,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             <button
                                 type="button"
                                 onClick={() => setSubmitReviewModalOpen(false)}
-                                className="text-slate-400 hover:text-slate-600 cursor-pointer p-1 rounded-lg hover:bg-slate-100 transition"
+                                className="text-slate-500 hover:text-slate-600 cursor-pointer p-1 rounded-lg hover:bg-slate-100 transition"
                             >
                                 <X className="w-5 h-5" />
                             </button>
@@ -10580,12 +10580,12 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             {/* Client & Period Header Card */}
                             <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
                                 <div>
-                                    <span className="text-[10px] uppercase font-bold text-slate-400">Client &amp; Period</span>
+                                    <span className="text-[10px] uppercase font-bold text-slate-500">Client &amp; Period</span>
                                     <div className="font-bold text-slate-900">{activeClient.legalName}</div>
                                     <div className="text-[11px] text-slate-500 font-mono">{selectedClientGstin} | {selectedMonth} {selectedFy}</div>
                                 </div>
                                 <div className="text-right">
-                                    <span className="text-[10px] uppercase font-bold text-slate-400">Total Observations</span>
+                                    <span className="text-[10px] uppercase font-bold text-slate-500">Total Observations</span>
                                     <div className="font-bold text-amber-700">{observations.length} Findings</div>
                                 </div>
                             </div>
@@ -10662,7 +10662,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                                 {/* Quick Presets */}
                                 <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                                    <span className="text-[10px] text-slate-400 font-semibold">Quick Presets:</span>
+                                    <span className="text-[10px] text-slate-500 font-semibold">Quick Presets:</span>
                                     {[
                                         'All 5 registers vouching completed with zero discrepancies.',
                                         'DRC-01B sales tax variance requires partner review.',
@@ -10723,12 +10723,12 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 1: Request Revision Modal (Senior) ──────────────────────── */}
             {revisionModalOpen && (
-                <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-2xl">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2.5">
                                 <div className="p-2 bg-gradient-to-br from-rose-500 to-red-600 text-white rounded-xl shadow-xs">
-                                    <AlertCircle className="w-5 h-5 text-white" />
+                                    <AlertCircle className="w-5 h-5 text-slate-900" />
                                 </div>
                                 <div>
                                     <h3 className="text-sm font-bold text-slate-900">Request Working Paper Revision</h3>
@@ -10738,7 +10738,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             <button
                                 type="button"
                                 onClick={() => setRevisionModalOpen(false)}
-                                className="text-slate-400 hover:text-slate-600 cursor-pointer p-1 rounded-lg hover:bg-slate-100 transition"
+                                className="text-slate-500 hover:text-slate-600 cursor-pointer p-1 rounded-lg hover:bg-slate-100 transition"
                             >
                                 <X className="w-5 h-5" />
                             </button>
@@ -10795,7 +10795,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                                 {/* Quick Presets for Senior */}
                                 <div className="flex items-center gap-1.5 mt-2 flex-wrap">
-                                    <span className="text-[10px] text-slate-400 font-semibold">Quick Query Presets:</span>
+                                    <span className="text-[10px] text-slate-500 font-semibold">Quick Query Presets:</span>
                                     {[
                                         'Inward 2B missing ITC requires vendor tax invoices before claim.',
                                         'Cash payment exceeding ₹10,000 u/s 40A(3) requires justification.',
@@ -10846,13 +10846,13 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 1.5: Senior Review Requests Hub (Pending Queue Inbox) ───── */}
             {seniorQueueModalOpen && (
-                <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-3xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
                         {/* Header */}
                         <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
                             <div className="flex items-center gap-3">
                                 <div className="p-2.5 bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-xl shadow-xs">
-                                    <Inbox className="w-5 h-5 text-white" />
+                                    <Inbox className="w-5 h-5 text-slate-900" />
                                 </div>
                                 <div>
                                     <div className="flex items-center gap-2">
@@ -10869,7 +10869,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             <button
                                 type="button"
                                 onClick={() => setSeniorQueueModalOpen(false)}
-                                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+                                className="text-slate-500 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 transition cursor-pointer"
                             >
                                 <X className="w-5 h-5" />
                             </button>
@@ -10930,7 +10930,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             <div className="font-bold text-slate-700 text-sm">
                                                 {pendingReviewsQueue.length === 0 ? 'All Caught Up! No Pending Reviews' : 'No matching audits found'}
                                             </div>
-                                            <p className="text-xs text-slate-400 max-w-sm mx-auto">
+                                            <p className="text-xs text-slate-500 max-w-sm mx-auto">
                                                 {pendingReviewsQueue.length === 0
                                                     ? 'When Junior Articles submit monthly audits for your review via Firebase Cloud, they will appear here instantly.'
                                                     : 'Try adjusting your search query filter.'}
@@ -10977,7 +10977,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     {item.preparedAt && (
                                                         <>
                                                             <span>•</span>
-                                                            <span className="text-slate-400">{new Date(item.preparedAt).toLocaleDateString()}</span>
+                                                            <span className="text-slate-500">{new Date(item.preparedAt).toLocaleDateString()}</span>
                                                         </>
                                                     )}
                                                 </div>
@@ -11090,14 +11090,14 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 2: Release to Client Modal ──────────────────────────────── */}
             {releaseModalOpen && (
-                <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                                 <Send className="w-5 h-5 text-indigo-600" />
                                 <span>Release Working Paper to Client</span>
                             </h3>
-                            <button type="button" onClick={() => setReleaseModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                            <button type="button" onClick={() => setReleaseModalOpen(false)} className="text-slate-500 hover:text-slate-600">
                                 <X className="w-5 h-5" />
                             </button>
                         </div>
@@ -11147,14 +11147,14 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 4: Resolve Pending Point Modal ──────────────────────────── */}
             {resolveModalOpen && selectedPendingPoint && (
-                <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                                 <Clock className="w-5 h-5 text-indigo-600" />
                                 <span>Update Pending Action Item</span>
                             </h3>
-                            <button type="button" onClick={() => setResolveModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                            <button type="button" onClick={() => setResolveModalOpen(false)} className="text-slate-500 hover:text-slate-600">
                                 <X className="w-5 h-5" />
                             </button>
                         </div>
@@ -11211,7 +11211,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal: Add New Client Master ─────────────────────────────────── */}
             {isAddClientModalOpen && (
-                <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                <div className="fixed inset-0 bg-slate-50/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl animate-pop-in">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2">
@@ -11226,7 +11226,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             <button
                                 type="button"
                                 onClick={() => setIsAddClientModalOpen(false)}
-                                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+                                className="text-slate-500 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition cursor-pointer"
                             >
                                 <X className="w-5 h-5" />
                             </button>
@@ -11288,7 +11288,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             <div className="grid grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-slate-700 font-semibold mb-1">
-                                        Client GSTIN: <span className="text-slate-400 text-[10px] font-normal">(Optional)</span>
+                                        Client GSTIN: <span className="text-slate-500 text-[10px] font-normal">(Optional)</span>
                                     </label>
                                     <input
                                         type="text"
@@ -11301,7 +11301,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 </div>
                                 <div>
                                     <label className="block text-slate-700 font-semibold mb-1">
-                                        Client PAN: <span className="text-slate-400 text-[10px] font-normal">(Optional)</span>
+                                        Client PAN: <span className="text-slate-500 text-[10px] font-normal">(Optional)</span>
                                     </label>
                                     <input
                                         type="text"
@@ -11381,7 +11381,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* Tally Prime Gateway & Client Sync Modal */}
             {isTallyModalOpen && (
-                <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+                <div className="fixed inset-0 bg-slate-50/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl animate-pop-in">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2">
@@ -11396,7 +11396,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             <button
                                 type="button"
                                 onClick={() => setIsTallyModalOpen(false)}
-                                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+                                className="text-slate-500 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition cursor-pointer"
                             >
                                 <X className="w-5 h-5" />
                             </button>

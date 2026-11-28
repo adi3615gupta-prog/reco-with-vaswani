@@ -6,7 +6,11 @@ import { analyzeSanitizedNotice } from '../geminiTaxEngine';
 import { sanitizePayload, rehydrateDraft } from '../piiSanitizer';
 import { generateNoticeDocxBuffer } from '../noticeDocxExporter';
 
-describe('Build Notice Test Folders Suite', () => {
+// This is a one-off generator, not a unit test. It writes reports into client folders on the
+// practice drive, so it runs only when explicitly enabled: BUILD_NOTICE_TEST_FOLDERS=1.
+const describeFolderBuilder = process.env.BUILD_NOTICE_TEST_FOLDERS === '1' ? describe : describe.skip;
+
+describeFolderBuilder('Build Notice Test Folders Suite', () => {
     it('creates notice test folders with software and manual subfolders', async () => {
         const rootDirs = [
             path.resolve('notice test'),

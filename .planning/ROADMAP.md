@@ -16,13 +16,17 @@
   - Landing page and download page for the desktop `.exe`, plain business language.
   - Success: both pages render; download link resolves to the latest release.
 
-- [ ] **Phase 45: TDS Web Version** (WEB-06)
+- [x] **Phase 45: TDS Web Version** (WEB-06) — DONE 2026-11-28 in working tree (runs tds_routes.js over sql.js; see 45-01-SUMMARY.md)
   - Make TDS Reconciliation run in the browser. The ledger/party mapping and reconcile step currently call `/api/tds/*` (server DB). Replace with browser-side mapping (stored in IndexedDB/localStorage) and call `reconcileTds` from `src/lib/tdsEngine.ts`. Until then the route stays "Desktop app mein available" in the web build.
   - Success: a TDS run from uploaded Tally + 26Q files completes in the web build, zero merged cells in the Excel export.
 
 - [ ] **Phase 46: Cloudflare Pages Deploy** (WEB-10, WEB-11, WEB-14)
   - Deploy on Cloudflare Pages free tier, point DNS for `finpulse.co.in`, run full Vitest and build gate.
   - Success: `https://finpulse.co.in` serves the web build over HTTPS.
+
+- [ ] **Phase 47: Web Local Folder Storage** (WEB-15)
+  - Website saves data to a folder the user picks (File System Access API, Chrome/Edge), not to a server. First user: Monthly Audit; then audit save/load (SA 530, Clause 44, Depreciation, Fin Statements), Reco history, Income Tax save. Plan: `.planning/phases/47-web-local-folder-storage/47-PLAN.md`.
+  - Success: Monthly Audit creates, saves and reopens an audit in the web build with data only in the chosen folder.
 
 ### **Milestone v2.9: Architectural Decoupling, Inter-Module Isolation & Scoped Tally Session Management** (Phases 40–41) — SHIPPED (2026-11-15)
 

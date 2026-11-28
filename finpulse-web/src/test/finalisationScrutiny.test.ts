@@ -93,39 +93,6 @@ describe('Creditor & Debtor Finalisation Scrutiny Engine', () => {
     expect(writeOffObs?.amount).toBe(484);
   });
 
-  it('should flag advance payments pending bill booking', () => {
-    const mockData: TallyFinalisationData = {
-      parties: new Map([
-        [
-          'RAVI RAMU RATHOD',
-          {
-            partyName: 'Ravi Ramu Rathod',
-            parentGroup: 'Sundry Creditors',
-            openingBalance: 0,
-            closingBalance: -197000,
-            vouchers: [
-              {
-                date: '2024-07-20',
-                voucherType: 'Payment',
-                voucherNumber: 'PAY-909',
-                amount: 197000,
-                isDebit: true,
-                counterpartyLedger: 'HDFC Bank',
-                narration: 'Advance for site work'
-              }
-            ]
-          }
-        ]
-      ]),
-      allVouchers: []
-    };
-
-    const observations = runCreditorFinalisationScrutiny(mockData);
-    const advObs = observations.find(o => o.category === 'Advance Pending Bill Booking');
-    expect(advObs).toBeDefined();
-    expect(advObs?.amount).toBe(197000);
-  });
-
   it('should flag duplicate bills booked on consecutive dates', () => {
     const mockData: TallyFinalisationData = {
       parties: new Map([

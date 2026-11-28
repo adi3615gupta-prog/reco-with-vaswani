@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "FinPulse Tally Bridge",
+  "version": "1.0.0",
+  "description": "Lets finpulse.co.in talk to TallyPrime running on this computer (localhost:9000). Nothing is sent anywhere else.",
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://www.finpulse.co.in/*", "https://finpulse.co.in/*", "http://localhost:4173/*", "http://localhost:8080/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

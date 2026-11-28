@@ -78,6 +78,9 @@ export default defineConfig(({ mode }) => ({
     alias: {
       "@": path.resolve(__dirname, "./src"),
       "stream": path.resolve(__dirname, "./src/lib/dummy-stream.ts"),
+      // The website runs desktop route files (tds_routes.js) in the browser: stub their node imports.
+      // Desktop builds bundle that code too (never run), so the stub applies to every build; no renderer code imports these.
+      ...Object.fromEntries(['fs', 'os', 'path', 'crypto'].map((m) => [m, path.resolve(__dirname, './src/lib/webApi/nodeShims.ts')])),
     },
     dedupe: ["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime", "@tanstack/react-query", "@tanstack/query-core"],
   },
@@ -86,6 +89,8 @@ export default defineConfig(({ mode }) => ({
     rollupOptions: {
       output: {
         manualChunks: (id) => {
+          // Keep Vite's tiny preload helper out of vendor-pdf, or every page pulls the PDF libs.
+          if (id.includes('vite/preload-helper')) return 'preload-helper';
           if (id.includes('node_modules')) {
             if (id.includes('xlsx')) return 'vendor-xlsx';
             if (id.includes('jspdf') || id.includes('html2canvas')) return 'vendor-pdf';

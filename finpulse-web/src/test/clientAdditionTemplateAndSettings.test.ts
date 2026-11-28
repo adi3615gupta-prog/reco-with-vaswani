@@ -114,11 +114,14 @@ describe('Client Addition Template & System Settings Integration', () => {
   });
 
   it('verifies MonthlyAuditSuite listens to client-selected and app-navigate events and syncs active client', () => {
+    // Global client-selected / app-navigate listeners now live in AppShell (shared by every suite).
+    const shellPath = path.resolve(__dirname, '../components/AppShell.tsx');
+    const shell = fs.readFileSync(shellPath, 'utf8');
+    expect(shell).toContain("window.addEventListener('client-selected', handleClientSelected)");
+    expect(shell).toContain("window.addEventListener('app-navigate', handleGlobalNav)");
+
     const suitePath = path.resolve(__dirname, '../pages/MonthlyAuditSuite.tsx');
     const content = fs.readFileSync(suitePath, 'utf8');
-
-    expect(content).toContain("window.addEventListener('client-selected', handleClientSelected)");
-    expect(content).toContain("window.addEventListener('app-navigate', handleAppNav)");
     expect(content).toContain("monthly_audit_selected_client");
     expect(content).toContain("Switch Client");
   });

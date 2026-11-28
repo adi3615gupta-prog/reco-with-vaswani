@@ -13,8 +13,12 @@ export const IS_WEB_BUILD: boolean = import.meta.env.VITE_WEB_BUILD === 'true';
  * 'hub' is the suite picker; the rest are browser-only suites.
  * Phase 43 will hide the server-only steps inside these routes.
  */
-export const WEB_ALLOWED_ROUTES: readonly string[] = ['hub', 'reco', 'income-tax'];
-// 'tds-reco' is intentionally NOT here yet: its ledger/party mapping and reconcile step run on the server DB.
+// 'tally-direct' and 'ledger-import' talk to Tally through the FinPulse Tally Bridge extension.
+export const WEB_ALLOWED_ROUTES: readonly string[] = ['hub', 'reco', 'income-tax', 'tally-direct', 'ledger-import', 'tally', 'tally-xml',
+  'audit', 'clause44', 'depreciation', 'fin-statements', 'tracker', 'gstin-scan', 'voucher-reclass',
+  'monthly-audit', 'bank-cma',
+  'tds-reco'];
+// monthly-audit, the audit saves and tds-reco keep their data in the user's data folder (src/lib/webApi).
 
 /** True when the route can be shown. Always true in the desktop build. */
 export const isRouteAvailableOnWeb = (route: string): boolean =>

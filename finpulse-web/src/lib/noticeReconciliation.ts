@@ -154,7 +154,7 @@ export function reconcileNoticeDiscrepancy(
                     classification: isConditional
                         ? 'Protected by Section 16(5) (subject to 30-Nov-2021 GSTR-3B filing verification)'
                         : 'Protected by Section 16(5) (Finance Act 2024)',
-                    statutoryGround: 'Section 16(5) & Section 16(6) inserted retrospectively by Finance (No. 2) Act, 2024 & Circular 211/2024-GST'
+                    statutoryGround: 'Section 16(5) & Section 16(6) inserted retrospectively by Finance (No. 2) Act, 2024 & Circular 237/31/2024-GST'
                 });
             }
         } else {
@@ -206,7 +206,7 @@ export function reconcileNoticeDiscrepancy(
             category: 'SECTION_16_5_RELIEF',
             amount: sec16Amount,
             invoicesCount: sec16Invoices.length,
-            statutoryGround: 'Section 16(5) & Section 16(6) inserted retrospectively by Finance (No. 2) Act, 2024 & Circular 211/2024-GST',
+            statutoryGround: 'Section 16(5) & Section 16(6) inserted retrospectively by Finance (No. 2) Act, 2024 & Circular 237/31/2024-GST',
             legalRemarks: sec16RequiresVerification
                 ? 'In respect of invoices for FY 2017-18 to 2020-21, ITC availment time limit is extended retrospectively to 30th November 2021 (subject to 30-Nov-2021 GSTR-3B filing verification).'
                 : 'In respect of invoices for FY 2017-18 to 2020-21, the time limit for availment of ITC has been extended retrospectively to 30th November 2021. The disputed credit falls within this statutory window.',

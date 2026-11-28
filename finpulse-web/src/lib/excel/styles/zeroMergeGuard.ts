@@ -23,14 +23,14 @@ export function titleMerges(ws: any): any[] {
   return merges;
 }
 
-// Strips every cell merge except the title and subtitle rows
+// Strips every cell merge, title and subtitle rows included (CLAUDE.md Rule 1: no merged cells in any Excel export)
 export function removeAllMergesFromWorkbook(wb: XLSX.WorkBook): XLSX.WorkBook {
   if (!wb || !wb.Sheets) return wb;
   const names = Array.isArray(wb.SheetNames) && wb.SheetNames.length > 0 ? wb.SheetNames : Object.keys(wb.Sheets);
   for (const name of names) {
     const ws = wb.Sheets[name];
     if (ws) {
-      ws['!merges'] = titleMerges(ws);
+      ws['!merges'] = [];
     }
   }
   return wb;

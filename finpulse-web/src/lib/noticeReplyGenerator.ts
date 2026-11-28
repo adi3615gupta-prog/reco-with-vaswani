@@ -1,4 +1,23 @@
 import { NoticeReconciliationResult, checkNoticeLimitation } from './noticeReconciliation';
+import {
+    AdmittedRow,
+    PortalAttachment,
+    PortalCommon,
+    RectificationRow,
+    appealDeadlines,
+    appealLimitationStatus,
+    attachmentsFor,
+    buildAdditionalInfoReplyForm,
+    buildAnnexureIndex,
+    Apl01Input,
+    buildApl01Form,
+    buildAsmt11PortalForm,
+    buildCoveringLetter,
+    buildDrc01aPartBForm,
+    buildDrc01bPartBForm,
+    buildDrc06PortalForm,
+    buildNotif22AnnexureA,
+} from './portalReplyForms';
 
 export interface LegalReplyOptions {
     officerTitle?: string;
@@ -10,7 +29,40 @@ export interface LegalReplyOptions {
     invokeSec128AWaiver?: boolean;
     invokeSec16Retrospective?: boolean;
     customObjections?: string[];
+    /** Date the order was communicated (dd/mm/yyyy). Drives the appeal limitation check. */
+    communicationDate?: string;
+    /** Date the appeal is (or will be) filed (dd/mm/yyyy). */
+    filedOn?: string;
+    /** ASMT-11 section 6: amounts admitted and paid. */
+    admittedRows?: AdmittedRow[];
+    /** Notification 22/2024 Annexure A rows (year-wise, S.16(5)/(6)). */
+    rectificationRows?: RectificationRow[];
+    /** Whether a DRC-03 payment accompanies the reply. */
+    drc03Paid?: boolean;
+    /** DRC-01A intimation ID, if different from the notice reference. */
+    intimationId?: string;
+    /** DRC-01A case proceeding reference (e.g. AD2702...). */
+    caseRef?: string;
+    /** Reply reasoning written by the signatory. Without it the form carries a placeholder, never an assumed position. */
+    replyText?: string;
+    /** false = the ascertained liability is not accepted (DRC-01A). */
+    liabilityAccepted?: boolean;
+    /** Set true only when the bank statements are in the upload pack. */
+    bankIncluded?: boolean;
+    /** APL-01 fields the folder's filed appeals carry (items 4, 8, 9, 10, 14, amount table). */
+    apl01?: Partial<Apl01Input>;
 }
+
+/** Portal form text, attachment list, covering letter and index for one reply. */
+export interface PortalPack {
+    portalForm?: string;
+    attachments?: PortalAttachment[];
+    coveringLetter?: string;
+    annexureIndex?: string;
+    limitation?: string;
+}
+
+const inr = (n: number) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
 export function escapeHtml(str: string): string {
     if (!str) return '';
@@ -201,7 +253,7 @@ export function generateDrc06Reply(
         ? `
             <div style="margin: 15px 0; padding: 12px; background: #f0fdf4; border-left: 4px solid #10b981;">
                 <strong>STATUTORY DEFENSE UNDER SECTION 16(5) & SECTION 16(6) (FINANCE (NO. 2) ACT, 2024):</strong><br/>
-                The notice alleges availment of Input Tax Credit beyond the time limits prescribed under Section 16(4). It is submitted that Parliament has enacted Section 16(5) with retrospective effect from 1st July 2017, explicitly extending the entitlement to avail ITC for financial years 2017-18, 2018-19, 2019-20, and 2020-21 up to 30th November 2021. Circular No. 211/2024-GST dated 26th June 2024 clarifies that no demand under Section 73/74 survives in respect of ITC availed within this retrospective window. Consequently, the proposed demand is ultra vires and unsustainable in law.
+                The notice alleges availment of Input Tax Credit beyond the time limits prescribed under Section 16(4). It is submitted that Parliament has enacted Section 16(5) with retrospective effect from 1st July 2017, explicitly extending the entitlement to avail ITC for financial years 2017-18, 2018-19, 2019-20, and 2020-21 up to 30th November 2021. Circular No. 237/31/2024-GST dated 26th June 2024 clarifies that no demand under Section 73/74 survives in respect of ITC availed within this retrospective window. Consequently, the proposed demand is ultra vires and unsustainable in law.
             </div>
         `
         : '';
@@ -246,7 +298,7 @@ export function generateDrc06Reply(
             <h4 style="border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; margin-top: 20px;">2. SUBMISSIONS ON STATUTORY PROVISIONS & CASE LAW</h4>
             ${sec16Clause}
             ${sec128AClause}
-            <p><strong>C. Recipient cannot be penalized for Supplier's default:</strong> As held by the Hon'ble Calcutta High Court in <em>Suncraft Energy Pvt Ltd</em> (affirmed by the Supreme Court) and the Hon'ble Madras High Court in <em>D.Y. Beathel Enterprises</em>, the recipient taxpayer cannot be denied input tax credit without first exhausting recovery proceedings against the defaulting supplier.</p>
+            <p><strong>C. Recipient cannot be penalized for Supplier's default:</strong> As held by the Hon'ble Supreme Court in <em>Assistant Commissioner of State Tax v. Suncraft Energy Pvt Ltd</em> (2023 (12) TMI 739 - SC) and the Hon'ble Madras High Court in <em>D.Y. Beathel Enterprises</em>, the recipient taxpayer cannot be denied input tax credit without first exhausting recovery proceedings against the defaulting supplier.</p>
 
             <h4 style="border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; margin-top: 20px;">3. MATHEMATICAL RECONCILIATION SUMMARY</h4>
             <table style="width: 100%; border-collapse: collapse; margin: 15px 0;">
@@ -306,7 +358,7 @@ Respected Authority,
 The Noticee submits its statement of defense against SCN in Form GST DRC-01 (Ref: ${refNo}, dated ${issueDate}):
 
 1. Preliminary Objections: Absence of suppression or fraud; Extended period under Section 74 is inapplicable.
-2. Statutory Defense: Retrospective Section 16(5) & Circular 211/2024; Section 128A waiver prayer.
+2. Statutory Defense: Retrospective Section 16(5) & Circular 237/31/2024; Section 128A waiver prayer.
 3. Total SCN Demand: ₹${Number(notice.total_demanded || reco.totalDemanded).toLocaleString('en-IN')}
 4. Reconciled by Noticee: ₹${reco.explainedAmount.toLocaleString('en-IN')}
 
@@ -361,7 +413,7 @@ const PARAM_DEFENSE_SNIPPETS: Record<string, string> = {
 
 export const NOTICE_TEMPLATE_REGISTRY: NoticeTemplateSpec[] = [
     {
-        key: 'DRC_01A_PART_B', category: 'REPLY', formName: 'FORM GST DRC-01A (Part B)', title: 'Pre-SCN Intimation Reply u/r 142(1A)', statutoryRule: 'Section 73(5)/74(5) r/w Rule 142(1A)',
+        key: 'DRC_01A_PART_B', category: 'REPLY', formName: 'FORM GST DRC-01A (Part B)', title: 'Pre-SCN Intimation Reply (Part B)', statutoryRule: 'Section 73(5)/74(5) r/w Rule 142(2A)',
         paragraphs: (c) => ({
             subject: `Submission in Part-B of Form GST DRC-01A against Intimation Ref ${c.refNo} dated ${c.issueDate} (FY ${c.fy})`,
             bodyLines: [
@@ -406,7 +458,7 @@ export const NOTICE_TEMPLATE_REGISTRY: NoticeTemplateSpec[] = [
                 'GROUNDS OF APPEAL:',
                 'Ground 1 (Natural Justice & Non-Speaking Order): Violation of Sec 75(4) & 75(6).',
                 'Ground 2 (Limitation & Improper Service u/s 169): Portal upload alone without email/physical service vitiates limitation bar.',
-                'Ground 3 (Substantive Merits & Double Proceeding Bar): Concurrent proceedings on identical issues & Circular 183/193 / Sec 16(5) eligibility ignored; 10% (or 12.5% Notif 53) pre-deposit duly paid.'
+                'Ground 3 (Substantive Merits & Double Proceeding Bar): Concurrent proceedings on identical issues & Circular 183/193 / Sec 16(5) eligibility ignored; 10% pre-deposit under S.107(6) duly paid.'
             ],
             prayer: 'Set aside the impugned order in full, waive interest/penalty, grant personal hearing, and refund excess pre-deposit/recovery.'
         })
@@ -591,11 +643,13 @@ export function listAvailableReplyTemplates() {
     return [
         { key: 'ASMT_11', category: 'REPLY' as const, formName: 'FORM GST ASMT-11', title: 'Reply to Section 61 Scrutiny Notice ASMT-10', statutoryRule: 'Section 61(2) r/w Rule 99(2)' },
         { key: 'DRC_06', category: 'REPLY' as const, formName: 'FORM GST DRC-06', title: 'Formal Reply to Show Cause Notice DRC-01', statutoryRule: 'Section 73/74/74A r/w Rule 142(4)' },
+        { key: 'RO_REPLY', category: 'REPLY' as const, formName: 'Reply to notice seeking additional information', title: 'Reply to Additional-Information Notice (rectification or audit)', statutoryRule: 'Section 73/74 & Notification 22/2024-CT' },
+        { key: 'NOTIF_22_2024_ANNEXURE_A', category: 'REPLY' as const, formName: 'Notification 22/2024-CT Annexure A', title: 'Rectification Annexure A (year-wise, S.16(5)/(6))', statutoryRule: 'Section 148 r/w Notification 22/2024-CT' },
         ...NOTICE_TEMPLATE_REGISTRY.map(({ key, category, formName, title, statutoryRule }) => ({ key, category, formName, title, statutoryRule }))
     ];
 }
 
-export function generateNoticeReply(
+function buildLetterReply(
     templateKey: string,
     notice: any,
     reco: NoticeReconciliationResult,
@@ -677,4 +731,137 @@ export function generateNoticeReply(
     ].join('\n');
 
     return { html, text, subject: content.subject, formName: spec.formName };
+}
+
+function portalCommonFor(notice: any, reco: NoticeReconciliationResult, options: LegalReplyOptions): PortalCommon {
+    return {
+        gstin: notice.client_gstin || reco?.gstin || '',
+        legalName: options.companyLegalName || notice.client_legal_name || notice.client_gstin || 'Taxpayer',
+        noticeRef: notice.reference_no || reco?.referenceNo || 'REF-NO',
+        noticeDate: notice.issue_date || 'N/A',
+        financialYear: notice.financial_year || reco?.financialYear || '',
+        signatory: options.signatoryName || 'Authorized Signatory',
+        designation: options.signatoryDesignation || 'Partner / Director / CA',
+    };
+}
+
+/**
+ * Portal pack for a reply: the form fields as the portal shows them, the
+ * "Documents uploaded" list, the covering letter and the annexure index.
+ * This is what gets filed; the long letter in generateNoticeReply is the
+ * attachment that backs it up.
+ */
+export function generatePortalPack(
+    templateKey: string,
+    notice: any,
+    reco: NoticeReconciliationResult,
+    options: LegalReplyOptions = {}
+): PortalPack {
+    const c = portalCommonFor(notice, reco, options);
+    const fys = String(c.financialYear).split(/[,;]/).map(s => s.trim()).filter(Boolean);
+    const drc03Paid = Boolean(options.drc03Paid ?? notice.drc03_paid);
+    const demanded = Number(notice.total_demanded || reco?.totalDemanded || 0);
+    // Figures are facts from the reconciliation. The reasoning is the signatory's, so it is never assumed.
+    const figures = reco
+        ? `Figures per enclosed reconciliation: demand Rs. ${inr(demanded)}; explained Rs. ${inr(reco.explainedAmount)}; unexplained Rs. ${inr(reco.unexplainedResidual ?? 0)}.`
+        : `Figures per enclosed reconciliation: reconciliation not run yet (demand Rs. ${inr(demanded)}).`;
+    const replyText = options.replyText
+        ? `${options.replyText}\n${figures}`
+        : `[REPLY REASONING TO BE ENTERED BY THE SIGNATORY BEFORE FILING]\n${figures}`;
+    const pack = (form: string, attachments: PortalAttachment[], formName: string, extra: Partial<PortalPack> = {}): PortalPack => ({
+        portalForm: form,
+        attachments,
+        coveringLetter: buildCoveringLetter(c, { formName, attachments, officer: options.officerTitle || notice.issuing_officer || 'The Proper Officer' }),
+        annexureIndex: buildAnnexureIndex(c, attachments),
+        ...extra,
+    });
+
+    switch (templateKey) {
+        case 'ASMT_11': {
+            const att = attachmentsFor('ASMT_11', { financialYears: fys, drc03Paid });
+            return pack(buildAsmt11PortalForm(c, { replyText, admitted: options.admittedRows || [], taxPeriod: c.financialYear }), att, 'FORM GST ASMT-11');
+        }
+        case 'DRC_06': {
+            const att = attachmentsFor('DRC_06', { financialYears: fys, drc03Paid, bankIncluded: options.bankIncluded });
+            return pack(buildDrc06PortalForm(c, { replyText, drc03Paid, attachments: att }), att, 'FORM GST DRC-06');
+        }
+        case 'DRC_01A_PART_B': {
+            const att = attachmentsFor('DRC_01A_PART_B', { financialYears: fys, drc03Paid });
+            const liability = options.liabilityAccepted === false
+                ? 'The liability ascertained is not acceptable. Submissions regarding the remaining liability are attached.\n'
+                : '';
+            return pack(buildDrc01aPartBForm(c, {
+                intimationId: options.intimationId || notice.intimation_id || c.noticeRef,
+                caseRef: options.caseRef || notice.case_ref || '',
+                replyText: liability + replyText,
+                drc03Paid,
+                attachments: att,
+            }), att, 'FORM GST DRC-01A (Part B)');
+        }
+        case 'DRC_01B_PART_B': {
+            const att = attachmentsFor('DRC_01B_PART_B', { financialYears: fys, drc03Paid });
+            return pack(buildDrc01bPartBForm(c, {
+                intimationId: options.intimationId || notice.intimation_id || c.noticeRef,
+                caseRef: options.caseRef || notice.case_ref || '',
+                replyText,
+                drc03Paid,
+                attachments: att,
+            }), att, 'FORM GST DRC-01B (Part B)');
+        }
+        case 'RO_REPLY': {
+            const att = attachmentsFor('RO_REPLY', { financialYears: fys, drc03Paid });
+            return pack(buildAdditionalInfoReplyForm(c, { replyText, attachments: att }), att, 'Reply to notice seeking additional information');
+        }
+        case 'APL_01': {
+            const att = attachmentsFor('APL_01', { financialYears: fys, drc03Paid });
+            const communicated = options.communicationDate || notice.communication_date || '';
+            const dl = appealDeadlines(communicated);
+            const status = options.filedOn ? appealLimitationStatus(communicated, options.filedOn) : 'UNKNOWN';
+            const limitation = dl
+                ? `Communicated ${dl.communicated}; 3-month limit ${dl.threeMonthEnd}; outer limit with condonation ${dl.outerLimit}; filing status: ${status}.`
+                : 'Date of communication not given: limitation cannot be checked. Enter it before filing.';
+            const a = options.apl01 || {};
+            const form = buildApl01Form(
+                { ...c, orderRef: c.noticeRef, orderDate: c.noticeDate, officer: options.officerTitle || notice.issuing_officer },
+                {
+                    authorisedRep: a.authorisedRep,
+                    address: a.address,
+                    communicationDate: communicated,
+                    periodOfDispute: a.periodOfDispute,
+                    briefIssue: a.briefIssue || 'NOT ENTERED',
+                    amountRows: a.amountRows || [],
+                    wishToBeHeard: a.wishToBeHeard ?? true,
+                    preDepositRef: a.preDepositRef,
+                    preDepositAmount: a.preDepositAmount,
+                }
+            ) + `\n${limitation}`;
+            return pack(form, att, 'FORM GST APL-01', { limitation });
+        }
+        default:
+            return {};
+    }
+}
+
+/**
+ * Public entry point. Returns the letter (unchanged for existing callers)
+ * plus the portal pack. RO_REPLY and NOTIF_22 use the pack directly.
+ */
+export function generateNoticeReply(
+    templateKey: string,
+    notice: any,
+    reco: NoticeReconciliationResult,
+    options: LegalReplyOptions = {}
+): { html: string; text: string; subject: string; formName: string } & PortalPack {
+    const pack = generatePortalPack(templateKey, notice, reco, options);
+    if (templateKey === 'RO_REPLY') {
+        const formText = pack.portalForm || '';
+        return { html: `<pre>${escapeHtml(formText)}</pre>`, text: formText, subject: `Reply to notice seeking additional information (Ref ${notice.reference_no || ''})`, formName: 'Reply to notice seeking additional information', ...pack };
+    }
+    if (templateKey === 'NOTIF_22_2024_ANNEXURE_A') {
+        const c = portalCommonFor(notice, reco, options);
+        const annexure = buildNotif22AnnexureA({ ...c, orderRef: c.noticeRef, orderDate: c.noticeDate }, options.rectificationRows || []);
+        return { html: `<pre>${escapeHtml(annexure)}</pre>`, text: annexure, subject: `Annexure A: Notification 22/2024-CT rectification, Order ${c.noticeRef}`, formName: 'Notification 22/2024-CT Annexure A', portalForm: annexure };
+    }
+    const letter = buildLetterReply(templateKey, notice, reco, options);
+    return { ...letter, ...pack };
 }

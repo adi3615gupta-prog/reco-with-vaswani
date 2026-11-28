@@ -418,6 +418,33 @@ export const DEFAULT_CONFIG: TallyConnectionConfig = {
 };
 
 import { getApiBase, getToken, safeApiFetch } from '@/lib/api';
+import { IS_WEB_BUILD } from '@/lib/webBuild';
+
+/** Toast text when Tally does not answer: on the website the usual cause is the missing extension. */
+export const tallyOfflineHint = (port: number): string =>
+  IS_WEB_BUILD && document.documentElement.dataset.finpulseTallyBridge !== '1'
+    ? '"FinPulse Tally Bridge" Chrome extension install karein, phir page reload karein.'
+    : `TallyPrime is not responding on port ${port}. Make sure Tally is open and set as Server.`;
+
+/** Website only: send the XML through the "FinPulse Tally Bridge" Chrome extension (tally-bridge-extension/). */
+function sendViaTallyBridge(xml: string, port: number, timeoutMs: number): Promise<string> {
+  if (document.documentElement.dataset.finpulseTallyBridge !== '1') {
+    return Promise.reject(new Error('Tally se judne ke liye "FinPulse Tally Bridge" Chrome extension install karein, phir page reload karein.'));
+  }
+  const id = `${Date.now()}-${Math.random()}`;
+  return new Promise((resolve, reject) => {
+    const onMessage = (event: MessageEvent) => {
+      const msg = event.data;
+      if (event.source !== window || !msg || msg.type !== 'FINPULSE_TALLY_RESPONSE' || msg.id !== id) return;
+      window.removeEventListener('message', onMessage);
+      if (msg.ok) resolve(msg.text);
+      else if (msg.error === 'timeout') reject(new Error(`Tally connection timed out (${Math.round(timeoutMs / 1000)}s limit). Ensure TallyPrime is open, responsive, and no dialog popups are active.`));
+      else reject(new Error(`Tally connection failed. Is TallyPrime running on port ${port}? (${msg.error})`));
+    };
+    window.addEventListener('message', onMessage);
+    window.postMessage({ type: 'FINPULSE_TALLY_REQUEST', id, xml, port, timeoutMs }, window.location.origin);
+  });
+}
 
 export async function sendTallyRequest(
   xml: string,
@@ -437,6 +464,8 @@ export async function sendTallyRequest(
       throw new Error(`Tally connection failed. Is TallyPrime running on port ${config.port}? Error: ${err}`);
     }
   }
+
+  if (IS_WEB_BUILD) return sendViaTallyBridge(xml, config.port || 9000, timeoutMs);
 
   const isDev = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env.DEV : true;
   let url = `http://${config.host || 'localhost'}:${config.port}`;
@@ -3235,6 +3264,35 @@ export interface TallyLedgerListItem {
   name: string;
   parent: string;
   closingBalance: number;
+  /** Signed opening balance from Tally memory: positive = Debit (Dr), negative = Credit (Cr) */
+  signedOpeningBalance?: number;
+  /** Signed closing balance from Tally memory: positive = Debit (Dr), negative = Credit (Cr) */
+  signedClosingBalance?: number;
+}
+
+/**
+ * Parse a Tally balance string into a signed number using standard accounting sign:
+ *   positive (+) = Debit (Dr)
+ *   negative (-) = Credit (Cr)
+ *   0            = Nil
+ *
+ * Handles both explicit Dr/Cr suffixes (e.g. "50,000.00 Dr", "50,000.00 Cr")
+ * and raw Tally XML numbers (negative = Debit, positive = Credit).
+ */
+export function parseTallySignedBalance(raw: string | undefined | null): number {
+  if (!raw) return 0;
+  const trimmed = unescapeXml(raw).trim();
+  if (!trimmed) return 0;
+  const upper = trimmed.toUpperCase();
+  const hasDr = /\bDR\b/.test(upper) || upper.endsWith('DR');
+  const hasCr = /\bCR\b/.test(upper) || upper.endsWith('CR');
+  const numericStr = trimmed.replace(/[₹,\s]/g, '').replace(/Dr|Cr/gi, '').trim();
+  const num = parseFloat(numericStr);
+  if (isNaN(num) || num === 0) return 0;
+  if (hasDr) return Math.abs(num);
+  if (hasCr) return -Math.abs(num);
+  // Raw Tally XML numeric convention: negative = Debit (+), positive = Credit (-)
+  return -num;
 }
 
 /** Fetch all ledger names from Tally for the user to search/select */
@@ -3257,7 +3315,7 @@ export async function fetchAllLedgerNames(
         <TDLMESSAGE>
           <COLLECTION NAME="AllLedgerList">
             <TYPE>Ledger</TYPE>
-            <FETCH>Name, Parent, ClosingBalance</FETCH>
+            <FETCH>Name, Parent, OpeningBalance, ClosingBalance</FETCH>
           </COLLECTION>
         </TDLMESSAGE>
       </TDL>
@@ -3277,13 +3335,164 @@ export async function fetchAllLedgerNames(
     const parentMatch = m[2].match(/<PARENT[^>]*>([^<]+)<\/PARENT>/i);
     const parent = parentMatch ? unescapeXml(parentMatch[1]).trim() : '';
 
+    const obMatch = m[2].match(/<OPENINGBALANCE[^>]*>([^<]+)<\/OPENINGBALANCE>/i);
+    const signedOpeningBalance = obMatch ? parseTallySignedBalance(obMatch[1]) : 0;
+
     const cbMatch = m[2].match(/<CLOSINGBALANCE[^>]*>([^<]+)<\/CLOSINGBALANCE>/i);
     const closingBalance = cbMatch ? safeNum(cbMatch[1]) : 0;
+    const signedClosingBalance = cbMatch ? parseTallySignedBalance(cbMatch[1]) : 0;
 
-    results.push({ name, parent, closingBalance });
+    results.push({ name, parent, closingBalance, signedOpeningBalance, signedClosingBalance });
   }
 
   return results.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export interface LedgerBalanceSummary {
+  ledgerName: string;
+  parent: string;
+  /** Signed opening balance as of fromDate: positive = Debit (Dr), negative = Credit (Cr) */
+  openingBalance: number;
+  /** Signed closing balance as of toDate: positive = Debit (Dr), negative = Credit (Cr) */
+  closingBalance: number;
+  /** Period Debit total */
+  tallyDebitTotal: number;
+  /** Period Credit total */
+  tallyCreditTotal: number;
+}
+
+interface RawLedgerBalanceRecord {
+  name: string;
+  parent: string;
+  openingBalance: number;
+  closingBalance: number;
+}
+
+function parseLedgerBalanceResponse(resp: string): Map<string, RawLedgerBalanceRecord> {
+  const map = new Map<string, RawLedgerBalanceRecord>();
+  const blockRegex = /<LEDGER([^>]*)>([\s\S]*?)<\/LEDGER>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = blockRegex.exec(resp)) !== null) {
+    const name = extractLedgerNameFromBlock(m[1], m[2]);
+    if (!name) continue;
+    const body = m[2];
+    const parentMatch = body.match(/<PARENT[^>]*>([^<]+)<\/PARENT>/i);
+    const parent = parentMatch ? unescapeXml(parentMatch[1]).trim() : '';
+
+    const obMatch = body.match(/<OPENINGBALANCE[^>]*>([^<]+)<\/OPENINGBALANCE>/i);
+    const cbMatch = body.match(/<CLOSINGBALANCE[^>]*>([^<]+)<\/CLOSINGBALANCE>/i);
+
+    const rec: RawLedgerBalanceRecord = {
+      name,
+      parent,
+      openingBalance: obMatch ? parseTallySignedBalance(obMatch[1]) : 0,
+      closingBalance: cbMatch ? parseTallySignedBalance(cbMatch[1]) : 0,
+    };
+
+    const upperKey = name.replace(/\s+/g, ' ').trim().toUpperCase();
+    map.set(upperKey, rec);
+  }
+  return map;
+}
+
+/**
+ * Fetch exact period Closing Balance (as of toDate) and derive exact period Opening Balance
+ * (as of fromDate) for the requested ledgers using ONE sequential, crash-safe Tally query.
+ *
+ * Why a single sequential query without SVFROMDATE / DebitTotals / FILTER:
+ *  - Firing concurrent XML requests (Promise.all) or evaluating DebitTotals/CreditTotals +
+ *    pre-BooksFrom dates inside a Ledger collection can crash TallyPrime's XML server.
+ *  - Querying Ledger ClosingBalance as of SVTODATE (same safe pattern as AuditModule) returns
+ *    Tally's exact Closing Balance as of toDate.
+ *  - Subtracting net period vouchers (periodDebit - periodCredit) yields the exact Opening Balance
+ *    as of fromDate for full-year, multi-year, and mid-year periods alike.
+ */
+export async function fetchLedgerBalances(
+  ledgerNames: string[],
+  _fromDate: string,
+  toDate: string,
+  config: TallyConnectionConfig = DEFAULT_CONFIG,
+  periodEntries?: LedgerVoucherEntry[]
+): Promise<Map<string, LedgerBalanceSummary>> {
+  const result = new Map<string, LedgerBalanceSummary>();
+  if (!ledgerNames || ledgerNames.length === 0) return result;
+
+  const to = formatToTallyDate(toDate);
+
+  const xml = `<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>LedgerBalancesAsOfDate</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        ${to ? `<SVTODATE>${to}</SVTODATE>` : ''}
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="LedgerBalancesAsOfDate">
+            <TYPE>Ledger</TYPE>
+            <FETCH>Name, Parent, OpeningBalance, ClosingBalance</FETCH>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>`;
+
+  const resp = await sendTallyRequest(xml, config, 30000);
+  const balMap = parseLedgerBalanceResponse(resp);
+
+  // Aggregate period Debit & Credit from fetched vouchers per ledger
+  const voucherTotals = new Map<string, { debit: number; credit: number }>();
+  if (periodEntries && periodEntries.length > 0) {
+    for (const e of periodEntries) {
+      const k = e.ledgerName.replace(/\s+/g, ' ').trim().toUpperCase();
+      const curr = voucherTotals.get(k) || { debit: 0, credit: 0 };
+      curr.debit += e.debit || 0;
+      curr.credit += e.credit || 0;
+      voucherTotals.set(k, curr);
+    }
+  }
+
+  for (const requestedName of ledgerNames) {
+    const normKey = requestedName.replace(/\s+/g, ' ').trim().toUpperCase();
+    const rec = balMap.get(normKey);
+    const vTot = voucherTotals.get(normKey) || { debit: 0, credit: 0 };
+
+    if (!rec) {
+      result.set(requestedName, {
+        ledgerName: requestedName,
+        parent: '',
+        openingBalance: 0,
+        closingBalance: vTot.debit - vTot.credit,
+        tallyDebitTotal: vTot.debit,
+        tallyCreditTotal: vTot.credit,
+      });
+      continue;
+    }
+
+    const closingBalance = rec.closingBalance;
+    const netChange = vTot.debit - vTot.credit;
+    const openingBalance = periodEntries
+      ? Math.round((closingBalance - netChange) * 100) / 100
+      : rec.openingBalance;
+
+    result.set(requestedName, {
+      ledgerName: requestedName,
+      parent: rec.parent,
+      openingBalance,
+      closingBalance,
+      tallyDebitTotal: vTot.debit,
+      tallyCreditTotal: vTot.credit,
+    });
+  }
+
+  return result;
 }
 
 export interface LedgerVoucherEntry {

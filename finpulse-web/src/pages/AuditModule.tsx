@@ -8,6 +8,7 @@ import {
   Zap, Lock, Calculator, Save, History, X
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { cardReveal } from '@/components/ui/blur-fade';
 import { toast } from 'sonner';
 import { safeApiFetch } from '@/lib/api';
 import * as XLSX from 'xlsx-js-style';
@@ -56,9 +57,10 @@ import MonthlyAuditSuite from './MonthlyAuditSuite';
 
 interface AuditModuleProps {
   onBack: () => void;
+  onOpenRoute?: (route: 'depreciation' | 'clause44') => void;
 }
 
-export default function AuditModule({ onBack }: AuditModuleProps) {
+export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
   // --- Tally Connection State ---
   const [tallyPort, setTallyPort] = useState(9000);
   // Phase 40: Scoped Tally Session Unmount Teardown
@@ -79,6 +81,19 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
   // --- View tabs ---
   const [activeTab, setActiveTab] = useState<'debtors' | 'creditors' | 'insights'>('debtors');
   const [selectedSubModule, setSelectedSubModule] = useState<'menu' | 'debtors-creditors' | 'cash-auditor' | 'analytical-procedures' | 'forensic-audit' | 'depreciation-auditor' | 'direct-expenses' | 'audit-sampling' | 'creditor-finalisation' | 'monthly-audit'>('menu');
+  // Bottom dock opens a workbench module: honour a pending request (mount) and live requests (event)
+  useEffect(() => {
+    const open = (key: string) => {
+      if (key === 'debtors-creditors') setActiveTab('debtors');
+      if (key === 'analytical-procedures') setAnalyticalTab('mom');
+      setSelectedSubModule(key as typeof selectedSubModule);
+    };
+    const pending = (window as any).__auditPendingModule as string | undefined;
+    if (pending) { (window as any).__auditPendingModule = undefined; open(pending); }
+    const onEvent = (e: Event) => open((e as CustomEvent<string>).detail);
+    window.addEventListener('audit-open-module', onEvent);
+    return () => window.removeEventListener('audit-open-module', onEvent);
+  }, []);
   const [cashTab, setCashTab] = useState<'All' | 'Disallowed Payments' | 'Loan Violations' | 'Negative Balance'>('All');
 
   // --- Creditor & Debtor Finalisation Scrutiny states ---
@@ -605,10 +620,6 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
     return exceptions;
   }, [allLedgersData, debtors, creditors]);
 
-  // --- Load Demo Data on Mount ---
-  useEffect(() => {
-    loadDemo();
-  }, []);
 
   const loadCashDemo = () => {
     const mockCashAcc: AuditParty = {
@@ -973,7 +984,8 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
         break;
       }
     }
-    if (!hasCash) {
+    // Data loads only on Sync, so open the screen even before any sync; warn only when synced data has no cash
+    if (!hasCash && vouchersMap.size > 0) {
       toast.error("No cash transactions found to audit.");
       return;
     }
@@ -1000,6 +1012,37 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
       toast.error("Failed to run Tally Finalisation Scrutiny", { description: err.message || String(err) });
     } finally {
       setIsScrutinyLoading(false);
+    }
+  };
+
+  // --- Debtors & Creditors: explicit Save to SQLite (sync is click-only) ---
+  const [isSavingDebtors, setIsSavingDebtors] = useState(false);
+  const handleSaveDebtorsSnapshot = async () => {
+    setIsSavingDebtors(true);
+    try {
+      const clientGstin = localStorage.getItem('last_active_gstin') || localStorage.getItem('monthly_audit_selected_client') || 'DEFAULT_CLIENT';
+      const res = await safeApiFetch('/api/audit-storage/debtors/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_gstin: clientGstin,
+          fy: getAuditFy(),
+          company_name: companyName,
+          debtors,
+          creditors,
+          metadata: { fromDate, evaluationDate }
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success('Debtors & creditors saved to database');
+      } else {
+        toast.error(`Save failed: ${data.error || 'Server error'}`);
+      }
+    } catch (err: any) {
+      toast.error(`Save error: ${err.message || 'Network unavailable'}`);
+    } finally {
+      setIsSavingDebtors(false);
     }
   };
 
@@ -1767,8 +1810,8 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
 
   if (selectedSubModule === 'menu') {
     return (
-      <div className="min-h-screen w-full bg-slate-50/40 text-slate-900 p-2 sm:p-4 font-sans">
-        <div className="max-w-4xl mx-auto space-y-6">
+      <div className="min-h-screen w-full bg-slate-50 text-slate-900 p-4 sm:p-6 lg:p-8 font-sans">
+        <div className="w-full space-y-6">
 
           {/* ─── TOP ELEVATED HEADER BAR (Suite 05 · Live) ─── */}
           <header className="mb-3 bg-white/95 backdrop-blur-xl shadow-xs rounded-2xl px-5 py-2.5 flex flex-wrap items-center justify-between gap-4 border border-slate-200/80">
@@ -1805,343 +1848,39 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
             </div>
           </header>
 
-          {/* Symmetrical cards grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-6">
-            {/* Card: Suite 08 Monthly Audit Working Paper & Verification Suite */}
-            <div
-              onClick={() => setSelectedSubModule('monthly-audit')}
-              className="bg-white border border-slate-200/80 hover:border-indigo-400 hover:shadow-md rounded-2xl p-6 cursor-pointer group flex flex-col justify-between min-h-[260px] hover:bg-white/80 shadow-2xl transition-all relative overflow-hidden"
-            >
-              <div className="absolute top-0 right-0 w-32 h-32 bg-violet-500/10 rounded-full blur-2xl pointer-events-none"></div>
-              <div>
-                <div className="flex justify-between items-start mb-4">
-                  <div className="w-12 h-12 bg-violet-500/20 border border-violet-500/30 text-violet-300 rounded-xl flex items-center justify-center transition-transform group-hover:scale-110 duration-300 shadow-lg shadow-violet-950">
-                    <FileSpreadsheet className="w-6 h-6" />
+          {/* Module cards: compact, tap or Enter to open */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {[
+              { key: 'debtors', title: 'Debtors and creditors', desc: 'FIFO ageing, advances, dormant balances, GSTIN gaps', icon: ShieldAlert, tile: 'bg-sky-50 text-sky-600', open: () => { setSelectedSubModule('debtors-creditors'); setActiveTab('debtors'); } },
+              { key: 'cash', title: 'Cash transactions', desc: 'Sec 40A(3) and 269SS/T limits, daily cash balance', icon: Layers, tile: 'bg-emerald-50 text-emerald-600', open: handleLaunchCashAuditor },
+              { key: 'sa520', title: 'Analytical procedures', desc: 'SA 520 month-on-month, ratios, ledger checks', icon: Activity, tile: 'bg-purple-50 text-purple-600', open: () => { setSelectedSubModule('analytical-procedures'); setAnalyticalTab('mom'); } },
+              { key: 'forensic', title: 'Forensic toolkit', desc: "Numbering gaps, Benford's Law, journal anomalies", icon: Zap, tile: 'bg-rose-50 text-rose-600', locked: !isForensicAuthorized, open: () => { if (!isForensicAuthorized) { toast.error('Access Denied', { description: 'This module has been disabled by the Administrator.' }); return; } handleLaunchForensicAuditor(); } },
+              { key: 'fixed', title: 'Fixed assets', desc: 'Schedule II vs Sec 32 rates, 180-day rule, DTA/DTL', icon: Calculator, tile: 'bg-orange-50 text-orange-600', open: () => setSelectedSubModule('depreciation-auditor') },
+              { key: 'expenses', title: 'Direct expenses', desc: 'Bypassed creditors, 40A(3) disallowance, Excel report', icon: FileText, tile: 'bg-cyan-50 text-cyan-700', open: () => setSelectedSubModule('direct-expenses') },
+              { key: 'sampling', title: 'SA 530 sampling', desc: 'High-value, random, systematic and stratified samples', icon: Layers, tile: 'bg-indigo-50 text-indigo-600', open: () => setSelectedSubModule('audit-sampling') },
+              { key: 'depreciation', title: 'Dual depreciation engine', desc: 'Companies Act Schedule II and Income Tax Sec 32 depreciation', icon: Calculator, tile: 'bg-rose-50 text-rose-600', open: () => onOpenRoute?.('depreciation') },
+              { key: 'clause44', title: 'Tax audit, Clause 44', desc: 'Split expenses into GST and non-GST buckets for Form 3CD', icon: FileText, tile: 'bg-emerald-50 text-emerald-700', open: () => onOpenRoute?.('clause44') },
+            ].map((c, idx) => {
+              const Icon = c.icon;
+              return (
+                <motion.button {...cardReveal(idx)}
+                  key={c.key}
+                  type="button"
+                  onClick={c.open}
+                  aria-disabled={c.locked || undefined}
+                  className="relative text-left bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm rounded-xl p-3 flex flex-col gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 aria-disabled:opacity-60 aria-disabled:cursor-not-allowed"
+                >
+                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${c.tile}`}>
+                    <Icon className="w-4 h-4" aria-hidden="true" />
                   </div>
-                  <span className="text-[9px] font-black bg-violet-500/20 text-violet-300 border border-violet-500/30 px-2 py-0.5 rounded uppercase tracking-wider animate-pulse">Suite 08 · Standardized Firm Format</span>
-                </div>
-                <h3 className="text-lg font-bold text-slate-900 group-hover:text-violet-300 transition-colors flex items-center gap-2">
-                  Monthly Audit Working Paper &amp; Verification Suite
-                </h3>
-                <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                  Modeled on CA firm format (Monthly Audit Format.docx) &amp; Work Pending List. Features Maker-Checker 4-eye sign-off, live Tally Port 9000 &amp; GST auto-population, 8-sheet Zero-Merge Excel export, and direct folder auto-save.
-                </p>
-                <div className="mt-4 space-y-1.5">
-                  <div className="text-[10px] text-slate-700 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-violet-400" /> 5 Core Sections &amp; 8 Standard Verification Areas
+                  <div>
+                    <p className="text-sm font-medium text-slate-900 leading-snug">{c.title}</p>
+                    <p className="text-xs text-slate-500 leading-relaxed mt-0.5">{c.desc}</p>
                   </div>
-                  <div className="text-[10px] text-slate-700 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-violet-400" /> Maker-Checker Review Stepper (Draft &rarr; Approved &rarr; Released)
-                  </div>
-                  <div className="text-[10px] text-slate-700 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-violet-400" /> Strict Zero-Merge 8-Sheet Analytical Excel Export
-                  </div>
-                </div>
-              </div>
-              <button className="w-full mt-6 py-2 px-4 bg-violet-600 hover:bg-violet-500 text-slate-900 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1 shadow-lg shadow-violet-900/40">
-                Launch Monthly Audit Suite <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            {/* Card 0: Creditor & Debtor Finalisation Scrutiny (Live Tally) */}
-            <div
-              onClick={() => setSelectedSubModule('creditor-finalisation')}
-              className="bg-gradient-to-br from-indigo-950/40 via-slate-900/60 to-slate-900/40 border border-indigo-500/30 hover:border-indigo-400/50 rounded-2xl p-6 cursor-pointer group flex flex-col justify-between min-h-[260px] hover:bg-white/80 shadow-2xl transition-all relative overflow-hidden"
-            >
-              <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 rounded-full blur-2xl pointer-events-none"></div>
-              <div>
-                <div className="flex justify-between items-start mb-4">
-                  <div className="w-12 h-12 bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 rounded-xl flex items-center justify-center transition-transform group-hover:scale-110 duration-300 shadow-lg shadow-indigo-950">
-                    <FileSpreadsheet className="w-6 h-6" />
-                  </div>
-                  <span className="text-[9px] font-black bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded uppercase tracking-wider animate-pulse">Live Tally Engine</span>
-                </div>
-                <h3 className="text-lg font-bold text-slate-900 group-hover:text-indigo-300 transition-colors flex items-center gap-2">
-                  Creditor &amp; Debtor Finalisation Scrutiny
-                </h3>
-                <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                  Scans live Tally vouchers against 12 CA Finalisation Rules (Modeled after Queries for Finalisation). Detects Sec 40A(3) cash risk, 194C(6) Transporter declarations, 194Q TDS, 194I(a) hire charges, duplicate bills &amp; advance shortfalls.
-                </p>
-                <div className="mt-4 space-y-1.5">
-                  <div className="text-[10px] text-slate-700 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-indigo-400" /> Direct Tally XML Port 9000 Integration
-                  </div>
-                  <div className="text-[10px] text-slate-700 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-indigo-400" /> 12 CA Finalisation Scrutiny Rules
-                  </div>
-                  <div className="text-[10px] text-slate-700 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-indigo-400" /> Export Excel matching Queries for Finalisation 1.xlsx
-                  </div>
-                </div>
-              </div>
-              <button className="w-full mt-6 py-2 px-4 bg-indigo-600 hover:bg-indigo-500 text-slate-900 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1 shadow-lg shadow-indigo-900/40">
-                Launch Finalisation Scrutiny <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-            {/* Card 1: Debtors and Creditors Audit */}
-            <div
-              onClick={() => { setSelectedSubModule('debtors-creditors'); setActiveTab('debtors'); }}
-              className="bg-white border border-slate-200 hover:border-indigo-500/30 rounded-2xl p-6 cursor-pointer group flex flex-col justify-between min-h-[260px] hover:bg-white shadow-xl transition-all"
-            >
-              <div>
-                <div className="flex justify-between items-start mb-4">
-                  <div className="w-12 h-12 bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 rounded-xl flex items-center justify-center transition-transform group-hover:scale-110 duration-300">
-                    <ShieldAlert className="w-6 h-6" />
-                  </div>
-                  <span className="text-[9px] font-black bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 px-2 py-0.5 rounded uppercase tracking-wider">Active</span>
-                </div>
-                <h3 className="text-lg font-bold text-slate-900 group-hover:text-indigo-400 transition-colors">Debtors &amp; Creditors Ledger Auditor</h3>
-                <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                  FIFO Ageing logs, unbilled advances checking, dormant balance movement audits, missing GSTIN compliance logs, and export of 7-sheet styled audits.
-                </p>
-                <div className="mt-4 space-y-1.5">
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Chronological FIFO Ageing
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Anomalies &amp; Exception dashboard
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Double observations sheets export
-                  </div>
-                </div>
-              </div>
-              <button className="w-full mt-6 py-2 px-4 bg-indigo-600 hover:bg-indigo-500 text-slate-900 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1">
-                Launch Audit Scanner <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            {/* Card 2: Cash Transaction Auditor */}
-            <div
-              onClick={handleLaunchCashAuditor}
-              className="bg-white border border-slate-200 hover:border-emerald-500/30 rounded-2xl p-6 cursor-pointer group flex flex-col justify-between min-h-[260px] hover:bg-white shadow-xl transition-all"
-            >
-              <div>
-                <div className="flex justify-between items-start mb-4">
-                  <div className="w-12 h-12 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-xl flex items-center justify-center transition-transform group-hover:scale-110 duration-300">
-                    <Layers className="w-6 h-6" />
-                  </div>
-                  <span className="text-[9px] font-black bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded uppercase tracking-wider">Active</span>
-                </div>
-                <h3 className="text-lg font-bold text-slate-900 group-hover:text-emerald-400 transition-colors">Cash Transaction Auditor</h3>
-                <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                  Compliance scanning for disallowed cash payments (Sec 40A(3)), cash loan acceptances and repayments (Sec 269SS/T), and negative cash balance tracking.
-                </p>
-                <div className="mt-4 space-y-1.5">
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Sec 40A(3) ₹10k Daily Limit Check
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Sec 269SS/T ₹20k Loan Auditor
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Chronological Daily Balance Tracer
-                  </div>
-                </div>
-              </div>
-              <button className="w-full mt-6 py-2 px-4 bg-emerald-600 hover:bg-emerald-500 text-slate-900 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1">
-                Launch Cash Auditor <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            {/* Card 3: Advanced Analytical Procedures (SA 520) */}
-            <div
-              onClick={() => { setSelectedSubModule('analytical-procedures'); setAnalyticalTab('mom'); }}
-              className="bg-white border border-slate-200 hover:border-purple-500/30 rounded-2xl p-6 cursor-pointer group flex flex-col justify-between min-h-[260px] hover:bg-white shadow-xl transition-all"
-            >
-              <div>
-                <div className="flex justify-between items-start mb-4">
-                  <div className="w-12 h-12 bg-purple-500/10 border border-purple-500/20 text-purple-400 rounded-xl flex items-center justify-center transition-transform group-hover:scale-110 duration-300">
-                    <Activity className="w-6 h-6" />
-                  </div>
-                  <span className="text-[9px] font-black bg-purple-500/10 text-purple-400 border border-purple-500/20 px-2 py-0.5 rounded uppercase tracking-wider">SA 520</span>
-                </div>
-                <h3 className="text-lg font-bold text-slate-900 group-hover:text-purple-400 transition-colors">Advanced Analytical Procedures</h3>
-                <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                  High-level comparative analysis to identify risks. Compare key P&L fluctuations month-on-month, calculate financial ratio comparatives, and perform natural-balance ledger scrutiny.
-                </p>
-                <div className="mt-4 space-y-1.5">
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> MoM Fluctuation analysis
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Financial Ratio Comparatives
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Natural Balance Ledger Scrutiny
-                  </div>
-                </div>
-              </div>
-              <button className="w-full mt-6 py-2 px-4 bg-purple-600 hover:bg-purple-500 text-slate-900 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1">
-                Launch SA 520 Scanner <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            {/* Card 4: Data Integrity & Forensic Audit */}
-            <div
-              onClick={() => {
-                if (!isForensicAuthorized) {
-                  toast.error("Access Denied", { description: "This module has been disabled by the Administrator." });
-                  return;
-                }
-                handleLaunchForensicAuditor();
-              }}
-              className={`bg-white border border-slate-200 rounded-2xl p-6 cursor-pointer group flex flex-col justify-between min-h-[260px] shadow-xl transition-all relative ${
-                isForensicAuthorized ? 'hover:border-rose-500/30 hover:bg-white' : 'opacity-60 cursor-not-allowed hover:border-slate-200'
-              }`}
-            >
-              {!isForensicAuthorized && (
-                <div className="absolute top-4 right-4 bg-slate-50/80 border border-slate-200 p-1.5 rounded-lg text-rose-500 shadow-md">
-                  <Lock className="w-3.5 h-3.5" />
-                </div>
-              )}
-              <div>
-                <div className="flex justify-between items-start mb-4">
-                  <div className={`w-12 h-12 rounded-xl flex items-center justify-center transition-transform ${
-                    isForensicAuthorized ? 'bg-rose-500/10 border border-rose-500/20 text-rose-400 group-hover:scale-110 duration-300' : 'bg-slate-800 text-slate-500'
-                  }`}>
-                    <Zap className="w-6 h-6" />
-                  </div>
-                  <span className={`text-[9px] font-black border px-2 py-0.5 rounded uppercase tracking-wider ${
-                    isForensicAuthorized ? 'bg-rose-500/10 text-rose-400 border-rose-500/20' : 'bg-slate-850 text-slate-500 border-slate-200'
-                  }`}>
-                    Forensic
-                  </span>
-                </div>
-                <h3 className={`text-lg font-bold transition-colors ${
-                  isForensicAuthorized ? 'text-slate-900 group-hover:text-rose-400' : 'text-slate-600'
-                }`}>
-                  Data Integrity &amp; Forensic Audit
-                </h3>
-                <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                  Detect potential fraud, errors, or data manipulation. Scan for voucher numbering gaps, apply Benford's Law to find unusual patterns, and analyze journal entries for anomalies.
-                </p>
-                <div className="mt-4 space-y-1.5">
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Gap Detection in Voucher Numbering
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Benford's Law Statistical Analysis
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Journal Entry Anomaly Scanner
-                  </div>
-                </div>
-              </div>
-              <button
-                disabled={!isForensicAuthorized}
-                className={`w-full mt-6 py-2 px-4 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1 ${
-                  isForensicAuthorized ? 'bg-rose-600 hover:bg-rose-500 text-slate-900 cursor-pointer' : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-200/30'
-                }`}
-              >
-                {isForensicAuthorized ? (
-                  <>Launch Forensic Toolkit <ArrowRight className="w-3 h-3" /></>
-                ) : (
-                  <>Module Disabled</>
-                )}
-              </button>
-            </div>
-
-
-            {/* Card 4: Fixed Assets Depreciation Auditor */}
-            <div
-              onClick={() => setSelectedSubModule('depreciation-auditor')}
-              className="bg-white border border-slate-200 hover:border-rose-500/30 hover:bg-white rounded-2xl p-6 cursor-pointer group flex flex-col justify-between min-h-[260px] shadow-xl transition-all"
-            >
-              <div>
-                <div className="flex justify-between items-start mb-4">
-                  <div className="w-12 h-12 bg-rose-500/10 border border-rose-500/20 text-rose-400 rounded-xl flex items-center justify-center transition-transform group-hover:scale-110 duration-300">
-                    <Calculator className="w-6 h-6" />
-                  </div>
-                  <span className="text-[9px] font-black bg-rose-500/10 text-rose-400 border border-rose-500/20 px-2 py-0.5 rounded uppercase tracking-wider">Active</span>
-                </div>
-                <h3 className="text-lg font-bold text-slate-900 group-hover:text-rose-400 transition-colors">Fixed Asset Depreciation Auditor</h3>
-                <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                  Companies Act Schedule II &amp; Income Tax Section 32 dual depreciation schedules. Fully integrated with Tally asset registers.
-                </p>
-                <div className="mt-4 space-y-1.5">
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Companies Act vs Income Tax Rates
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> 180-Day Rule compliance tracker
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Deferral Tax Asset (DTA/DTL) estimator
-                  </div>
-                </div>
-              </div>
-              <button className="w-full mt-6 py-2 px-4 bg-rose-600 hover:bg-rose-500 text-slate-900 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1">
-                Launch Depreciation Planner <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            {/* Card 6: Direct Expense Payment Auditor */}
-            <div
-              onClick={() => setSelectedSubModule('direct-expenses')}
-              className="bg-white border border-slate-200 hover:border-cyan-500/30 hover:bg-white rounded-2xl p-6 cursor-pointer group flex flex-col justify-between min-h-[260px] shadow-xl transition-all"
-            >
-              <div>
-                <div className="flex justify-between items-start mb-4">
-                  <div className="w-12 h-12 bg-cyan-500/10 border border-cyan-500/20 text-blue-700 font-bold rounded-xl flex items-center justify-center transition-transform group-hover:scale-110 duration-300">
-                    <FileText className="w-6 h-6" />
-                  </div>
-                  <span className="text-[9px] font-black bg-cyan-500/10 text-blue-700 font-bold border border-cyan-500/20 px-2 py-0.5 rounded uppercase tracking-wider">Active</span>
-                </div>
-                <h3 className="text-lg font-bold text-slate-900 group-hover:text-blue-700 font-bold transition-colors">Direct Expense Payment Auditor</h3>
-                <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                  Scrutinize Direct/Indirect expenses paid directly via Bank/Cash without creating vendor creditor ledgers. Flag control bypasses, TDS audit gaps, and cash limits (Sec 40A(3)).
-                </p>
-                <div className="mt-4 space-y-1.5">
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Bypassed Creditors detection
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Section 40A(3) cash disallowance check
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Direct-to-Excel audit report
-                  </div>
-                </div>
-              </div>
-              <button className="w-full mt-6 py-2 px-4 bg-cyan-600 hover:bg-cyan-500 text-slate-900 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1">
-                Launch Expense Auditor <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            {/* Card 7: SA 530 Audit Sampling Hub */}
-            <div
-              onClick={() => setSelectedSubModule('audit-sampling')}
-              className="bg-white border border-slate-200 hover:border-indigo-500/30 hover:bg-white rounded-2xl p-6 cursor-pointer group flex flex-col justify-between min-h-[260px] shadow-xl transition-all"
-            >
-              <div>
-                <div className="flex justify-between items-start mb-4">
-                  <div className="w-12 h-12 bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 rounded-xl flex items-center justify-center transition-transform group-hover:scale-110 duration-300">
-                    <Layers className="w-6 h-6" />
-                  </div>
-                  <span className="text-[9px] font-black bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 px-2 py-0.5 rounded uppercase tracking-wider">SA 530</span>
-                </div>
-                <h3 className="text-lg font-bold text-slate-900 group-hover:text-indigo-400 transition-colors">SA 530 Audit Sampling Hub</h3>
-                <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                  Generate representative voucher samples using High-Value, Random, Systematic, or Stratified methods. Complete verification logs and compile compliant audit working papers.
-                </p>
-                <div className="mt-4 space-y-1.5">
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Statistical &amp; Judgemental methods
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Auto-saved review working papers
-                  </div>
-                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-emerald-400" /> Compliant Excel reports
-                  </div>
-                </div>
-              </div>
-              <button className="w-full mt-6 py-2 px-4 bg-indigo-600 hover:bg-indigo-500 text-slate-900 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1">
-                Launch Sampling Hub <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-
+                  {c.locked && <Lock className="absolute top-3 right-3 w-3.5 h-3.5 text-rose-500" aria-label="Disabled" />}
+                </motion.button>
+              );
+            })}
           </div>
         </div>
       </div>
@@ -2254,164 +1993,121 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
       <div className="min-h-screen w-full bg-slate-50/40 text-slate-900 p-4 sm:p-8 font-sans">
         <div className="max-w-7xl mx-auto space-y-6">
 
-          {/* Header */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-            <div className="flex items-center gap-4">
+          {/* Header: back, title, and actions on the right */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
               <button
                 onClick={() => setSelectedSubModule('menu')}
-                className="w-10 h-10 bg-slate-800/80 border border-slate-200 rounded-xl flex items-center justify-center hover:bg-slate-700 hover:text-slate-900 transition-all text-slate-600"
+                aria-label="Back"
+                className="w-9 h-9 bg-white border border-slate-200 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-50 transition-colors"
               >
-                <ArrowLeft className="w-5 h-5" />
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               </button>
               <div>
-                <h1 className="text-3xl font-black tracking-tight">
-                  <span className="bg-gradient-to-r from-purple-400 to-indigo-400 bg-clip-text text-transparent">
-                    Advanced Analytical Procedures (SA 520)
-                  </span>
-                </h1>
-                <p className="text-xs text-slate-600 mt-1 flex items-center gap-2">
-                  <span>Substantive Analytical Audit &amp; High-Level Fluctuation Scans</span>
-                  <span className="px-2 py-0.5 rounded bg-purple-500/10 border border-purple-500/20 text-purple-400 text-[9px] font-bold uppercase tracking-wider animate-pulse">
-                    Standard SA 520
-                  </span>
-                  {isDemoData ? (
-                    <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-400 text-[9px] font-bold uppercase tracking-wider">
-                      Simulation Mode
-                    </span>
-                  ) : allLedgersData.size > 0 ? (
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[9px] font-bold uppercase tracking-wider">
-                      Tally Live Synced
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 rounded bg-blue-500/10 border border-blue-500/20 text-blue-400 text-[9px] font-bold uppercase tracking-wider">
-                      Excel Imported
-                    </span>
-                  )}
-                </p>
-                <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
-                  <span className="px-3 py-1 bg-purple-500/10 border border-purple-500/20 text-purple-300 rounded-lg font-mono">
-                    Current Period (CY): <strong className="text-slate-900 font-bold">{cyFyLabel}</strong> ({fromDate} to {evaluationDate})
-                  </span>
-                  <span className="px-3 py-1 bg-slate-800/80 border border-slate-200 text-slate-700 rounded-lg font-mono">
-                    Prior Period (PY): <strong className="text-slate-900 font-bold">{pyFyLabel}</strong> (1 Year Prior Comparison)
-                  </span>
-                </div>
+                <h1 className="text-lg font-semibold text-slate-900">Analytical procedures (SA 520)</h1>
+                <p className="text-xs text-slate-500">{companyName} · CY {getAuditFy()} vs PY {pyFyLabel}</p>
               </div>
             </div>
-
-            <div className="flex items-center gap-3 self-start md:self-end">
+            <div className="flex flex-wrap items-center gap-2">
+              {isDemoData && (
+                <span className="text-[11px] bg-amber-50 border border-amber-200 text-amber-700 px-2.5 py-1 rounded-full font-medium">Demo data</span>
+              )}
+              <button
+                onClick={connectToTally}
+                disabled={connectionStatus === 'connecting'}
+                className="h-9 px-3 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-lg flex items-center gap-1.5 border border-slate-300 disabled:opacity-40 transition-colors"
+              >
+                {connectionStatus === 'connecting' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Wifi className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />}
+                {connectionStatus === 'connected' ? companyName : (connectionStatus === 'connecting' ? 'Connecting...' : 'Connect to Tally')}
+              </button>
+              <button
+                onClick={handleFetchTallyData}
+                disabled={connectionStatus !== 'connected' || isFetching}
+                className="h-9 px-3 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded-lg flex items-center gap-1.5 disabled:opacity-40 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
+                {isFetching ? 'Syncing...' : 'Sync'}
+              </button>
               <button
                 onClick={handleExportSa520}
-                className="px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-700 hover:from-purple-500 hover:to-indigo-650 text-slate-900 text-sm font-semibold rounded-lg flex items-center gap-2 shadow-lg transition-all border border-purple-500/20"
+                className="h-9 px-3 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-lg flex items-center gap-1.5 border border-slate-300 transition-colors"
               >
-                <Download className="w-4 h-4" />
-                Export Analytical Papers
+                <Download className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+                Export
               </button>
             </div>
           </div>
 
-          {/* Tally Integration & Configuration Panel */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
-            {/* Tally Connection Controls */}
-            <div className="lg:col-span-2 bg-white backdrop-blur-xl border border-slate-200/80 rounded-2xl p-6 shadow-xl flex flex-col justify-between">
-              <div>
-                <div className="flex items-center gap-3 mb-4">
-                  <div className="w-8 h-8 bg-purple-500/10 border border-purple-500/20 rounded-lg flex items-center justify-center">
-                    <Server className="w-4 h-4 text-purple-400" />
-                  </div>
-                  <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Tally ERP 9 / Prime Live Connector</h2>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
-                  <div>
-                    <label className="text-[10px] text-slate-600 font-bold uppercase tracking-wider mb-1.5 block">Tally Server Port</label>
-                    <input
-                      type="number"
-                      value={tallyPort}
-                      onChange={(e) => setTallyPort(Number(e.target.value))}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-purple-500/50 transition-all font-mono"
-                    />
-                  </div>
-                  <div>
-                    <button
-                      onClick={connectToTally}
-                      disabled={connectionStatus === 'connecting'}
-                      className="w-full h-[32px] px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-900 text-xs font-semibold rounded-lg border border-slate-200 transition-all flex items-center justify-center gap-2"
-                    >
-                      {connectionStatus === 'connecting' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : (connectionStatus === 'connected' ? <Wifi className="w-3.5 h-3.5 text-emerald-400" /> : <WifiOff className="w-3.5 h-3.5 text-rose-600 font-bold" />)}
-                      {connectionStatus === 'connected' ? 'Connected' : 'Test Link'}
-                    </button>
-                  </div>
-                  <div>
-                    <button
-                      onClick={handleFetchTallyData}
-                      disabled={connectionStatus !== 'connected' || isFetching}
-                      className="w-full h-[32px] px-4 bg-purple-600 hover:bg-purple-500 disabled:bg-slate-800/80 disabled:text-slate-550 text-slate-900 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-2 shadow-lg shadow-purple-650/15"
-                    >
-                      {isFetching ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Sync Tally Database'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {connectionStatus === 'connected' && (
-                <div className="mt-4 flex items-center gap-2 bg-emerald-500/5 border border-emerald-500/10 text-emerald-400 px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wide">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Active Tally Entity: {companyName}
-                </div>
-              )}
-            </div>
-
-            {/* Audit Parameters Controls */}
-            <div className="bg-white backdrop-blur-xl border border-slate-200/80 rounded-2xl p-6 shadow-xl space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 bg-indigo-500/10 border border-indigo-500/20 rounded-lg flex items-center justify-center">
-                  <Clock className="w-4 h-4 text-indigo-400" />
-                </div>
-                <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Audit Schedule Settings</h2>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] text-slate-600 font-bold uppercase tracking-wider mb-1 block">Books From</label>
-                  <input
-                    type="date"
-                    value={fromDate}
-                    onChange={(e) => setFromDate(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-900 outline-none focus:border-purple-500/50 [color-scheme:dark]"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-slate-600 font-bold uppercase tracking-wider mb-1 block">Audit Cut-Off</label>
-                  <input
-                    type="date"
-                    value={evaluationDate}
-                    onChange={(e) => setEvaluationDate(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-900 outline-none focus:border-purple-500/50 [color-scheme:dark]"
-                  />
-                </div>
-              </div>
-            </div>
+          {/* Period and threshold controls */}
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+            <label className="flex items-center gap-1.5">
+              From
+              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
+            </label>
+            <label className="flex items-center gap-1.5">
+              To
+              <input type="date" value={evaluationDate} onChange={(e) => setEvaluationDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
+            </label>
+            <label className="flex items-center gap-1.5">
+              Flag variance above
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={varianceThreshold}
+                onChange={(e) => setVarianceThreshold(Number(e.target.value))}
+                className="h-8 w-20 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500"
+              />
+              %
+            </label>
           </div>
 
-          {/* Sub-tabs menu */}
-          <div className="flex border-b border-slate-200/80 bg-slate-50/50 rounded-xl overflow-hidden p-1 gap-1">
-            <button
-              onClick={() => setAnalyticalTab('mom')}
-              className={`flex-1 py-3 text-xs font-bold tracking-wide uppercase transition-all rounded-lg flex items-center justify-center gap-2 ${analyticalTab === 'mom' ? 'text-purple-400 bg-purple-500/10 border border-purple-500/20' : 'text-slate-500 hover:text-slate-350 hover:bg-white/5'}`}
-            >
-              <TrendingUp className="w-4 h-4" /> Month-on-Month Fluctuations
-            </button>
-            <button
-              onClick={() => setAnalyticalTab('ratios')}
-              className={`flex-1 py-3 text-xs font-bold tracking-wide uppercase transition-all rounded-lg flex items-center justify-center gap-2 ${analyticalTab === 'ratios' ? 'text-indigo-400 bg-indigo-500/10 border border-indigo-500/20' : 'text-slate-500 hover:text-slate-350 hover:bg-white/5'}`}
-            >
-              <PieChart className="w-4 h-4" /> Financial Ratio dashboard
-            </button>
-            <button
-              onClick={() => setAnalyticalTab('scrutiny')}
-              className={`flex-1 py-3 text-xs font-bold tracking-wide uppercase transition-all rounded-lg flex items-center justify-center gap-2 ${analyticalTab === 'scrutiny' ? 'text-rose-400 bg-rose-500/10 border border-rose-500/20' : 'text-slate-500 hover:text-slate-350 hover:bg-white/5'}`}
-            >
-              <ShieldAlert className="w-4 h-4" /> Natural Balance Scrutiny
-            </button>
+          {/* Summary numbers */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {(() => {
+              const momRows = computedMomData[selectedPlAccount] || [];
+              const cyTotal = momRows.reduce((s, r) => s + r.cy, 0);
+              const pyTotal = momRows.reduce((s, r) => s + r.py, 0);
+              const changePct = pyTotal > 0 ? ((cyTotal - pyTotal) / pyTotal) * 100 : 0;
+              const flagged = momRows.filter(r => r.py > 0 && Math.abs(((r.cy - r.py) / r.py) * 100) > varianceThreshold).length;
+              return (
+                <>
+                  <div className="bg-white border border-slate-200 rounded-xl p-4">
+                    <p className="text-xs text-slate-500">{selectedPlAccount} (CY)</p>
+                    <p className="text-xl font-semibold text-slate-900 mt-1">₹{cyTotal.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-xl p-4">
+                    <p className="text-xs text-slate-500">{selectedPlAccount} (PY)</p>
+                    <p className="text-xl font-semibold text-slate-900 mt-1">₹{pyTotal.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-xl p-4">
+                    <p className="text-xs text-slate-500">Change</p>
+                    <p className={`text-xl font-semibold mt-1 ${changePct < 0 ? 'text-rose-600' : 'text-slate-900'}`}>{changePct.toFixed(1)}%</p>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-xl p-4">
+                    <p className="text-xs text-slate-500">Months flagged</p>
+                    <p className="text-xl font-semibold text-slate-900 mt-1">{flagged}</p>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+
+          {/* Sub-tabs: simple underline style */}
+          <div className="flex gap-5 text-sm border-b border-slate-200">
+            {[
+              { id: 'mom', label: 'Month-on-month' },
+              { id: 'ratios', label: 'Ratios' },
+              { id: 'scrutiny', label: 'Natural balance' },
+            ].map(t => (
+              <button
+                key={t.id}
+                onClick={() => setAnalyticalTab(t.id as 'mom' | 'ratios' | 'scrutiny')}
+                className={`pb-2.5 -mb-px border-b-2 transition-colors ${analyticalTab === t.id ? 'border-indigo-600 text-slate-900 font-medium' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
 
           {/* Content Area */}
@@ -2423,145 +2119,110 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -10 }}
-                  className="space-y-6"
+                  className="space-y-4"
                 >
-                  <div className="bg-white border border-slate-200/80 shadow-xs rounded-2xl p-6 shadow-xl space-y-6">
-                    <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-200 pb-4">
-                      <div>
-                        <h3 className="text-slate-900 font-bold text-base">Key Account Month-on-Month Trends</h3>
-                        <p className="text-xs text-slate-600 mt-1">Select account and adjust sensitivity threshold to flag variances</p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-4">
-                        <div>
-                          <label className="text-[10px] text-slate-600 font-bold uppercase tracking-wider mb-1 block">Account Ledger</label>
-                          <select
-                            value={selectedPlAccount}
-                            onChange={(e) => setSelectedPlAccount(e.target.value)}
-                            className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-purple-500 max-w-[240px]"
-                          >
-                            {plGroupsList.map((g) => (
-                              <option key={g} value={g}>
-                                {g}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="text-[10px] text-slate-600 font-bold uppercase tracking-wider mb-1 block">Variance Threshold: {varianceThreshold}%</label>
-                          <input
-                            type="range"
-                            min="5"
-                            max="50"
-                            step="5"
-                            value={varianceThreshold}
-                            onChange={(e) => setVarianceThreshold(Number(e.target.value))}
-                            className="w-40 accent-purple-500 h-1.5 bg-slate-50 rounded-lg appearance-none cursor-pointer"
-                          />
-                        </div>
-                      </div>
+                  {/* Account picker */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-medium text-slate-900">Month-on-month trend</h2>
+                      <p className="text-xs text-slate-500">Previous year ({pyFyLabel}) vs current year ({cyFyLabel}). Red bars are above the {varianceThreshold}% limit.</p>
                     </div>
+                    <select
+                      value={selectedPlAccount}
+                      onChange={(e) => setSelectedPlAccount(e.target.value)}
+                      className="h-8 px-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500 max-w-[240px]"
+                    >
+                      {plGroupsList.map((g) => (
+                        <option key={g} value={g}>{g}</option>
+                      ))}
+                    </select>
+                  </div>
 
-                    {/* Comparative Vertical Bar Chart */}
-                    <div className="bg-slate-50/60 rounded-2xl p-6 border border-slate-850">
-                      <h4 className="text-xs font-black text-slate-600 uppercase tracking-wider mb-6 text-center">
-                        Monthly Fluctuation Graph — Previous Year ({pyFyLabel}) vs Current Year ({cyFyLabel})
-                      </h4>
-                      <div className="h-64 flex items-end justify-between gap-1 sm:gap-2 px-2 border-b border-slate-200 pb-2">
+                  {/* Chart */}
+                  <div className="bg-white border border-slate-200 rounded-xl p-5">
+                    <div className="h-56 flex items-end justify-between gap-2 border-b border-slate-200 pb-2">
+                      {(() => {
+                        const dataList = computedMomData[selectedPlAccount] || [];
+                        const maxVal = Math.max(0, ...dataList.flatMap(d => [d.py, d.cy]));
+
+                        return dataList.map((d, idx) => {
+                          const pyHeight = maxVal > 0 ? (d.py / maxVal) * 100 : 0;
+                          const cyHeight = maxVal > 0 ? (d.cy / maxVal) * 100 : 0;
+                          const changePct = d.py > 0 ? ((d.cy - d.py) / d.py) * 100 : 0;
+                          const isAnomalous = Math.abs(changePct) > varianceThreshold;
+
+                          return (
+                            <div key={idx} className="flex-1 flex flex-col items-center group relative">
+                              <div className="absolute bottom-full mb-2 bg-white border border-slate-200 text-[11px] p-2 rounded-lg shadow-sm hidden group-hover:block z-50 w-32 text-center pointer-events-none">
+                                <div className="font-medium text-slate-900 pb-1 mb-1 border-b border-slate-200">{d.month}</div>
+                                <div className="text-slate-600">{cyFyLabel}: ₹{(d.cy / 1000).toFixed(0)}k</div>
+                                <div className="text-slate-600">{pyFyLabel}: ₹{(d.py / 1000).toFixed(0)}k</div>
+                                <div className={`font-medium mt-1 ${changePct > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                  {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
+                                </div>
+                              </div>
+                              <div className="w-full flex items-end justify-center gap-1 h-44">
+                                <div style={{ height: `${pyHeight}%` }} className="w-2.5 sm:w-3.5 bg-slate-300 rounded-t-sm" />
+                                <div style={{ height: `${cyHeight}%` }} className={`w-2.5 sm:w-3.5 rounded-t-sm ${isAnomalous ? 'bg-rose-500' : 'bg-indigo-500'}`} />
+                              </div>
+                              <span className="text-[10px] text-slate-500 mt-2">{d.month}</span>
+                            </div>
+                          );
+                        });
+                      })()}
+                    </div>
+                    <div className="flex gap-4 text-[11px] text-slate-500 mt-3">
+                      <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-slate-300" />Previous year</span>
+                      <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-indigo-500" />Current year</span>
+                      <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-rose-500" />Above limit</span>
+                    </div>
+                  </div>
+
+                  {/* Table */}
+                  <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500">
+                          <th className="px-4 py-3 text-left font-medium">Month</th>
+                          <th className="px-4 py-3 text-right font-medium">Previous year</th>
+                          <th className="px-4 py-3 text-right font-medium">Current year</th>
+                          <th className="px-4 py-3 text-right font-medium">Change</th>
+                          <th className="px-4 py-3 text-right font-medium">Variance</th>
+                          <th className="px-4 py-3 text-center font-medium">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
                         {(() => {
                           const dataList = computedMomData[selectedPlAccount] || [];
-                          const maxVal = Math.max(...dataList.flatMap(d => [d.py, d.cy]));
-
-                          return dataList.map((d, idx) => {
-                            const pyHeight = maxVal > 0 ? (d.py / maxVal) * 100 : 0;
-                            const cyHeight = maxVal > 0 ? (d.cy / maxVal) * 100 : 0;
-                            const changePct = d.py > 0 ? ((d.cy - d.py) / d.py) * 100 : 0;
-                            const isAnomalous = Math.abs(changePct) > varianceThreshold;
+                          return dataList.map((row, idx) => {
+                            const change = row.cy - row.py;
+                            const pct = row.py > 0 ? (change / row.py) * 100 : 0;
+                            const isAnomalous = Math.abs(pct) > varianceThreshold;
 
                             return (
-                              <div key={idx} className="flex-1 flex flex-col items-center group relative">
-                                {/* Tooltip */}
-                                <div className="absolute bottom-full mb-2 bg-white border border-slate-200 text-[10px] p-2 rounded shadow-xl hidden group-hover:block z-50 w-28 text-center pointer-events-none">
-                                  <div className="font-bold text-slate-900 border-b border-slate-200 pb-1 mb-1">{d.month}</div>
-                                  <div className="text-slate-600">{cyFyLabel}: ₹{(d.cy / 1000).toFixed(0)}k</div>
-                                  <div className="text-slate-600">{pyFyLabel}: ₹{(d.py / 1000).toFixed(0)}k</div>
-                                  <div className={`font-bold mt-1 ${changePct > 0 ? 'text-emerald-400' : 'text-rose-600 font-bold'}`}>
-                                    {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
-                                  </div>
-                                </div>
-
-                                <div className="w-full flex items-end justify-center gap-0.5 sm:gap-1.5 h-48">
-                                  {/* PY Bar */}
-                                  <div
-                                    style={{ height: `${pyHeight}%` }}
-                                    className="w-2 sm:w-3.5 bg-slate-750/60 rounded-t-sm group-hover:bg-slate-700 transition-colors"
-                                  />
-                                  {/* CY Bar */}
-                                  <div
-                                    style={{ height: `${cyHeight}%` }}
-                                    className={`w-2 sm:w-3.5 rounded-t-sm transition-all duration-300 ${isAnomalous
-                                      ? 'bg-rose-500 shadow-[0_0_10px_rgba(239,68,68,0.2)]'
-                                      : 'bg-purple-500 group-hover:bg-purple-400'
-                                      }`}
-                                  />
-                                </div>
-                                <span className="text-[10px] font-bold text-slate-500 mt-2 block">{d.month}</span>
-                              </div>
+                              <tr key={idx} className="hover:bg-slate-50 transition-colors">
+                                <td className="px-4 py-3 font-medium text-slate-800">{row.month}</td>
+                                <td className="px-4 py-3 text-right font-mono text-slate-600">₹{row.py.toLocaleString('en-IN')}</td>
+                                <td className="px-4 py-3 text-right font-mono text-slate-900">₹{row.cy.toLocaleString('en-IN')}</td>
+                                <td className={`px-4 py-3 text-right font-mono ${change > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                  {change > 0 ? '+' : ''}₹{change.toLocaleString('en-IN')}
+                                </td>
+                                <td className={`px-4 py-3 text-right font-mono ${isAnomalous ? 'text-rose-600 font-medium' : 'text-slate-600'}`}>
+                                  {pct > 0 ? '+' : ''}{pct.toFixed(1)}%
+                                </td>
+                                <td className="px-4 py-3 text-center">
+                                  {isAnomalous ? (
+                                    <span className="text-[11px] font-medium text-rose-600">Above limit</span>
+                                  ) : (
+                                    <span className="text-[11px] text-emerald-600">OK</span>
+                                  )}
+                                </td>
+                              </tr>
                             );
                           });
                         })()}
-                      </div>
-                    </div>
-
-                    {/* Detailed Data Table */}
-                    <div className="overflow-x-auto rounded-xl border border-slate-200/80">
-                      <table className="w-full text-xs text-left">
-                        <thead className="bg-slate-50 text-[10px] text-slate-600 uppercase tracking-wider">
-                          <tr>
-                            <th className="px-4 py-3">Month</th>
-                            <th className="px-4 py-3 text-right">Previous Year (PY — {pyFyLabel})</th>
-                            <th className="px-4 py-3 text-right">Current Year (CY — {cyFyLabel})</th>
-                            <th className="px-4 py-3 text-right">Net Change</th>
-                            <th className="px-4 py-3 text-right">Variance %</th>
-                            <th className="px-4 py-3 text-center">Alert Status</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/5 font-sans">
-                          {(() => {
-                            const dataList = computedMomData[selectedPlAccount] || [];
-                            return dataList.map((row, idx) => {
-                              const change = row.cy - row.py;
-                              const pct = row.py > 0 ? (change / row.py) * 100 : 0;
-                              const isAnomalous = Math.abs(pct) > varianceThreshold;
-
-                              return (
-                                <tr key={idx} className={`hover:bg-slate-50 ${isAnomalous ? 'bg-rose-500/[0.02]' : ''}`}>
-                                  <td className="px-4 py-3 font-bold text-slate-700">{row.month}</td>
-                                  <td className="px-4 py-3 text-right text-slate-600 font-mono">₹{row.py.toLocaleString('en-IN')}</td>
-                                  <td className="px-4 py-3 text-right text-slate-900 font-mono">₹{row.cy.toLocaleString('en-IN')}</td>
-                                  <td className={`px-4 py-3 text-right font-mono font-bold ${change > 0 ? 'text-emerald-400' : 'text-rose-600 font-bold'}`}>
-                                    {change > 0 ? '+' : ''}₹{change.toLocaleString('en-IN')}
-                                  </td>
-                                  <td className={`px-4 py-3 text-right font-mono font-bold ${isAnomalous ? 'text-rose-600 font-bold' : 'text-slate-600'}`}>
-                                    {pct > 0 ? '+' : ''}{pct.toFixed(1)}%
-                                  </td>
-                                  <td className="px-4 py-3 text-center">
-                                    {isAnomalous ? (
-                                      <span className="px-2 py-0.5 rounded bg-red-500/10 border border-red-500/20 text-rose-600 font-bold font-bold uppercase text-[9px] animate-pulse">
-                                        🚨 Exceeds {varianceThreshold}% Limit
-                                      </span>
-                                    ) : (
-                                      <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-bold uppercase text-[9px]">
-                                        OK
-                                      </span>
-                                    )}
-                                  </td>
-                                </tr>
-                              );
-                            });
-                          })()}
-                        </tbody>
-                      </table>
-                    </div>
+                      </tbody>
+                    </table>
                   </div>
                 </motion.div>
               )}
@@ -2572,53 +2233,37 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -10 }}
-                  className="space-y-6"
+                  className="grid grid-cols-1 md:grid-cols-2 gap-3"
                 >
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    {computedRatios.map((r, idx) => {
-                      const changePct = r.pyValue > 0 ? ((r.cyValue - r.pyValue) / r.pyValue) * 100 : 0;
-                      return (
-                        <div key={idx} className="bg-white border border-slate-200/80 shadow-xs rounded-2xl p-6 shadow-xl flex flex-col justify-between space-y-4">
-                          <div className="flex justify-between items-start">
-                            <div>
-                              <h3 className="text-sm font-bold text-slate-600 uppercase tracking-wider">{r.name}</h3>
-                              <p className="text-[10px] text-slate-500 mt-0.5">Comparative Financial Audit Metrics</p>
-                            </div>
-                            <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider ${r.status === 'Good' ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20' : 'bg-yellow-500/15 text-amber-700 font-bold border border-yellow-500/20'}`}>
-                              {r.status}
-                            </span>
-                          </div>
-
-                          <div className="flex items-baseline gap-4">
-                            <span className="text-3xl font-black text-slate-900 font-mono">{r.cyValue}{r.suffix}</span>
-                            <div className="flex items-center gap-1">
-                              <span className="text-xs text-slate-550">PY: {r.pyValue}{r.suffix}</span>
-                              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${changePct > 0 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-rose-600 font-bold'}`}>
-                                {changePct > 0 ? '▲' : '▼'} {Math.abs(changePct).toFixed(1)}%
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Visual progress comparison */}
-                          <div className="space-y-1.5">
-                            <div className="flex justify-between text-[9px] text-slate-500 font-bold uppercase">
-                              <span>Previous Year</span>
-                              <span>Current Year</span>
-                            </div>
-                            <div className="h-2 w-full bg-slate-50 rounded-full overflow-hidden flex">
-                              <div style={{ width: `${(r.pyValue / (r.pyValue + r.cyValue)) * 100}%` }} className="bg-slate-800 border-r border-slate-900 h-full" />
-                              <div style={{ width: `${(r.cyValue / (r.pyValue + r.cyValue)) * 100}%` }} className="bg-indigo-600 h-full" />
-                            </div>
-                          </div>
-
-                          <div className="bg-slate-50/60 border border-slate-850 p-3.5 rounded-xl text-slate-700 text-xs leading-relaxed space-y-1">
-                            <span className="font-black text-[9px] text-indigo-400 uppercase block tracking-wider">SA 520 Auditor Verdict:</span>
-                            {r.interpretation}
-                          </div>
+                  {computedRatios.map((r, idx) => {
+                    const changePct = r.pyValue > 0 ? ((r.cyValue - r.pyValue) / r.pyValue) * 100 : 0;
+                    const total = r.pyValue + r.cyValue;
+                    return (
+                      <div key={idx} className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <h3 className="text-sm font-medium text-slate-900">{r.name}</h3>
+                          <span className={`text-[11px] font-medium ${r.status === 'Good' ? 'text-emerald-600' : 'text-amber-700'}`}>{r.status}</span>
                         </div>
-                      );
-                    })}
-                  </div>
+
+                        <div className="flex items-baseline gap-3">
+                          <span className="text-2xl font-semibold text-slate-900 font-mono">{r.cyValue}{r.suffix}</span>
+                          <span className="text-xs text-slate-500">PY {r.pyValue}{r.suffix}</span>
+                          <span className={`text-xs font-medium ${changePct > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                            {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
+                          </span>
+                        </div>
+
+                        <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden flex">
+                          <div style={{ width: `${total > 0 ? (r.pyValue / total) * 100 : 0}%` }} className="bg-slate-300 h-full" />
+                          <div style={{ width: `${total > 0 ? (r.cyValue / total) * 100 : 0}%` }} className="bg-indigo-500 h-full" />
+                        </div>
+
+                        <p className="text-xs text-slate-600 leading-relaxed border-t border-slate-100 pt-3">
+                          <span className="font-medium text-slate-800">Auditor view: </span>{r.interpretation}
+                        </p>
+                      </div>
+                    );
+                  })}
                 </motion.div>
               )}
 
@@ -2628,54 +2273,39 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -10 }}
-                  className="space-y-6"
+                  className="space-y-3"
                 >
-                  <div className="bg-white border border-slate-200/80 shadow-xs rounded-2xl p-6 shadow-xl space-y-4">
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-850 pb-4">
-                      <div>
-                        <h3 className="text-slate-900 font-bold text-base flex items-center gap-2">
-                          <AlertTriangle className="w-5 h-5 text-rose-450 animate-pulse" /> Natural Balance Audit Exceptions
-                        </h3>
-                        <p className="text-xs text-slate-600 mt-1">Identifies ledger accounts having closing balances opposite to their natural account rules</p>
-                      </div>
-                    </div>
-
-                    <div className="overflow-x-auto rounded-xl border border-slate-200/80">
-                      <table className="w-full text-xs text-left">
-                        <thead className="bg-slate-50 text-[10px] text-slate-600 uppercase tracking-wider">
-                          <tr>
-                            <th className="px-4 py-3">Ledger Name</th>
-                            <th className="px-4 py-3">Group Parent</th>
-                            <th className="px-4 py-3 text-center">Natural Balance</th>
-                            <th className="px-4 py-3 text-right">Closing Balance</th>
-                            <th className="px-4 py-3 text-center">Severity</th>
-                            <th className="px-4 py-3">Auditor Investigation Checklist</th>
+                  <div>
+                    <h2 className="text-sm font-medium text-slate-900">Natural balance exceptions</h2>
+                    <p className="text-xs text-slate-500">Ledgers whose closing balance is on the opposite side to their natural balance.</p>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500">
+                          <th className="px-4 py-3 text-left font-medium">Ledger</th>
+                          <th className="px-4 py-3 text-left font-medium">Group</th>
+                          <th className="px-4 py-3 text-center font-medium">Natural balance</th>
+                          <th className="px-4 py-3 text-right font-medium">Closing balance</th>
+                          <th className="px-4 py-3 text-center font-medium">Severity</th>
+                          <th className="px-4 py-3 text-left font-medium">Recommendation</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {computedLedgerScrutiny.map((row, idx) => (
+                          <tr key={idx} className="hover:bg-slate-50 transition-colors">
+                            <td className="px-4 py-3 font-medium text-slate-900">{row.name}</td>
+                            <td className="px-4 py-3 text-slate-600">{row.parentGroup}</td>
+                            <td className="px-4 py-3 text-center text-slate-600">{row.naturalBalance}</td>
+                            <td className="px-4 py-3 text-right font-mono font-medium text-rose-600">{row.actualText}</td>
+                            <td className="px-4 py-3 text-center">
+                              <span className={`font-medium ${row.severity === 'High' ? 'text-rose-600' : row.severity === 'Medium' ? 'text-amber-700' : 'text-blue-700'}`}>{row.severity}</span>
+                            </td>
+                            <td className="px-4 py-3 max-w-sm text-slate-700">{row.recommendation}</td>
                           </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/5 font-sans">
-                          {computedLedgerScrutiny.map((row, idx) => (
-                            <tr key={idx} className="hover:bg-white/[0.01] transition-colors">
-                              <td className="px-4 py-3 font-bold text-slate-900">{row.name}</td>
-                              <td className="px-4 py-3 text-slate-600">{row.parentGroup}</td>
-                              <td className="px-4 py-3 text-center">
-                                <span className="px-2 py-0.5 rounded bg-slate-800 text-[9px] font-bold uppercase tracking-wider text-slate-350">
-                                  {row.naturalBalance}
-                                </span>
-                              </td>
-                              <td className="px-4 py-3 text-right text-rose-400 font-mono font-black">{row.actualText}</td>
-                              <td className="px-4 py-3 text-center">
-                                <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider ${row.severity === 'High' ? 'bg-red-500/10 text-rose-600 font-bold border border-red-500/20' : (row.severity === 'Medium' ? 'bg-yellow-500/10 text-amber-700 font-bold border border-yellow-500/20' : 'bg-cyan-500/10 text-blue-700 font-bold border border-cyan-500/20')}`}>
-                                  {row.severity}
-                                </span>
-                              </td>
-                              <td className="px-4 py-3 max-w-sm">
-                                <div className="text-slate-700 font-medium leading-relaxed">{row.recommendation}</div>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </motion.div>
               )}
@@ -2689,292 +2319,159 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
 
   if (selectedSubModule === 'cash-auditor') {
     return (
-      <div className="min-h-screen w-full bg-slate-50/40 text-slate-900 p-4 sm:p-8 font-sans">
-        <div className="max-w-7xl mx-auto space-y-6">
+      <div className="min-h-screen w-full bg-slate-50 text-slate-900 p-4 sm:p-8 font-sans">
+        <div className="max-w-7xl mx-auto space-y-5">
 
-          {/* Header */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-            <div className="flex items-center gap-4">
+          {/* Header: back and title on the left, actions on the right */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
               <button
                 onClick={() => setSelectedSubModule('menu')}
-                className="w-10 h-10 bg-slate-800/80 border border-slate-200 rounded-xl flex items-center justify-center hover:bg-slate-700 hover:text-slate-900 transition-all text-slate-600"
+                aria-label="Back"
+                className="w-9 h-9 bg-white border border-slate-200 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-50 transition-colors"
               >
-                <ArrowLeft className="w-5 h-5" />
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               </button>
               <div>
-                <h1 className="text-3xl font-black tracking-tight">
-                  <span className="bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
-                    Cash Transaction Auditor
-                  </span>
-                </h1>
-                <p className="text-xs text-slate-600 mt-1 flex items-center gap-2">
-                  <span>Income Tax Compliance Auditor (Sec 40A(3) / 269SS / 269T)</span>
-                  {isDemoData && (
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[9px] font-bold uppercase tracking-wider animate-pulse">
-                      Simulation Mode
-                    </span>
-                  )}
-                </p>
+                <h1 className="text-lg font-semibold text-slate-900">Cash transactions</h1>
+                <p className="text-xs text-slate-500">{companyName} · Sec 40A(3), 269SS and 269T</p>
               </div>
             </div>
-
-            <div className="flex items-center gap-3 self-start md:self-end">
+            <div className="flex flex-wrap items-center gap-2">
+              {isDemoData && (
+                <span className="text-[11px] bg-amber-50 border border-amber-200 text-amber-700 px-2.5 py-1 rounded-full font-medium">Demo data</span>
+              )}
+              <button
+                onClick={connectToTally}
+                disabled={connectionStatus === 'connecting'}
+                className="h-9 px-3 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-lg flex items-center gap-1.5 border border-slate-300 disabled:opacity-40 transition-colors"
+              >
+                {connectionStatus === 'connecting' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Wifi className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />}
+                {connectionStatus === 'connected' ? companyName : (connectionStatus === 'connecting' ? 'Connecting...' : 'Connect to Tally')}
+              </button>
+              <button
+                onClick={handleFetchTallyData}
+                disabled={connectionStatus !== 'connected' || isFetching}
+                className="h-9 px-3 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded-lg flex items-center gap-1.5 disabled:opacity-40 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
+                {isFetching ? 'Syncing...' : 'Sync'}
+              </button>
               <button
                 onClick={handleCashExport}
                 disabled={cashAuditObservations.length === 0}
-                className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 text-slate-900 text-sm font-semibold rounded-lg flex items-center gap-2 shadow-lg disabled:opacity-50 transition-all border border-emerald-500/20"
+                className="h-9 px-3 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-lg flex items-center gap-1.5 border border-slate-300 disabled:opacity-40 transition-colors"
               >
-                <Download className="w-4 h-4" />
-                Export Report
+                <Download className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+                Export
               </button>
             </div>
           </div>
 
-          {/* Top Controls: Tally Connection & Configuration */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
-            {/* Tally Integration */}
-            <div className="lg:col-span-2 bg-white/50 backdrop-blur-xl border border-slate-200/80 rounded-2xl p-6 shadow-xl flex flex-col justify-between">
-              <div>
-                <div className="flex items-center gap-3 mb-4">
-                  <div className="w-8 h-8 bg-emerald-500/10 border border-emerald-500/20 rounded-lg flex items-center justify-center">
-                    <Server className="w-4 h-4 text-emerald-400" />
-                  </div>
-                  <h2 className="text-lg font-bold text-slate-900">Tally Sync Integration</h2>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
-                  <div>
-                    <label className="text-[11px] text-slate-600 font-medium uppercase tracking-wider mb-1.5 block">Tally Port</label>
-                    <input
-                      type="number"
-                      value={tallyPort}
-                      onChange={(e) => setTallyPort(Number(e.target.value))}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500/50 transition-all"
-                    />
-                  </div>
-                  <div>
-                    <button
-                      onClick={connectToTally}
-                      disabled={connectionStatus === 'connecting'}
-                      className="w-full h-[38px] px-4 bg-slate-800 hover:bg-slate-700 text-slate-900 text-sm font-semibold rounded-lg border border-slate-200 transition-all flex items-center justify-center gap-2"
-                    >
-                      {connectionStatus === 'connecting' ? <RefreshCw className="w-4 h-4 animate-spin" /> : (connectionStatus === 'connected' ? <Wifi className="w-4 h-4 text-emerald-400" /> : <WifiOff className="w-4 h-4 text-rose-600 font-bold" />)}
-                      {connectionStatus === 'connected' ? 'Connected' : 'Test Connection'}
-                    </button>
-                  </div>
-                  <div>
-                    <button
-                      onClick={handleFetchTallyData}
-                      disabled={connectionStatus !== 'connected' || isFetching}
-                      className="w-full h-[38px] px-4 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800/80 disabled:text-slate-500 text-slate-900 text-sm font-semibold rounded-lg transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/15"
-                    >
-                      {isFetching ? <RefreshCw className="w-4 h-4 animate-spin" /> : 'Sync & Audit Live Tally Data'}
-                    </button>
-                  </div>
-                </div>
-              </div>
+          {/* Period controls */}
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+            <label className="flex items-center gap-1.5">
+              From
+              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
+            </label>
+            <label className="flex items-center gap-1.5">
+              To
+              <input type="date" value={evaluationDate} onChange={(e) => setEvaluationDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
+            </label>
+          </div>
 
-              {connectionStatus === 'connected' && (
-                <div className="mt-4 flex items-center gap-2 bg-emerald-500/5 border border-emerald-500/20 text-emerald-400 px-3 py-1.5 rounded-lg text-xs font-semibold">
-                  <CheckCircle2 className="w-4 h-4" />
-                  Active Tally Company: {companyName}
-                </div>
-              )}
+          {/* Summary numbers */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-xs text-slate-500">Sec 40A(3) cases</p>
+              <p className="text-xl font-semibold text-rose-600 mt-1">{cashMetrics.sec40aCount}</p>
+              <p className="text-xs text-slate-500 mt-1">Impacted ₹{cashMetrics.sec40aAmt.toLocaleString('en-IN')} · limit ₹10,000 a day</p>
             </div>
-
-            {/* Parameters */}
-            <div className="bg-white/50 backdrop-blur-xl border border-slate-200/80 rounded-2xl p-6 shadow-xl space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 bg-cyan-500/10 border border-cyan-500/20 rounded-lg flex items-center justify-center">
-                  <Clock className="w-4 h-4 text-blue-700 font-bold" />
-                </div>
-                <h2 className="text-lg font-bold text-slate-900">Parameters</h2>
-              </div>
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-[11px] text-slate-600 font-medium uppercase tracking-wider mb-1 block">Scan From</label>
-                    <input
-                      type="date"
-                      value={fromDate}
-                      onChange={(e) => setFromDate(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-emerald-500/50 [color-scheme:dark]"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-600 font-medium uppercase tracking-wider mb-1 block">Scan To / Valuation</label>
-                    <input
-                      type="date"
-                      value={evaluationDate}
-                      onChange={(e) => setEvaluationDate(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-emerald-500/50 [color-scheme:dark]"
-                    />
-                  </div>
-                </div>
-              </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-xs text-slate-500">Sec 269SS/T cases</p>
+              <p className="text-xl font-semibold text-amber-600 mt-1">{cashMetrics.sec269Count}</p>
+              <p className="text-xs text-slate-500 mt-1">Penal ₹{cashMetrics.sec269Amt.toLocaleString('en-IN')} · limit ₹20,000 cash loan</p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-xs text-slate-500">Negative cash days</p>
+              <p className="text-xl font-semibold text-slate-900 mt-1">{cashMetrics.negCashCount}</p>
+              <p className="text-xs text-slate-500 mt-1">Deepest -₹{cashMetrics.maxNegCash.toLocaleString('en-IN')}</p>
             </div>
           </div>
 
-          {/* Metric Dashboard Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {/* Metric 1: Sec 40A(3) */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 relative overflow-hidden shadow-xl">
-              <div className="absolute top-0 right-0 w-24 h-24 bg-rose-500/5 rounded-full blur-2xl" />
-              <div className="flex justify-between items-start mb-4">
-                <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">Sec 40A(3) Violations</span>
-                <span className="px-2 py-0.5 rounded bg-rose-500/10 border border-rose-500/20 text-rose-400 text-[10px] font-bold">
-                  Limit: ₹10,000 / Day
-                </span>
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-3xl font-black text-rose-400">{cashMetrics.sec40aCount} Cases</h3>
-                <p className="text-xs text-slate-600 font-mono">
-                  Impacted Sum: ₹{cashMetrics.sec40aAmt.toLocaleString('en-IN')}
-                </p>
-              </div>
-              <p className="text-[10px] text-slate-500 italic mt-4">
-                * Disallowed business expense deductions under Indian Income Tax Act regulations.
-              </p>
+          {/* Tabs and search */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 pb-0">
+            <div className="flex gap-5 text-sm">
+              {[
+                { key: 'All', label: 'All exceptions', count: cashAuditObservations.length },
+                { key: 'Disallowed Payment (40A(3))', label: 'Sec 40A(3)', count: cashMetrics.sec40aCount },
+                { key: 'Loan Violations', label: 'Sec 269SS/T', count: cashMetrics.sec269Count },
+                { key: 'Negative Balance', label: 'Negative cash', count: cashMetrics.negCashCount }
+              ].map(tab => (
+                <button
+                  key={tab.key}
+                  onClick={() => setCashTab(tab.key as any)}
+                  className={`pb-2.5 -mb-px border-b-2 transition-colors flex items-center gap-1.5 ${cashTab === tab.key ? 'border-indigo-600 text-slate-900 font-medium' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+                >
+                  {tab.label}
+                  <span className="text-xs text-slate-500">{tab.count}</span>
+                </button>
+              ))}
             </div>
-
-            {/* Metric 2: Sec 269SS/T */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 relative overflow-hidden shadow-xl">
-              <div className="absolute top-0 right-0 w-24 h-24 bg-amber-500/5 rounded-full blur-2xl" />
-              <div className="flex justify-between items-start mb-4">
-                <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">Sec 269SS/T Violations</span>
-                <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-400 text-[10px] font-bold">
-                  Limit: ₹20,000 Cash Loan
-                </span>
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-3xl font-black text-amber-400">{cashMetrics.sec269Count} Cases</h3>
-                <p className="text-xs text-slate-600 font-mono">
-                  Penal Amount: ₹{cashMetrics.sec269Amt.toLocaleString('en-IN')}
-                </p>
-              </div>
-              <p className="text-[10px] text-slate-500 italic mt-4">
-                * Violating loan receipts or payments carries a potential 100% cash penalty.
-              </p>
-            </div>
-
-            {/* Metric 3: Negative Cash Balances */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 relative overflow-hidden shadow-xl">
-              <div className="absolute top-0 right-0 w-24 h-24 bg-cyan-500/5 rounded-full blur-2xl" />
-              <div className="flex justify-between items-start mb-4">
-                <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">Negative Cash Balances</span>
-                <span className="px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/20 text-blue-700 font-bold text-[10px] font-bold">
-                  Physical Balance Check
-                </span>
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-3xl font-black text-blue-700 font-bold">{cashMetrics.negCashCount} Days</h3>
-                <p className="text-xs text-slate-600 font-mono">
-                  Deepest Negative: -₹{cashMetrics.maxNegCash.toLocaleString('en-IN')}
-                </p>
-              </div>
-              <p className="text-[10px] text-slate-500 italic mt-4">
-                * Indicates unrecorded cash receipts or erroneous voucher date sequence entries.
-              </p>
+            <div className="relative pb-2 lg:pb-2">
+              <Search className="absolute left-3 top-2.5 w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+              <input
+                type="text"
+                placeholder="Search party or details"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="h-8 w-full lg:w-64 pl-8 pr-3 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
+              />
             </div>
           </div>
 
-          {/* Exceptions Table Panel */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xl space-y-6">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              {/* Category tabs */}
-              <div className="flex flex-wrap gap-2">
-                {[
-                  { key: 'All', label: 'All Exceptions', count: cashAuditObservations.length },
-                  { key: 'Disallowed Payment (40A(3))', label: 'Sec 40A(3)', count: cashMetrics.sec40aCount },
-                  { key: 'Loan Violations', label: 'Sec 269SS/T', count: cashMetrics.sec269Count },
-                  { key: 'Negative Balance', label: 'Negative Cash', count: cashMetrics.negCashCount }
-                ].map(tab => (
-                  <button
-                    key={tab.key}
-                    onClick={() => setCashTab(tab.key as any)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${cashTab === tab.key
-                      ? 'bg-emerald-600/20 border border-emerald-500/30 text-emerald-400'
-                      : 'bg-slate-850 border border-slate-200 text-slate-600 hover:text-slate-900'
-                      }`}
-                  >
-                    <span>{tab.label}</span>
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${cashTab === tab.key ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white text-slate-500'
-                      }`}>
-                      {tab.count}
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              {/* Search */}
-              <div className="relative w-full lg:w-72">
-                <Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-500" />
-                <input
-                  type="text"
-                  placeholder="Search party or details..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder-slate-500 focus:outline-none focus:border-emerald-500/40"
-                />
-              </div>
+          {/* Exceptions table */}
+          {filteredCashObservations.length === 0 ? (
+            <div className="text-center py-12 bg-white border border-slate-200 rounded-xl">
+              <p className="text-sm text-slate-500">No matching cash exceptions.</p>
             </div>
-
-            {/* Exceptions logs list */}
-            {filteredCashObservations.length === 0 ? (
-              <div className="text-center py-12 bg-slate-50/40 border border-slate-850 rounded-xl">
-                <p className="text-sm text-slate-500">No matching cash compliance exceptions found.</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-500 text-[10px] font-bold uppercase tracking-wider">
-                      <th className="text-left py-3 px-4">Date</th>
-                      <th className="text-left py-3 px-4">Violation Type</th>
-                      <th className="text-left py-3 px-4">Party Account</th>
-                      <th className="text-left py-3 px-4">Details &amp; Audit Recommendation</th>
-                      <th className="text-right py-3 px-4">Impact Amt</th>
-                      <th className="text-center py-3 px-4">Severity</th>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th className="text-left py-3 px-4 font-medium">Date</th>
+                    <th className="text-left py-3 px-4 font-medium">Violation</th>
+                    <th className="text-left py-3 px-4 font-medium">Party (voucher)</th>
+                    <th className="text-left py-3 px-4 font-medium">Details and recommendation</th>
+                    <th className="text-right py-3 px-4 font-medium">Amount</th>
+                    <th className="text-center py-3 px-4 font-medium">Severity</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredCashObservations.map(obs => (
+                    <tr key={`${obs.date}-${obs.voucherNumber}-${obs.partyName}`} className="hover:bg-slate-50 transition-colors">
+                      <td className="py-3 px-4 text-slate-600 font-mono">{obs.date}</td>
+                      <td className="py-3 px-4">
+                        <span className={`font-medium ${obs.type === 'Disallowed Payment (40A(3))' ? 'text-rose-600' : obs.type === 'Loan Violation (269SS/T)' ? 'text-amber-700' : 'text-blue-700'}`}>
+                          {obs.type}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 font-medium text-slate-900">{obs.partyName} <span className="font-normal text-slate-500">({obs.voucherNumber})</span></td>
+                      <td className="py-3 px-4 max-w-sm">
+                        <div className="text-slate-700">{obs.description}</div>
+                        <div className="text-[11px] text-emerald-700 mt-1">Recommendation: {obs.recommendation}</div>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-medium text-slate-900">₹{obs.amount.toLocaleString('en-IN')}</td>
+                      <td className="py-3 px-4 text-center">
+                        <span className={`font-medium ${obs.severity === 'High' ? 'text-rose-600' : 'text-amber-700'}`}>{obs.severity}</span>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {filteredCashObservations.map(obs => (
-                      <tr
-                        key={`${obs.date}-${obs.voucherNumber}-${obs.partyName}`}
-                        className="border-b border-slate-850 hover:bg-white/30 transition-all text-xs font-sans"
-                      >
-                        <td className="py-4 px-4 text-slate-600 font-mono">{obs.date}</td>
-                        <td className="py-4 px-4 font-bold">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${obs.type === 'Disallowed Payment (40A(3))'
-                            ? 'bg-rose-500/10 border border-rose-500/20 text-rose-400'
-                            : obs.type === 'Loan Violation (269SS/T)'
-                              ? 'bg-amber-500/10 border border-amber-500/20 text-amber-400'
-                              : 'bg-cyan-500/10 border border-cyan-500/20 text-blue-700 font-bold'
-                            }`}>
-                            {obs.type}
-                          </span>
-                        </td>
-                        <td className="py-4 px-4 font-bold text-slate-900">{obs.partyName} ({obs.voucherNumber})</td>
-                        <td className="py-4 px-4 max-w-sm space-y-1">
-                          <div className="text-slate-700 font-semibold">{obs.description}</div>
-                          <div className="text-[11px] text-slate-600">{obs.description}</div>
-                          <div className="text-[10px] text-emerald-400 italic mt-1">💡 Rec: {obs.recommendation}</div>
-                        </td>
-                        <td className="py-4 px-4 text-right font-mono font-bold text-slate-800">
-                          ₹{obs.amount.toLocaleString('en-IN')}
-                        </td>
-                        <td className="py-4 px-4 text-center">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${obs.severity === 'High' ? 'bg-red-500/20 text-rose-600 font-bold' : 'bg-yellow-500/20 text-amber-700 font-bold'
-                            }`}>
-                            {obs.severity}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -3414,7 +2911,7 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
 
           {/* Saved SA 530 Papers Modal */}
           {showHistoryModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/50 backdrop-blur-xs p-4">
               <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-2xl w-full p-6 space-y-4 max-h-[85vh] flex flex-col">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                   <div className="flex items-center gap-2">
@@ -3423,7 +2920,7 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                   </div>
                   <button
                     onClick={() => setShowHistoryModal(false)}
-                    className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-600 hover:bg-slate-100 transition-colors"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -3515,115 +3012,60 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
 
           {/* Header */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3">
               <button
                 onClick={() => setSelectedSubModule('menu')}
-                className="w-10 h-10 bg-slate-800/80 border border-slate-200 rounded-xl flex items-center justify-center hover:bg-slate-700 hover:text-slate-900 transition-all text-slate-600"
+                aria-label="Back"
+                className="w-9 h-9 bg-white border border-slate-200 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-50 transition-colors"
               >
-                <ArrowLeft className="w-5 h-5" />
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               </button>
               <div>
-                <h1 className="text-3xl font-black tracking-tight">
-                  <span className="bg-gradient-to-r from-cyan-400 to-indigo-400 bg-clip-text text-transparent">
-                    Direct Expense Payment Auditor
-                  </span>
-                </h1>
-                <p className="text-xs text-slate-600 mt-1 flex items-center gap-2">
-                  <span>Checking Expenses Direct Paid (Cash/Bank) Bypassing Creditors Setup</span>
-                  {isDemoData && (
-                    <span className="px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/20 text-blue-700 font-bold text-[9px] font-bold uppercase tracking-wider animate-pulse">
-                      Simulation Mode
-                    </span>
-                  )}
-                </p>
+                <h1 className="text-lg font-semibold text-slate-900">Direct expenses</h1>
+                <p className="text-xs text-slate-500">{companyName} · {fromDate} to {evaluationDate}</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 self-start md:self-end">
+            <div className="flex flex-wrap items-center gap-2">
+              {isDemoData && (
+                <span className="text-[11px] bg-amber-50 border border-amber-200 text-amber-700 px-2.5 py-1 rounded-full font-medium">Demo data</span>
+              )}
+              <button
+                onClick={connectToTally}
+                disabled={connectionStatus === 'connecting'}
+                className="h-9 px-3 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-lg flex items-center gap-1.5 border border-slate-300 disabled:opacity-40 transition-colors"
+              >
+                {connectionStatus === 'connecting' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Wifi className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />}
+                {connectionStatus === 'connected' ? 'Connected' : (connectionStatus === 'connecting' ? 'Connecting...' : 'Connect to Tally')}
+              </button>
+              <button
+                onClick={handleFetchTallyData}
+                disabled={connectionStatus !== 'connected' || isFetching}
+                className="h-9 px-3 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded-lg flex items-center gap-1.5 disabled:opacity-40 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
+                {isFetching ? 'Syncing...' : 'Sync'}
+              </button>
               <button
                 onClick={handleExportDirectExpenses}
-                className="px-4 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-slate-900 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-md shadow-cyan-900/30 hover:scale-[1.02]"
+                className="h-9 px-3 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-lg flex items-center gap-1.5 border border-slate-300 transition-colors"
               >
-                <Download className="w-4 h-4" /> Export Report (Excel)
+                <Download className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+                Export
               </button>
             </div>
           </div>
 
-          {/* Top Controls: Tally Connection & Configuration */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Tally Integration */}
-            <div className="lg:col-span-2 bg-white/30 border border-slate-850 rounded-2xl p-5 backdrop-blur-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex flex-wrap items-center gap-4">
-                <div className="flex items-center gap-3">
-                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${connectionStatus === 'connected' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-slate-800 text-slate-500 border border-slate-200'}`}>
-                    <Server className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Tally Prime Port Setup</h2>
-                    <p className="text-[10px] text-slate-500">Live Client Integration</p>
-                  </div>
-                </div>
-                <div className="flex items-center bg-slate-50 border border-slate-200 rounded-xl px-3 py-1">
-                  <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mr-2">Port:</span>
-                  <input
-                    type="number"
-                    value={tallyPort}
-                    onChange={(e) => setTallyPort(Number(e.target.value))}
-                    className="w-16 bg-transparent text-xs text-slate-900 focus:outline-none font-bold"
-                  />
-                </div>
-                <button
-                  onClick={connectToTally}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
-                    connectionStatus === 'connected'
-                      ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
-                      : 'bg-slate-800 border-slate-750 text-slate-700 hover:bg-slate-700 hover:text-slate-900'
-                  }`}
-                >
-                  {connectionStatus === 'connecting' ? 'Connecting...' : (connectionStatus === 'connected' ? 'Connected' : 'Connect')}
-                </button>
-                <button
-                  onClick={handleFetchTallyData}
-                  disabled={connectionStatus !== 'connected' || isFetching}
-                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:hover:bg-indigo-600 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5"
-                >
-                  {isFetching ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                  Sync Tally Database
-                </button>
-              </div>
-
-              {/* Company Info */}
-              <div className="text-right flex items-center gap-3 self-start md:self-center">
-                <div className={`w-2 h-2 rounded-full ${connectionStatus === 'connected' ? 'bg-emerald-500 animate-pulse' : 'bg-slate-600'}`} />
-                <span className="text-xs text-slate-600 font-semibold font-mono whitespace-nowrap">
-                  Entity: <span className="text-slate-900 font-bold">{companyName}</span>
-                </span>
-              </div>
-            </div>
-
-            {/* Date Parameters */}
-            <div className="bg-white/30 border border-slate-850 rounded-2xl p-5 backdrop-blur-sm flex flex-col justify-center space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] text-slate-600 font-bold uppercase tracking-wider mb-1 block">Scan From</label>
-                  <input
-                    type="date"
-                    value={fromDate}
-                    onChange={(e) => setFromDate(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-900 outline-none focus:border-cyan-500/50 [color-scheme:dark] font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-slate-600 font-bold uppercase tracking-wider mb-1 block">Scan To</label>
-                  <input
-                    type="date"
-                    value={evaluationDate}
-                    onChange={(e) => setEvaluationDate(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-900 outline-none focus:border-cyan-500/50 [color-scheme:dark] font-mono"
-                  />
-                </div>
-              </div>
-            </div>
+          {/* Period controls */}
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+            <label className="flex items-center gap-1.5">
+              From
+              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
+            </label>
+            <label className="flex items-center gap-1.5">
+              To
+              <input type="date" value={evaluationDate} onChange={(e) => setEvaluationDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
+            </label>
           </div>
 
           {/* Stats Summary Cards */}
@@ -3660,7 +3102,7 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
               <div className="flex items-center gap-3">
                 <div className="space-y-1 flex-1">
                   <h3 className="text-2xl font-black text-slate-900">{directExpenseResults.bypassedPercentage.toFixed(1)}%</h3>
-                  <div className="w-full bg-slate-850 h-1.5 rounded-full overflow-hidden">
+                  <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
                     <div 
                       className={`h-full rounded-full ${
                         directExpenseResults.bypassedPercentage > 30 ? 'bg-rose-500' : (directExpenseResults.bypassedPercentage > 15 ? 'bg-amber-500' : 'bg-emerald-500')
@@ -3670,9 +3112,9 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                   </div>
                 </div>
                 <span className={`px-2 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider ${
-                  directExpenseResults.bypassedPercentage > 30 ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20' : 
-                  (directExpenseResults.bypassedPercentage > 15 ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' : 
-                  'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20')
+                  directExpenseResults.bypassedPercentage > 30 ? 'bg-rose-500/10 text-rose-600 border border-rose-500/20' : 
+                  (directExpenseResults.bypassedPercentage > 15 ? 'bg-amber-500/10 text-amber-700 border border-amber-500/20' : 
+                  'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20')
                 }`}>
                   {directExpenseResults.bypassedPercentage > 30 ? 'Critical' : (directExpenseResults.bypassedPercentage > 15 ? 'Review' : 'Healthy')}
                 </span>
@@ -3685,7 +3127,7 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                 <AlertTriangle className="w-4 h-4 text-rose-500" />
               </div>
               <div className="space-y-1">
-                <h3 className="text-2xl font-black text-rose-400">{directExpenseResults.highRiskCount}</h3>
+                <h3 className="text-2xl font-black text-rose-600">{directExpenseResults.highRiskCount}</h3>
                 <p className="text-[10px] text-slate-500">Sec 40A(3) cash limit &amp; high value bypasses</p>
               </div>
             </div>
@@ -3699,8 +3141,8 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                   onClick={() => setDirectExpTab('summary')}
                   className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
                     directExpTab === 'summary'
-                      ? 'bg-cyan-600/20 border border-cyan-500/30 text-blue-700 font-bold'
-                      : 'bg-slate-850 border border-slate-200 text-slate-600 hover:text-slate-900'
+                      ? 'bg-indigo-50 border border-indigo-200 text-indigo-700 font-medium'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   Expense Ledger Analysis ({directExpenseResults.ledgerSummaries.length})
@@ -3709,8 +3151,8 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                   onClick={() => setDirectExpTab('vouchers')}
                   className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
                     directExpTab === 'vouchers'
-                      ? 'bg-cyan-600/20 border border-cyan-500/30 text-blue-700 font-bold'
-                      : 'bg-slate-850 border border-slate-200 text-slate-600 hover:text-slate-900'
+                      ? 'bg-indigo-50 border border-indigo-200 text-indigo-700 font-medium'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   <span>Flagged Vouchers Ledger</span>
@@ -3767,7 +3209,7 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
             {directExpTab === 'summary' && (
               <div className="space-y-4">
                 {directExpenseResults.ledgerSummaries.length === 0 ? (
-                  <div className="text-center py-16 bg-slate-50/20 border border-slate-850 rounded-2xl">
+                  <div className="text-center py-16 bg-white border border-slate-200 rounded-2xl">
                     <CheckCircle2 className="w-8 h-8 text-emerald-500/80 mx-auto mb-3" />
                     <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Perfect Internal Controls</h3>
                     <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto leading-relaxed">
@@ -3791,7 +3233,7 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                         {directExpenseResults.ledgerSummaries.map((s, idx) => (
                           <tr
                             key={idx}
-                            className="border-b border-slate-850 hover:bg-white/20 transition-all text-xs"
+                            className="border-b border-slate-200 hover:bg-slate-50 transition-all text-xs"
                           >
                             <td className="py-4 px-4 font-bold text-slate-900">{s.ledgerName}</td>
                             <td className="py-4 px-4 text-slate-600 uppercase font-mono text-[10px]">{s.parentGroup}</td>
@@ -3803,9 +3245,9 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                             </td>
                             <td className="py-4 px-4 text-center">
                               <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                s.riskProfile === 'High' ? 'bg-rose-500/10 border border-rose-500/20 text-rose-400' :
-                                (s.riskProfile === 'Medium' ? 'bg-amber-500/10 border border-amber-500/20 text-amber-400' :
-                                'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400')
+                                s.riskProfile === 'High' ? 'bg-rose-500/10 border border-rose-500/20 text-rose-600' :
+                                (s.riskProfile === 'Medium' ? 'bg-amber-500/10 border border-amber-500/20 text-amber-700' :
+                                'bg-emerald-500/10 border border-emerald-500/20 text-emerald-600')
                               }`}>
                                 {s.riskProfile} Risk
                               </span>
@@ -3833,7 +3275,7 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
             {directExpTab === 'vouchers' && (
               <div className="space-y-4">
                 {filteredObservations.length === 0 ? (
-                  <div className="text-center py-12 bg-slate-50/20 border border-slate-850 rounded-2xl">
+                  <div className="text-center py-12 bg-white border border-slate-200 rounded-2xl">
                     <p className="text-sm text-slate-500">No vouchers match the active filters or search criteria.</p>
                   </div>
                 ) : (
@@ -3854,7 +3296,7 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                         {filteredObservations.map((obs, idx) => (
                           <tr
                             key={idx}
-                            className="border-b border-slate-850 hover:bg-white/20 transition-all text-xs"
+                            className="border-b border-slate-200 hover:bg-slate-50 transition-all text-xs"
                           >
                             <td className="py-4 px-4 text-slate-600 font-mono whitespace-nowrap">{obs.date}</td>
                             <td className="py-4 px-4 font-bold text-slate-900">{obs.ledgerName}</td>
@@ -3865,7 +3307,7 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                             <td className="py-4 px-4 max-w-md space-y-1.5">
                               <div className="text-slate-800 font-medium leading-relaxed">{obs.description}</div>
                               <div className="text-[11px] text-blue-700 font-bold italic font-mono flex items-start gap-1">
-                                <span className="text-[10px] font-bold">💡 Auditor Rec:</span>
+                                <span className="text-[10px] font-bold">Recommendation:</span>
                                 <span>{obs.recommendation}</span>
                               </div>
                             </td>
@@ -3874,9 +3316,9 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                             </td>
                             <td className="py-4 px-4 text-center">
                               <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                obs.riskLevel === 'High' ? 'bg-rose-500/15 text-rose-400 border border-rose-500/25' :
-                                (obs.riskLevel === 'Medium' ? 'bg-amber-500/15 text-amber-400 border border-amber-500/25' :
-                                'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25')
+                                obs.riskLevel === 'High' ? 'bg-rose-500/15 text-rose-600 border border-rose-500/25' :
+                                (obs.riskLevel === 'Medium' ? 'bg-amber-500/15 text-amber-700 border border-amber-500/25' :
+                                'bg-emerald-500/15 text-emerald-600 border border-emerald-500/25')
                               }`}>
                                 {obs.riskLevel}
                               </span>
@@ -3926,364 +3368,172 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
   }
 
   return (
-    <div className="min-h-screen w-full bg-slate-50/40 text-slate-900 p-4 sm:p-8 font-sans silk-reveal">
-      <div className="max-w-7xl mx-auto space-y-6">
+    <div className="min-h-screen w-full bg-slate-50 text-slate-900 p-4 sm:p-8 font-sans silk-reveal">
+      <div className="max-w-7xl mx-auto space-y-5">
 
-        {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
-          <div className="flex items-center gap-4">
+        {/* Header: back, title, and actions on the right */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
             <button
               onClick={() => setSelectedSubModule('menu')}
-              className="w-10 h-10 bg-slate-800/80 border border-slate-200 rounded-xl flex items-center justify-center hover:bg-slate-700 hover:text-slate-900 transition-all text-slate-600"
+              aria-label="Back"
+              className="w-9 h-9 bg-white border border-slate-200 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-50 transition-colors"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             </button>
             <div>
-              <h1 className="text-3xl font-black tracking-tight">
-                <span className="bg-gradient-to-r from-indigo-400 to-cyan-400 bg-clip-text text-transparent">
-                  Audit &amp; Ageing Suite
-                </span>
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Deep analysis of Trade Receivables (Debtors) &amp; Payables (Creditors) with Fifo ageing
-              </p>
+              <h1 className="text-lg font-semibold text-slate-900">Debtors and creditors</h1>
+              <p className="text-xs text-slate-500">{companyName} · FY {getAuditFy()} · as on {evaluationDate}</p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 self-start md:self-end">
+          <div className="flex flex-wrap items-center gap-2">
             {isDemoData && (
-              <span className="text-[10px] bg-yellow-500/10 border border-yellow-500/20 text-yellow-500 px-3 py-1.5 rounded-full font-bold uppercase tracking-wider">
-                Viewing Demo Data
-              </span>
+              <span className="text-[11px] bg-amber-50 border border-amber-200 text-amber-700 px-2.5 py-1 rounded-full font-medium">Demo data</span>
             )}
             <button
-              onClick={handleDebtorsExport}
-              disabled={debtors.length === 0}
-              className="px-3 py-2 bg-indigo-600/80 hover:bg-indigo-500 text-slate-900 text-xs font-semibold rounded-lg flex items-center gap-1.5 shadow-md disabled:opacity-40 transition-all border border-indigo-500/20"
+              onClick={connectToTally}
+              disabled={connectionStatus === 'connecting'}
+              className="h-9 px-3 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-lg flex items-center gap-1.5 border border-slate-300 disabled:opacity-40 transition-colors"
             >
-              <Download className="w-3.5 h-3.5 text-indigo-300" />
-              Export Debtors Workbook
+              {connectionStatus === 'connecting' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Wifi className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />}
+              {connectionStatus === 'connected' ? companyName : (connectionStatus === 'connecting' ? 'Connecting...' : 'Connect to Tally')}
             </button>
             <button
-              onClick={handleCreditorsExport}
-              disabled={creditors.length === 0}
-              className="px-3 py-2 bg-cyan-600/80 hover:bg-cyan-500 text-slate-900 text-xs font-semibold rounded-lg flex items-center gap-1.5 shadow-md disabled:opacity-40 transition-all border border-cyan-500/20"
+              onClick={handleFetchTallyData}
+              disabled={connectionStatus !== 'connected' || isFetching}
+              className="h-9 px-3 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded-lg flex items-center gap-1.5 disabled:opacity-40 transition-colors"
             >
-              <Download className="w-3.5 h-3.5 text-cyan-300" />
-              Export Creditors Workbook
+              <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
+              {isFetching ? 'Syncing...' : 'Sync'}
+            </button>
+            <button
+              onClick={handleSaveDebtorsSnapshot}
+              disabled={isSavingDebtors || (debtors.length === 0 && creditors.length === 0)}
+              className="h-9 px-3 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium rounded-lg flex items-center gap-1.5 disabled:opacity-40 transition-colors"
+            >
+              <Save className="w-3.5 h-3.5" aria-hidden="true" />
+              {isSavingDebtors ? 'Saving...' : 'Save'}
             </button>
             <button
               onClick={triggerExcelExport}
               disabled={debtors.length === 0 && creditors.length === 0}
-              className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-800 text-xs font-semibold rounded-lg flex items-center gap-1.5 shadow-md disabled:opacity-40 transition-all border border-slate-200"
+              className="h-9 px-3 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-lg flex items-center gap-1.5 border border-slate-300 disabled:opacity-40 transition-colors"
             >
-              <Download className="w-3.5 h-3.5 text-slate-600" />
-              Export Full Portfolio
+              <Download className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+              Export
             </button>
           </div>
         </div>
 
-        {/* Top Controls: Tally Connection & Configuration */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Tally Integration */}
-          <div className="lg:col-span-2 bg-white/50 backdrop-blur-xl border border-slate-200/80 rounded-2xl p-6 shadow-xl flex flex-col justify-between">
+        {/* Period and data source */}
+        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+          <label className="flex items-center gap-1.5">
+            From
+            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
+          </label>
+          <label className="flex items-center gap-1.5">
+            To
+            <input type="date" value={evaluationDate} onChange={(e) => setEvaluationDate(e.target.value)} className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-500" />
+          </label>
+          <label className="h-8 px-3 flex items-center gap-1.5 bg-white border border-dashed border-slate-300 rounded-lg cursor-pointer hover:border-indigo-400">
+            Upload Excel
+            <input type="file" accept=".xlsx,.xls" onChange={handleExcelImport} className="hidden" />
+          </label>
+          {!isDemoData && (
+            <button onClick={loadDemo} className="h-8 px-3 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">Load demo</button>
+          )}
+        </div>
+
+        {/* Summary numbers */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <p className="text-xs text-slate-500">Receivables</p>
+            <p className="text-xl font-semibold text-slate-900 mt-1">₹{metrics.totalDebtors.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <p className="text-xs text-slate-500">Payables</p>
+            <p className="text-xl font-semibold text-slate-900 mt-1">₹{metrics.totalCreditors.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <p className="text-xs text-slate-500">Over 90 days</p>
+            <p className="text-xl font-semibold text-rose-600 mt-1">₹{metrics.debtorsOver90.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <p className="text-xs text-slate-500">High-risk debtors</p>
+            <p className="text-xl font-semibold text-slate-900 mt-1">{metrics.highRiskDebtors}</p>
+          </div>
+        </div>
+
+        {/* Ageing bar */}
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+          <div className="flex h-2 rounded-full overflow-hidden bg-slate-100">
+            <div className="bg-indigo-500" style={{ width: `${activeAgeingTotals.total > 0 ? (activeAgeingTotals.t0_30 / activeAgeingTotals.total) * 100 : 0}%` }} />
+            <div className="bg-cyan-500" style={{ width: `${activeAgeingTotals.total > 0 ? (activeAgeingTotals.t31_60 / activeAgeingTotals.total) * 100 : 0}%` }} />
+            <div className="bg-amber-400" style={{ width: `${activeAgeingTotals.total > 0 ? (activeAgeingTotals.t61_90 / activeAgeingTotals.total) * 100 : 0}%` }} />
+            <div className="bg-orange-500" style={{ width: `${activeAgeingTotals.total > 0 ? (activeAgeingTotals.t91_120 / activeAgeingTotals.total) * 100 : 0}%` }} />
+            <div className="bg-rose-500" style={{ width: `${activeAgeingTotals.total > 0 ? (activeAgeingTotals.t120 / activeAgeingTotals.total) * 100 : 0}%` }} />
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
             <div>
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-8 h-8 bg-indigo-500/10 border border-indigo-500/20 rounded-lg flex items-center justify-center">
-                  <Server className="w-4 h-4 text-indigo-400" />
-                </div>
-                <h2 className="text-lg font-bold text-slate-900">Tally Sync Integration</h2>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
-                <div>
-                  <label className="text-[11px] text-slate-600 font-medium uppercase tracking-wider mb-1.5 block">Tally Port</label>
-                  <input
-                    type="number"
-                    value={tallyPort}
-                    onChange={(e) => setTallyPort(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500/50 transition-all"
-                  />
-                </div>
-                <div>
-                  <button
-                    onClick={connectToTally}
-                    disabled={connectionStatus === 'connecting'}
-                    className="w-full h-[38px] px-4 bg-slate-800 hover:bg-slate-700 text-slate-900 text-sm font-semibold rounded-lg border border-slate-200 transition-all flex items-center justify-center gap-2"
-                  >
-                    {connectionStatus === 'connecting' ? <RefreshCw className="w-4 h-4 animate-spin" /> : (connectionStatus === 'connected' ? <Wifi className="w-4 h-4 text-emerald-400" /> : <WifiOff className="w-4 h-4 text-rose-600 font-bold" />)}
-                    {connectionStatus === 'connected' ? 'Connected' : 'Test Connection'}
-                  </button>
-                </div>
-                <div>
-                  <button
-                    onClick={handleFetchTallyData}
-                    disabled={connectionStatus !== 'connected' || isFetching}
-                    className="w-full h-[38px] px-4 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800/80 disabled:text-slate-500 text-slate-900 text-sm font-semibold rounded-lg transition-all flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/15"
-                  >
-                    {isFetching ? <RefreshCw className="w-4 h-4 animate-spin" /> : 'Fetch Live Ageing'}
-                  </button>
-                </div>
-              </div>
+              <p className="text-slate-500 flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-indigo-500" />0-30 days</p>
+              <p className="font-semibold text-slate-900">₹{activeAgeingTotals.t0_30.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
             </div>
-
-            {connectionStatus === 'connected' && (
-              <div className="mt-4 flex items-center gap-2 bg-emerald-500/5 border border-emerald-500/20 text-emerald-400 px-3 py-1.5 rounded-lg text-xs font-semibold">
-                <CheckCircle2 className="w-4 h-4" />
-                Active Tally Company: {companyName}
-              </div>
-            )}
-          </div>
-
-          {/* Import / Evaluation Parameters */}
-          <div className="bg-white/50 backdrop-blur-xl border border-slate-200/80 rounded-2xl p-6 shadow-xl space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 bg-cyan-500/10 border border-cyan-500/20 rounded-lg flex items-center justify-center">
-                <Clock className="w-4 h-4 text-blue-700 font-bold" />
-              </div>
-              <h2 className="text-lg font-bold text-slate-900">Parameters</h2>
+            <div>
+              <p className="text-slate-500 flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-cyan-500" />31-60 days</p>
+              <p className="font-semibold text-slate-900">₹{activeAgeingTotals.t31_60.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
             </div>
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-[11px] text-slate-600 font-medium uppercase tracking-wider mb-1 block">Scan From</label>
-                  <input
-                    type="date"
-                    value={fromDate}
-                    onChange={(e) => setFromDate(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-indigo-500/50 [color-scheme:dark]"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] text-slate-600 font-medium uppercase tracking-wider mb-1 block">Scan To / Valuation</label>
-                  <input
-                    type="date"
-                    value={evaluationDate}
-                    onChange={(e) => setEvaluationDate(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-indigo-500/50 [color-scheme:dark]"
-                  />
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <label className="flex-1 cursor-pointer h-[38px] border border-dashed border-slate-200 hover:border-indigo-500 rounded-lg flex items-center justify-center gap-2 text-xs font-semibold text-slate-700 hover:text-slate-900 transition-all bg-slate-50/40">
-                  <FileSpreadsheet className="w-4 h-4 text-indigo-400" />
-                  Upload Outstanding Excel
-                  <input type="file" accept=".xlsx,.xls" onChange={handleExcelImport} className="hidden" />
-                </label>
-                {!isDemoData && (
-                  <button
-                    onClick={loadDemo}
-                    className="px-3 bg-slate-800 hover:bg-slate-700 text-xs font-semibold rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 transition-all"
-                  >
-                    Demo
-                  </button>
-                )}
-              </div>
+            <div>
+              <p className="text-slate-500 flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-amber-400" />61-90 days</p>
+              <p className="font-semibold text-slate-900">₹{activeAgeingTotals.t61_90.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
+            </div>
+            <div>
+              <p className="text-slate-500 flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-orange-500" />91-120 days</p>
+              <p className="font-semibold text-slate-900">₹{activeAgeingTotals.t91_120.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
+            </div>
+            <div>
+              <p className="text-slate-500 flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-rose-500" />120+ days</p>
+              <p className="font-semibold text-slate-900">₹{activeAgeingTotals.t120.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
             </div>
           </div>
         </div>
 
-        {/* Metric Cards Banner */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Card 1: Debtors */}
-          <div className="bg-white border border-slate-200/80 shadow-xs p-5 rounded-2xl relative overflow-hidden">
-            <div className="absolute top-0 left-0 w-1 h-full bg-indigo-500"></div>
-            <div className="flex justify-between items-start text-slate-600">
-              <span className="text-xs font-bold uppercase tracking-wider">Total Receivables</span>
-              <Users className="w-4 h-4 text-indigo-400" />
-            </div>
-            <div className="mt-2">
-              <span className="text-2xl font-black text-slate-900">
-                ₹{metrics.totalDebtors.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-              </span>
-              <div className="text-[10px] text-slate-500 mt-1 flex items-center gap-1.5">
-                <span>DSO Cycle: </span>
-                <span className="font-bold text-slate-700">{metrics.avgDSO} Days</span>
-              </div>
-            </div>
+        {/* Tabs and filters */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200">
+          <div className="flex gap-5 text-sm">
+            {[
+              { id: 'debtors', label: 'Debtors' },
+              { id: 'creditors', label: 'Creditors' },
+              { id: 'detailed-bills', label: 'Bills' },
+              { id: 'insights', label: 'Insights' },
+            ].map(t => (
+              <button
+                key={t.id}
+                onClick={() => { setActiveTab(t.id as any); setExpandedParty(null); }}
+                className={`pb-2.5 -mb-px border-b-2 transition-colors ${(activeTab as string) === t.id ? 'border-indigo-600 text-slate-900 font-medium' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
-
-          {/* Card 2: Creditors */}
-          <div className="bg-white border border-slate-200/80 shadow-xs p-5 rounded-2xl relative overflow-hidden">
-            <div className="absolute top-0 left-0 w-1 h-full bg-cyan-500"></div>
-            <div className="flex justify-between items-start text-slate-600">
-              <span className="text-xs font-bold uppercase tracking-wider">Total Payables</span>
-              <Users className="w-4 h-4 text-blue-700 font-bold" />
-            </div>
-            <div className="mt-2">
-              <span className="text-2xl font-black text-slate-900">
-                ₹{metrics.totalCreditors.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-              </span>
-              <div className="text-[10px] text-slate-500 mt-1 flex items-center gap-1.5">
-                <span>DPO Cycle: </span>
-                <span className="font-bold text-slate-700">{metrics.avgDPO} Days</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Card 3: Overdue Critical */}
-          <div className="bg-white border border-slate-200/80 shadow-xs p-5 rounded-2xl relative overflow-hidden">
-            <div className="absolute top-0 left-0 w-1 h-full bg-red-500"></div>
-            <div className="flex justify-between items-start text-slate-600">
-              <span className="text-xs font-bold uppercase tracking-wider">Overdue &gt; 90 Days</span>
-              <AlertTriangle className="w-4 h-4 text-rose-600 font-bold" />
-            </div>
-            <div className="mt-2">
-              <span className="text-2xl font-black text-rose-600 font-bold">
-                ₹{metrics.debtorsOver90.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-              </span>
-              <div className="text-[10px] text-slate-500 mt-1">
-                <span className="font-bold text-red-500/80">{metrics.highRiskDebtors} accounts</span> flagged as High Risk
-              </div>
-            </div>
-          </div>
-
-          {/* Card 4: Concentration Exposure */}
-          <div className="bg-white border border-slate-200/80 shadow-xs p-5 rounded-2xl relative overflow-hidden">
-            <div className="absolute top-0 left-0 w-1 h-full bg-yellow-500"></div>
-            <div className="flex justify-between items-start text-slate-600">
-              <span className="text-xs font-bold uppercase tracking-wider">Credit Concentration</span>
-              <TrendingUp className="w-4 h-4 text-amber-700 font-bold" />
-            </div>
-            <div className="mt-2">
-              <span className="text-2xl font-black text-slate-900">
-                {metrics.concentrationPct.toFixed(1)}%
-              </span>
-              <div className="text-[10px] text-slate-500 mt-1 truncate">
-                Top Client: <span className="font-bold text-slate-700">{metrics.topDebtorName}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Ageing Summary Visual Progress Bars */}
-        <div className="bg-white/30 border border-slate-200/80 rounded-2xl p-6">
-          <h3 className="text-sm font-bold text-slate-600 uppercase tracking-wider mb-4 flex items-center gap-2">
-            <Layers className="w-4 h-4 text-indigo-400" />
-            {activeTab === 'debtors' ? 'Debtors' : 'Creditors'} Ageing Bucket Distribution
-          </h3>
-
-          <div className="space-y-4">
-            {/* Horizontal Stacked Bar */}
-            <div className="h-6 w-full bg-slate-50 rounded-lg overflow-hidden flex border border-slate-200">
-              {activeAgeingTotals.total > 0 ? (
-                <>
-                  <div style={{ width: `${(activeAgeingTotals.t0_30 / activeAgeingTotals.total) * 100}%` }} className="bg-emerald-500/80 hover:opacity-90 transition-all" title="0-30 Days" />
-                  <div style={{ width: `${(activeAgeingTotals.t31_60 / activeAgeingTotals.total) * 100}%` }} className="bg-cyan-500/80 hover:opacity-90 transition-all" title="31-60 Days" />
-                  <div style={{ width: `${(activeAgeingTotals.t61_90 / activeAgeingTotals.total) * 100}%` }} className="bg-yellow-500/80 hover:opacity-90 transition-all" title="61-90 Days" />
-                  <div style={{ width: `${(activeAgeingTotals.t91_120 / activeAgeingTotals.total) * 100}%` }} className="bg-orange-500/80 hover:opacity-90 transition-all" title="91-120 Days" />
-                  <div style={{ width: `${(activeAgeingTotals.t120 / activeAgeingTotals.total) * 100}%` }} className="bg-red-500/80 hover:opacity-90 transition-all" title="120+ Days" />
-                </>
-              ) : (
-                <div className="w-full flex items-center justify-center text-xs text-slate-600 font-mono">No Outstanding Balance</div>
-              )}
-            </div>
-
-            {/* Legend with Metrics */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-              <div className="bg-slate-50/40 p-3 rounded-xl border border-slate-200/60 flex flex-col">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-                  <div className="w-2.5 h-2.5 bg-emerald-500 rounded-full"></div>
-                  0-30 Days
-                </div>
-                <span className="text-sm font-bold text-slate-900 mt-1">₹{activeAgeingTotals.t0_30.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
-                <span className="text-[10px] text-slate-500">{activeAgeingTotals.total > 0 ? ((activeAgeingTotals.t0_30 / activeAgeingTotals.total) * 100).toFixed(1) : 0}%</span>
-              </div>
-              <div className="bg-slate-50/40 p-3 rounded-xl border border-slate-200/60 flex flex-col">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-                  <div className="w-2.5 h-2.5 bg-cyan-500 rounded-full"></div>
-                  31-60 Days
-                </div>
-                <span className="text-sm font-bold text-slate-900 mt-1">₹{activeAgeingTotals.t31_60.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
-                <span className="text-[10px] text-slate-500">{activeAgeingTotals.total > 0 ? ((activeAgeingTotals.t31_60 / activeAgeingTotals.total) * 100).toFixed(1) : 0}%</span>
-              </div>
-              <div className="bg-slate-50/40 p-3 rounded-xl border border-slate-200/60 flex flex-col">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-                  <div className="w-2.5 h-2.5 bg-yellow-500 rounded-full"></div>
-                  61-90 Days
-                </div>
-                <span className="text-sm font-bold text-slate-900 mt-1">₹{activeAgeingTotals.t61_90.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
-                <span className="text-[10px] text-slate-500">{activeAgeingTotals.total > 0 ? ((activeAgeingTotals.t61_90 / activeAgeingTotals.total) * 100).toFixed(1) : 0}%</span>
-              </div>
-              <div className="bg-slate-50/40 p-3 rounded-xl border border-slate-200/60 flex flex-col">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-                  <div className="w-2.5 h-2.5 bg-orange-500 rounded-full"></div>
-                  91-120 Days
-                </div>
-                <span className="text-sm font-bold text-slate-900 mt-1">₹{activeAgeingTotals.t91_120.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
-                <span className="text-[10px] text-slate-500">{activeAgeingTotals.total > 0 ? ((activeAgeingTotals.t91_120 / activeAgeingTotals.total) * 100).toFixed(1) : 0}%</span>
-              </div>
-              <div className="bg-slate-50/40 p-3 rounded-xl border border-slate-200/60 flex flex-col col-span-2 sm:col-span-1">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-                  <div className="w-2.5 h-2.5 bg-red-500 rounded-full"></div>
-                  120+ Days
-                </div>
-                <span className="text-sm font-bold text-slate-900 mt-1">₹{activeAgeingTotals.t120.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
-                <span className="text-[10px] text-slate-500">{activeAgeingTotals.total > 0 ? ((activeAgeingTotals.t120 / activeAgeingTotals.total) * 100).toFixed(1) : 0}%</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Interactive Tabs Menu */}
-        <div className="flex items-center justify-between border-b border-slate-200 pb-px">
-          <div className="flex gap-6">
-            <button
-              onClick={() => { setActiveTab('debtors' as any); setExpandedParty(null); }}
-              className={`pb-3 text-sm font-bold transition-all relative ${activeTab === 'debtors' ? 'text-indigo-600 font-bold' : 'text-slate-600 hover:text-slate-900'}`}
-            >
-              Debtors (Receivables)
-              {activeTab === 'debtors' && <motion.div layoutId="auditActiveTab" className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-500" />}
-            </button>
-            <button
-              onClick={() => { setActiveTab('creditors'); setExpandedParty(null); }}
-              className={`pb-3 text-sm font-bold transition-all relative ${activeTab === 'creditors' as any ? 'text-indigo-600 font-bold' : 'text-slate-600 hover:text-slate-900'}`}
-            >
-              Creditors (Payables)
-              {activeTab === 'creditors' && <motion.div layoutId="auditActiveTab" className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-500" />}
-            </button>
-            <button
-              onClick={() => { setActiveTab('detailed-bills' as any); setExpandedParty(null); }}
-              className={`pb-3 text-sm font-bold transition-all relative ${activeTab === 'detailed-bills' as any ? 'text-indigo-600 font-bold' : 'text-slate-600 hover:text-slate-900'}`}
-            >
-              Detailed Invoices (Bill-Wise)
-              {activeTab === 'detailed-bills' as any && <motion.div layoutId="auditActiveTab" className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-500" />}
-            </button>
-            <button
-              onClick={() => { setActiveTab('insights' as any); setExpandedParty(null); }}
-              className={`pb-3 text-sm font-bold transition-all relative ${activeTab === 'insights' ? 'text-indigo-600 font-bold' : 'text-slate-600 hover:text-slate-900'}`}
-            >
-              Risk &amp; Audit Insights
-              {activeTab === 'insights' && <motion.div layoutId="auditActiveTab" className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-500" />}
-            </button>
-          </div>
-
-          {activeTab !== 'insights' as any && (
-            <div className="flex items-center gap-3 pb-2.5">
-              {/* Search Bar */}
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  placeholder="Search party or GSTIN..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-lg pl-9 pr-3 py-1.5 text-xs text-slate-900 outline-none focus:border-indigo-500/50 w-48 sm:w-60 transition-all"
-                />
-              </div>
-
-              {/* Risk Filter */}
-              <div className="relative flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs">
-                <Filter className="w-3 h-3 text-slate-500" />
-                <select
-                  value={riskFilter}
-                  onChange={(e) => setRiskFilter(e.target.value as any)}
-                  className="bg-transparent text-slate-700 outline-none border-none pr-4 text-xs font-semibold cursor-pointer"
-                >
-                  <option value="All">All Risk</option>
-                  <option value="Low">Low Risk</option>
-                  <option value="Medium">Medium Risk</option>
-                  <option value="High">High Risk</option>
-                </select>
-              </div>
+          {(activeTab as string) !== 'insights' && (
+            <div className="flex items-center gap-2 pb-2">
+              <input
+                type="text"
+                placeholder="Search party"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="h-8 w-44 px-3 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
+              />
+              <select
+                value={riskFilter}
+                onChange={(e) => setRiskFilter(e.target.value as any)}
+                className="h-8 px-2 text-xs bg-white border border-slate-200 rounded-lg outline-none"
+              >
+                <option value="All">All risk</option>
+                <option value="Low">Low</option>
+                <option value="Medium">Medium</option>
+                <option value="High">High</option>
+              </select>
             </div>
           )}
         </div>
@@ -4302,18 +3552,14 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="bg-slate-100 border-b-2 border-slate-200 text-xs text-slate-800 font-bold uppercase tracking-wider">
-                      <th className="py-4 px-5">Party Name</th>
-                      <th className="py-4 px-4">GSTIN</th>
-                      <th className="py-4 px-4 text-right">Total Outstanding</th>
-                      <th className="py-4 px-4 text-center">Pending Since</th>
-                      <th className="py-4 px-4 text-right">Max Delay</th>
-                      <th className="py-4 px-4 text-right">0-30 Days</th>
-                      <th className="py-4 px-4 text-right">31-90 Days</th>
-                      <th className="py-4 px-4 text-right">91+ Days</th>
-                      <th className="py-4 px-4 text-center">Risk Status</th>
-                      <th className="py-4 px-4 text-center">Invoices</th>
-                      <th className="py-4 px-5 text-center">Details</th>
+                    <tr className="border-b border-slate-200 text-xs text-slate-500">
+                      <th className="py-3 px-5 text-left font-medium">Party</th>
+                      <th className="py-3 px-4 text-right font-medium">Outstanding</th>
+                      <th className="py-3 px-4 text-right font-medium">0-30</th>
+                      <th className="py-3 px-4 text-right font-medium">31-90</th>
+                      <th className="py-3 px-4 text-right font-medium">90+</th>
+                      <th className="py-3 px-4 text-center font-medium">Risk</th>
+                      <th className="py-3 px-5 text-center font-medium"><span className="sr-only">Details</span></th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 text-xs">
@@ -4327,64 +3573,39 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                         return (
                           <React.Fragment key={p.partyName}>
                             <tr className={`hover:bg-slate-50/80 transition-colors ${idx % 2 === 0 ? 'bg-slate-50/40' : ''}`}>
-                              <td className="py-3.5 px-5 font-bold text-slate-900 flex flex-col justify-center">
+                              <td className="py-3 px-5">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <span>{p.partyName}</span>
+                                  <span className="font-medium text-slate-900">{p.partyName}</span>
                                   {partyObs.length > 0 && (
-                                    <span className={`px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-wider flex items-center gap-1 ${partyObs.some(o => o.severity === 'High')
-                                      ? 'bg-red-500/10 border border-red-500/20 text-rose-600 font-bold'
-                                      : 'bg-yellow-500/10 border border-yellow-500/20 text-amber-700 font-bold'
-                                      }`}>
-                                      ⚠️ {partyObs.length} Flag{partyObs.length > 1 ? 's' : ''}
+                                    <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${partyObs.some(o => o.severity === 'High') ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-700'}`}>
+                                      {partyObs.length} flag{partyObs.length > 1 ? 's' : ''}
                                     </span>
                                   )}
                                 </div>
-                                <span className="text-[10px] text-slate-500 font-medium mt-0.5">{p.email}</span>
                               </td>
-                              <td className="py-3.5 px-4 font-mono text-slate-700 font-medium">
-                                {p.gstin || <span className="text-slate-600">N/A</span>}
-                              </td>
-                              <td className="py-3.5 px-4 text-right font-black text-slate-900">
-                                <div>₹{p.totalOutstanding.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</div>
+                              <td className="py-3 px-4 text-right">
+                                <div className="font-medium text-slate-900">₹{p.totalOutstanding.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</div>
                                 {p.isAdvancePending && (
-                                  <span className="text-[9px] bg-cyan-500/10 text-blue-700 font-bold border border-cyan-500/20 px-1 py-0.5 rounded font-black tracking-wider mt-0.5 inline-block uppercase">
-                                    {activeTab === 'debtors' ? 'Advance Recd' : 'Advance Paid'}
-                                  </span>
+                                  <span className="text-[10px] text-cyan-700">{activeTab === 'debtors' ? 'Advance received' : 'Advance paid'}</span>
                                 )}
                               </td>
-                              <td className="py-3.5 px-4 text-center text-slate-700 font-mono">
-                                {p.oldestInvoiceDate || <span className="text-slate-600">-</span>}
-                              </td>
-                              <td className="py-3.5 px-4 text-right text-slate-700 font-bold">
-                                {p.oldestInvoiceAge ? (
-                                  <span className={p.oldestInvoiceAge > 90 ? 'text-rose-600 font-bold' : 'text-slate-700'}>
-                                    {p.oldestInvoiceAge} Days
-                                  </span>
-                                ) : '-'}
-                              </td>
-                              <td className="py-3.5 px-4 text-right text-slate-700 font-medium">
+                              <td className="py-3 px-4 text-right text-slate-700">
                                 ₹{p.days0_30.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                               </td>
-                              <td className="py-3.5 px-4 text-right text-slate-600 font-medium">
+                              <td className="py-3 px-4 text-right text-slate-600">
                                 {sum31_90 > 0 ? `₹${sum31_90.toLocaleString('en-IN', { maximumFractionDigits: 0 })}` : '-'}
                               </td>
-                              <td className="py-3.5 px-4 text-right text-slate-500 font-bold">
+                              <td className="py-3 px-4 text-right">
                                 {sum91Plus > 0 ? (
-                                  <span className={sum91Plus > 100000 ? 'text-rose-600 font-bold' : 'text-slate-600'}>
+                                  <span className={sum91Plus > 100000 ? 'text-rose-600 font-medium' : 'text-slate-600'}>
                                     ₹{sum91Plus.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                                   </span>
                                 ) : '-'}
                               </td>
-                              <td className="py-3.5 px-4 text-center">
-                                <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider inline-block ${p.riskStatus === 'High' ? 'bg-red-500/10 border border-red-500/20 text-rose-600 font-bold' :
-                                  p.riskStatus === 'Medium' ? 'bg-yellow-500/10 border border-yellow-500/20 text-amber-700 font-bold' :
-                                    'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400'
-                                  }`}>
+                              <td className="py-3 px-4 text-center">
+                                <span className={`text-xs font-medium ${p.riskStatus === 'High' ? 'text-rose-600' : p.riskStatus === 'Medium' ? 'text-amber-600' : 'text-emerald-600'}`}>
                                   {p.riskStatus}
                                 </span>
-                              </td>
-                              <td className="py-3.5 px-4 text-center font-bold text-slate-600">
-                                {p.invoiceCount}
                               </td>
                               <td className="py-3.5 px-5 text-center">
                                 <button
@@ -4481,7 +3702,7 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
 
                               return (
                                 <tr className="bg-slate-50/70 border-l-2 border-indigo-500 animate-in fade-in slide-in-from-top-1">
-                                  <td colSpan={11} className="py-5 px-6">
+                                  <td colSpan={7} className="py-5 px-6">
                                     <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
 
                                       {/* Left Column: Health Profile & Auditor Summary */}
@@ -5259,7 +4480,7 @@ export default function AuditModule({ onBack }: AuditModuleProps) {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto max-w-full pb-1">
-                    {['All', 'Cash Payment / Sec 40A(3)', 'TDS Deduction Mismatch', 'Transporter Sec 194C(6) Declaration', 'Purchase Sec 194Q (0.1% TDS)', 'Hire Charges Sec 194I(a)', 'Advance Pending Bill Booking', 'Duplicate Invoice Risk', 'Payment Only (No Expense Bill)', 'Vehicle Repairs Outstanding', 'Small Balance Write-Off (< ₹500)', 'Reclassification to Expenditure'].map((cat) => (
+                    {['All', 'Cash Payment / Sec 40A(3)', 'TDS Deduction Mismatch', 'Transporter Sec 194C(6) Declaration', 'Purchase Sec 194Q (0.1% TDS)', 'Hire Charges Sec 194I(a)', 'Duplicate Invoice Risk', 'Payment Only (No Expense Bill)', 'Vehicle Repairs Outstanding', 'Small Balance Write-Off (< ₹500)', 'Reclassification to Expenditure'].map((cat) => (
                       <button
                         key={cat}
                         onClick={() => setScrutinyCategoryFilter(cat)}

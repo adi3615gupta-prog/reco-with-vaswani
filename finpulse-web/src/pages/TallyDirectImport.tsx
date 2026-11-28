@@ -23,6 +23,7 @@ import * as XLSX from 'xlsx-js-style';
 import {
   pingTally,
   fetchCompanyInfo,
+  tallyOfflineHint,
   fetchVouchers,
   clearTallyMetadataCache,
   type TallyVoucherType,
@@ -294,7 +295,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
       if (!alive) {
         setConnectionStatus('error');
         toast.error('Cannot reach Tally', {
-          description: `TallyPrime is not responding on port ${tallyPort}. Make sure Tally is open and set as Server.`,
+          description: tallyOfflineHint(tallyPort),
         });
         return;
       }
@@ -721,7 +722,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
   return (
     <div className="min-h-screen w-full bg-slate-50/40 text-slate-900 p-2 sm:p-4 silk-reveal">
       {/* Header */}
-      <div className="max-w-5xl mx-auto">
+      <div className="max-w-7xl mx-auto">
         <header className="mb-3 bg-white/95 backdrop-blur-xl shadow-xs rounded-2xl px-5 py-2.5 flex flex-wrap items-center justify-between gap-4 border border-slate-200/80">
           <div className="flex items-center gap-3">
             <button
@@ -1065,7 +1066,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                               type="text"
                               value={ledger.name}
                               onChange={e => updateCustomTaxLedger(ledger.id, 'name', e.target.value)}
-                              className="w-full bg-transparent border-none outline-none text-slate-200"
+                              className="w-full bg-transparent border-none outline-none text-slate-800"
                               placeholder="e.g. CGST @ 9% Input"
                             />
                           </td>
@@ -1326,7 +1327,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
               const totalInvAmount = displayData.reduce((s, v) => s + v.totalAmount, 0);
 
               const cards = [
-                { label: 'Total Vouchers', value: displayData.length.toLocaleString(), color: 'text-slate-200', bg: 'bg-slate-100/50', border: 'border-slate-200' },
+                { label: 'Total Vouchers', value: displayData.length.toLocaleString(), color: 'text-slate-800', bg: 'bg-slate-100/50', border: 'border-slate-200' },
                 { label: 'Total Taxable Value', value: `₹${totalTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-cyan-400', bg: 'bg-cyan-500/10', border: 'border-cyan-500/20' },
                 { label: 'Total IGST', value: `₹${totalIgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-blue-400', bg: 'bg-blue-500/10', border: 'border-blue-500/20' },
                 { label: 'Total CGST', value: `₹${totalCgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-purple-400', bg: 'bg-purple-500/10', border: 'border-purple-500/20' },
@@ -1459,7 +1460,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                         <tbody className="divide-y divide-slate-800/60 font-mono">
                           {breakdown.map((row) => (
                             <tr key={row.type} className="hover:bg-slate-100/40 transition-colors">
-                              <td className="px-3 py-2 font-sans font-semibold text-slate-200">{row.type}</td>
+                              <td className="px-3 py-2 font-sans font-semibold text-slate-800">{row.type}</td>
                               <td className="px-3 py-2 text-center text-slate-600">{row.count}</td>
                               <td className="px-3 py-2 text-right text-cyan-300">{row.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                               <td className="px-3 py-2 text-right text-blue-300">{row.igst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
@@ -1579,7 +1580,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                               className={`transition-colors ${isCurrentFiltered ? 'bg-cyan-950/40 border-l-4 border-l-cyan-400' : 'hover:bg-slate-100/40'
                                 }`}
                             >
-                              <td className="px-3 py-2 font-sans font-bold text-slate-200">{row.label}</td>
+                              <td className="px-3 py-2 font-sans font-bold text-slate-800">{row.label}</td>
                               <td className="px-3 py-2 text-center text-slate-600">{row.count}</td>
                               <td className="px-3 py-2 text-right text-cyan-300">₹{row.grossInward.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                               <td className={`px-3 py-2 text-right ${row.reversals < 0 ? 'text-amber-400 font-bold' : 'text-slate-500'}`}>
@@ -1735,7 +1736,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                   {/* Table Control Header */}
                   <div className="bg-slate-50/90 px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-slate-200">📋 Vouchers Data Table</span>
+                      <span className="text-sm font-bold text-slate-800">📋 Vouchers Data Table</span>
                       <span className="text-xs text-slate-600 font-mono">({totalItems.toLocaleString()} vouchers)</span>
                     </div>
 
@@ -1789,7 +1790,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                             setPageSize(Number(e.target.value));
                             setCurrentPage(1);
                           }}
-                          className="bg-slate-100 border border-slate-200 text-slate-200 rounded px-2 py-1 font-mono text-xs outline-none cursor-pointer"
+                          className="bg-slate-100 border border-slate-200 text-slate-800 rounded px-2 py-1 font-mono text-xs outline-none cursor-pointer"
                         >
                           <option value={25}>25</option>
                           <option value={50}>50</option>
@@ -1938,7 +1939,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
             <span className="w-2 h-2 rounded-full bg-teal-400 animate-pulse inline-block" />
             Tally Engine Console Debugger (Active Logs)
           </p>
-          <div className="h-60 overflow-y-auto bg-black/60 border border-slate-900 rounded-xl p-3 font-mono text-[10px] text-slate-600 space-y-1.5 select-all scrollbar-thin">
+          <div className="h-60 overflow-y-auto bg-white/60 border border-slate-900 rounded-xl p-3 font-mono text-[10px] text-slate-600 space-y-1.5 select-all scrollbar-thin">
             {logs.length === 0 ? (
               <span className="text-slate-600 italic">No logs recorded yet. Connect to Tally and click 'Fetch Vouchers'.</span>
             ) : (

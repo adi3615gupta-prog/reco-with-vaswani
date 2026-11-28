@@ -44,3 +44,15 @@ Last activity: 2026-11-15 — Executed all 3 plans and passed ponytail quality r
 - Milestone v2.6 completed: Phase 37 — Enterprise Deep Audit Remediation & Full-Stack Hardening.
 - Milestone v2.8 completed: Phase 39 — A-to-Z GST & VAT Notices & Orders Enterprise Suite.
 - Milestone v2.9 SHIPPED 2026-11-15: Phase 40 — Comprehensive Inter-Module Decoupling, Standalone Self-Sufficiency & Scoped Tally Session Management; Phase 41 — Suite 09 GSTR-2B Direct Inward Entry to TallyPrime & Database Audit Ledger.
+
+## Quick Tasks Completed
+
+| Task | Date | Status | Notes |
+|---|---|---|---|
+| 20261127-notices-pending-fixes | 2026-11-27 | complete (tests, browser check) | APL-01 pre-fill, order-own reference, inferred-amount warning, deadline label, filtered chips, client GSTIN label, same-order guard, zero-merge Excel helper, analysis engine order markers. Commits and finpulse-web sync pending user decision. |
+| 20261128-web-suite-parity | 2026-11-28 | complete (read-only audit, browser check, engine run) | Web: only GST Reco + Income Tax online. Income Tax output identical to desktop. Reco matching identical, but website file reading is older (sheet guessing, Sheet2/CDNR auto debit notes). Synced 2026-11-28: website now reads files like the software (parseFile, worker, asyncWorkerService, Index Sheet2/CDNR removed). |
+| 20261128-tally-bridge-extension | 2026-11-28 | complete (prototype; real Tally via test relay) | Chrome extension finpulse-web/tally-bridge-extension; website Tally Direct Import + Ledger Import use it. Extension not yet loaded in real Chrome or published to Chrome Web Store. |
+| 20261128-web-open-7-modules | 2026-11-28 | complete (browser check) | Web: audit, clause44, depreciation, fin-statements, tracker, gstin-scan, voucher-reclass opened. safeApiFetch answers 503 "desktop app only" on web. Monthly audit inside Audit shows desktop notice. Phase 47 planned (local folder storage). |
+| 47-01 web folder storage + Monthly Audit | 2026-11-28 | complete (5 tests, browser check with stubbed picker) | Website saves Monthly Audit to a user-chosen folder (FinPulse Data/*.json), same API shapes as monthly_audit_routes.js. Wave 2 (other audit save/load) pending. |
+| 47-02 web audit storage (wave 2) | 2026-11-28 | complete (4 tests, browser Depreciation save) | Clause 44, Depreciation, CMA, SA 530, Debtors, Fin Statements, Reco runs save/load to the data folder. Reco Save/History back on web; bank-cma opened. Income Tax save not ported. |
+| 45-01 TDS on the website | 2026-11-28 | complete (parity test sqlite3 vs sql.js, browser reset wrote tds.sqlite) | Website runs the desktop tds_routes.js unchanged over sql.js; DB in data folder. New dependency sql.js. Local snapshots desktop-only. Full UI flow not clicked through. |

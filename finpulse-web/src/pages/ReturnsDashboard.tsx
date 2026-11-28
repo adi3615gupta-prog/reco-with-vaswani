@@ -37,6 +37,7 @@ import ReturnsAutoIngestDeck from '@/components/ReturnsAutoIngestDeck';
 import CredentialsVaultModal, { VaultClient } from '@/components/CredentialsVaultModal';
 import ImsMasterManager from '@/components/ImsMasterManager';
 import Gstr2bMasterDownloader from '@/components/Gstr2bMasterDownloader';
+import Gstr3bDownloader from '@/components/Gstr3bDownloader';
 import Gstr1MasterDownloader from '@/components/Gstr1MasterDownloader';
 import Gstr1WorkingSheet from '@/components/Gstr1WorkingSheet';
 import ReturnsTrackingMaster from '@/components/ReturnsTrackingMaster';
@@ -46,7 +47,7 @@ import { normalizeActionMonth } from '@/lib/geminiApi';
 
 interface ReturnsDashboardProps {
   onBack: () => void;
-  initialTab?: 'working3b' | 'matrix' | 'ims2b' | 'gstr2b_downloader' | 'gstr1_working' | 'gstr1_downloader' | 'returns_tracking';
+  initialTab?: 'working3b' | 'matrix' | 'ims2b' | 'gstr2b_downloader' | 'gstr3b_downloader' | 'gstr1_working' | 'gstr1_downloader' | 'returns_tracking';
   targetClientGstin?: string;
   targetClientName?: string;
   targetFy?: string;
@@ -65,7 +66,7 @@ export default function ReturnsDashboard({
 }: ReturnsDashboardProps) {
   const confirm = useConfirm();
   // Navigation & View States
-  const [activeTab, setActiveTab] = useState<'working3b' | 'matrix' | 'ims2b' | 'gstr2b_downloader' | 'gstr1_working' | 'gstr1_downloader' | 'returns_tracking'>(initialTab || 'working3b');
+  const [activeTab, setActiveTab] = useState<'working3b' | 'matrix' | 'ims2b' | 'gstr2b_downloader' | 'gstr3b_downloader' | 'gstr1_working' | 'gstr1_downloader' | 'returns_tracking'>(initialTab || 'working3b');
   const [selectedMonth, setSelectedMonth] = useState<GSTR3BMonthKey>('April');
   const [matrixDensity, setMatrixDensity] = useState<'compact' | 'relaxed'>('compact');
   const [matrixViewMode, setMatrixViewMode] = useState<'monthly' | 'cumulative'>('monthly');
@@ -2484,7 +2485,7 @@ export default function ReturnsDashboard({
                 <button
                   type="button"
                   onClick={() => setIsEditModalOpen(true)}
-                  className="text-slate-400 hover:text-slate-600 p-0.5 rounded hover:bg-slate-100 transition-colors shrink-0"
+                  className="text-slate-500 hover:text-slate-600 p-0.5 rounded hover:bg-slate-100 transition-colors shrink-0"
                   title="Edit Taxpayer / Firm Details"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
@@ -2492,7 +2493,7 @@ export default function ReturnsDashboard({
               </div>
               <div className="flex items-center gap-2 text-xs text-slate-500 font-mono flex-wrap">
                 <span>GST No. <strong className="text-slate-700">{workingData.profile.gstin || '27AAGCD4105L1ZO'}</strong></span>
-                <span className="text-slate-300 hidden sm:inline">•</span>
+                <span className="text-slate-700 hidden sm:inline">•</span>
                 <span className="hidden sm:inline text-slate-600 truncate max-w-md">
                   {workingData.profile.address || 'Plot No. 185 And 186, Office No. 112 & 113, Kohinoor Majestic Building, Pimpri Chinchwad, Pune 411019'}
                 </span>
@@ -2514,7 +2515,7 @@ export default function ReturnsDashboard({
                 <span className="text-[10px] font-mono font-bold bg-slate-100 text-slate-700 px-1.5 py-0.2 rounded-full">
                   {clientsHub.length || vaultClients.length}
                 </span>
-                <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isClientDropdownOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`w-3.5 h-3.5 text-slate-500 transition-transform ${isClientDropdownOpen ? 'rotate-180' : ''}`} />
               </button>
 
               {isClientDropdownOpen && (
@@ -2522,7 +2523,7 @@ export default function ReturnsDashboard({
                   <div className="fixed inset-0 z-40" onClick={() => setIsClientDropdownOpen(false)} />
                   <div className="absolute left-0 top-full mt-2 w-80 sm:w-96 bg-white border border-slate-200 rounded-2xl shadow-2xl p-3 z-50 animate-pop-in ring-1 ring-slate-200">
                     <div className="relative mb-2">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={clientSearchQuery}
@@ -2557,7 +2558,7 @@ export default function ReturnsDashboard({
                                   <Building2 className="w-3.5 h-3.5 text-blue-500 shrink-0" />
                                   <span className="truncate">{c.trade_name || c.legal_name || 'Client'}</span>
                                 </div>
-                                <div className="text-[11px] font-mono text-slate-400 mt-0.5">
+                                <div className="text-[11px] font-mono text-slate-500 mt-0.5">
                                   {c.gstin}
                                 </div>
                               </div>
@@ -2580,7 +2581,7 @@ export default function ReturnsDashboard({
                     </div>
 
                     <div className="pt-2 mt-1 border-t border-slate-100 text-[11px] flex items-center justify-between">
-                      <span className="text-slate-400">Total: {clientsHub.length || vaultClients.length} clients</span>
+                      <span className="text-slate-500">Total: {clientsHub.length || vaultClients.length} clients</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -2770,7 +2771,7 @@ export default function ReturnsDashboard({
         // Cell helper
         const renderCell = (val: number, isCurrency = true, isMuted = false, isBold = false, colorClass = '') => {
           if (!val || val === 0) {
-            return <span className="text-slate-400 font-mono">-</span>;
+            return <span className="text-slate-500 font-mono">-</span>;
           }
           return (
             <span className={`font-mono tabular-nums ${isBold ? 'font-bold' : ''} ${colorClass || (isMuted ? 'text-slate-600' : 'text-slate-900')}`}>
@@ -2801,7 +2802,7 @@ export default function ReturnsDashboard({
                 {/* Financial Year Selector */}
                 <div className="flex items-center gap-1.5">
                   <label htmlFor="gstr3b-fy-banner-select" className="text-xs font-semibold text-slate-600 flex items-center gap-1">
-                    <span className="material-symbols-outlined text-slate-400 text-[18px]">calendar_today</span>
+                    <span className="material-symbols-outlined text-slate-500 text-[18px]">calendar_today</span>
                     <span>FY:</span>
                   </label>
                   <div className="relative">
@@ -2832,7 +2833,7 @@ export default function ReturnsDashboard({
                 {/* Month Selector */}
                 <div className="flex items-center gap-1.5">
                   <label htmlFor="gstr3b-month-select" className="text-xs font-semibold text-slate-600 flex items-center gap-1">
-                    <span className="material-symbols-outlined text-slate-400 text-[18px]">calendar_month</span>
+                    <span className="material-symbols-outlined text-slate-500 text-[18px]">calendar_month</span>
                     <span>Month:</span>
                   </label>
                   <div className="relative">
@@ -2960,7 +2961,7 @@ export default function ReturnsDashboard({
                     handleManualSave();
                   }}
                   disabled={isSyncingToServer || isSheetLocked}
-                  className={`px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs transition-all hover:scale-[1.02] ring-1 ring-slate-900 cursor-pointer ${
+                  className={`px-3.5 py-1.5 bg-white hover:bg-slate-50 text-slate-900 text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs transition-all hover:scale-[1.02] ring-1 ring-slate-300 border border-slate-300 cursor-pointer ${
                     isSheetLocked ? 'opacity-40 cursor-not-allowed' : 'disabled:opacity-50'
                   }`}
                   title={isSheetLocked ? `${selectedMonth} is locked against saving` : 'Save complete 3B Working Sheet to Server & Local Storage (Ctrl+S)'}
@@ -2971,7 +2972,7 @@ export default function ReturnsDashboard({
                     <Save className="w-3.5 h-3.5 text-emerald-400" />
                   )}
                   <span>{isSyncingToServer ? 'Saving...' : 'Save Working'}</span>
-                  <kbd className="hidden sm:inline text-[9px] px-1 py-0.2 rounded bg-slate-800 font-mono text-slate-300 border border-slate-700">
+                  <kbd className="hidden sm:inline text-[9px] px-1 py-0.2 rounded bg-slate-100 font-mono text-slate-500 border border-slate-300">
                     Ctrl+S
                   </kbd>
                 </button>
@@ -3000,12 +3001,12 @@ export default function ReturnsDashboard({
                 >
                   {isSheetLocked ? (
                     <>
-                      <Lock className="w-4 h-4 text-white" />
+                      <Lock className="w-4 h-4 text-slate-900" />
                       <span>Locked (Unlock {selectedMonth.slice(0, 3)})</span>
                     </>
                   ) : (
                     <>
-                      <Unlock className="w-4 h-4 text-white" />
+                      <Unlock className="w-4 h-4 text-slate-900" />
                       <span>Lock {selectedMonth.slice(0, 3)} Sheet</span>
                     </>
                   )}
@@ -3059,7 +3060,7 @@ export default function ReturnsDashboard({
             <div className="frosted-glass rounded-2xl border border-slate-300 shadow-[0_2px_12px_rgba(0,0,0,0.03)] overflow-hidden transition-all duration-300">
               <div
                 onClick={() => setIsAutoIngestDeckCollapsed(prev => !prev)}
-                className="bg-slate-900 hover:bg-slate-800 text-white px-5 py-2.5 flex items-center justify-between cursor-pointer select-none transition-colors border-b border-slate-800"
+                className="bg-slate-50 hover:bg-slate-100 text-slate-900 px-5 py-2.5 flex items-center justify-between cursor-pointer select-none transition-colors border-b border-slate-200"
               >
                 <div className="flex items-center gap-2.5">
                   <span className="material-symbols-outlined text-indigo-400 text-[18px]">sync_alt</span>
@@ -3071,17 +3072,17 @@ export default function ReturnsDashboard({
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-slate-400 font-medium">
+                  <span className="text-[11px] text-slate-500 font-medium">
                     {isAutoIngestDeckCollapsed ? 'Click to Expand Cockpits' : 'Click to Collapse Cockpits'}
                   </span>
-                  <span className="material-symbols-outlined text-[18px] text-slate-300 transition-transform duration-300">
+                  <span className="material-symbols-outlined text-[18px] text-slate-500 transition-transform duration-300">
                     {isAutoIngestDeckCollapsed ? 'expand_more' : 'expand_less'}
                   </span>
                 </div>
               </div>
 
               {!isAutoIngestDeckCollapsed && (
-                <div className="p-2 sm:p-3.5 bg-slate-950/60 w-full min-w-0">
+                <div className="p-2 sm:p-3.5 bg-slate-50/60 w-full min-w-0">
                   <ReturnsAutoIngestDeck
                     compactMode={true}
                     selectedMonth={selectedMonth}
@@ -3160,7 +3161,7 @@ export default function ReturnsDashboard({
             {/* MAIN GSTR-3B WORKING SHEET TABLE - EXACT MATCH WITH REFERENCE IMAGE */}
             <div className="frosted-glass rounded-2xl border border-slate-300 shadow-[0_4px_24px_rgba(0,0,0,0.04)] overflow-hidden transition-all duration-300">
               {/* Computation Heading Bar */}
-              <div className="bg-slate-900 text-white px-5 py-3 rounded-t-2xl flex items-center justify-between flex-wrap gap-2 border-b border-slate-800 shadow-md">
+              <div className="bg-slate-50 text-slate-900 px-5 py-3 rounded-t-2xl flex items-center justify-between flex-wrap gap-2 border-b border-slate-800 shadow-md">
                 <div className="flex items-center gap-2">
                   <span className="material-symbols-outlined text-amber-300 text-[20px]">table_view</span>
                   <span className="font-bold text-sm tracking-wide uppercase">
@@ -3168,7 +3169,7 @@ export default function ReturnsDashboard({
                   </span>
                 </div>
                 <div className="flex items-center gap-2.5">
-                  <span className="text-xs font-mono text-slate-300 font-medium hidden sm:inline">
+                  <span className="text-xs font-mono text-slate-700 font-medium hidden sm:inline">
                     Month: {selectedMonth.toUpperCase()} {currentMonthData.year} | Currency: INR (₹)
                   </span>
                   <button
@@ -3184,10 +3185,10 @@ export default function ReturnsDashboard({
                     }}
                     className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
                       isSheetLocked
-                        ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 shadow-xs'
+                        ? 'bg-rose-50 text-rose-700 border border-rose-300 shadow-xs'
                         : isEditMode
                           ? 'bg-amber-500 text-white shadow-xs'
-                          : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                          : 'bg-white hover:bg-slate-100 text-slate-800 border border-slate-300'
                     }`}
                     title={isSheetLocked ? `${selectedMonth} is locked. Click to enter password and unlock.` : isEditMode ? 'Lock Table' : 'Edit Sub-Accounts'}
                   >
@@ -3231,7 +3232,7 @@ export default function ReturnsDashboard({
                     className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-all ${
                       isSheetLocked
                         ? 'opacity-40 cursor-not-allowed bg-slate-800/50 text-slate-500 border-slate-700/50'
-                        : 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 cursor-pointer'
+                        : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 cursor-pointer'
                     }`}
                   >
                     <span className={`material-symbols-outlined text-[15px] ${isSheetLocked ? 'text-slate-500' : 'text-rose-400'}`}>restart_alt</span>
@@ -3259,10 +3260,10 @@ export default function ReturnsDashboard({
                     className={`px-2 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 border transition-all ${
                       isSheetLocked || Object.values(lockedMonths).some(Boolean)
                         ? 'opacity-40 cursor-not-allowed bg-slate-800/50 text-slate-500 border-slate-700/50'
-                        : 'bg-slate-800 hover:bg-rose-900/40 text-slate-300 hover:text-rose-200 border border-slate-700 hover:border-rose-500/30 cursor-pointer'
+                        : 'bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-300 hover:border-rose-300 cursor-pointer'
                     }`}
                   >
-                    <span className="material-symbols-outlined text-[14px] text-slate-400">delete_sweep</span>
+                    <span className="material-symbols-outlined text-[14px] text-slate-500">delete_sweep</span>
                     <span className="hidden sm:inline">Reset 12M</span>
                   </button>
 
@@ -3270,7 +3271,7 @@ export default function ReturnsDashboard({
                   <button
                     onClick={() => setIsComputationTableCollapsed(prev => !prev)}
                     title={isComputationTableCollapsed ? 'Expand Computation Sheet' : 'Collapse Computation Sheet'}
-                    className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-all cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 transition-all cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-[16px] transition-transform duration-300">
                       {isComputationTableCollapsed ? 'expand_more' : 'expand_less'}
@@ -3890,7 +3891,7 @@ export default function ReturnsDashboard({
                     {/* RCM Category 1: RCM on Transport Charges */}
                     <tr className="hover:bg-slate-50/80 transition-colors bg-white">
                       <td className="py-2 px-4 font-sans text-xs text-slate-700 border-r border-slate-200 pl-8 flex items-center gap-2">
-                        <span className="text-slate-400 font-mono text-[11px]">•</span>
+                        <span className="text-slate-500 font-mono text-[11px]">•</span>
                         <span>RCM on Transport Charges</span>
                       </td>
                       <td className="py-2 px-4 text-right tabular-nums text-slate-900 border-r border-slate-200">
@@ -3941,7 +3942,7 @@ export default function ReturnsDashboard({
                     {/* RCM Category 2: RCM on Security Charges */}
                     <tr className="hover:bg-slate-50/80 transition-colors bg-slate-50/30">
                       <td className="py-2 px-4 font-sans text-xs text-slate-700 border-r border-slate-200 pl-8 flex items-center gap-2">
-                        <span className="text-slate-400 font-mono text-[11px]">•</span>
+                        <span className="text-slate-500 font-mono text-[11px]">•</span>
                         <span>RCM on Security Charges</span>
                       </td>
                       <td className="py-2 px-4 text-right tabular-nums text-slate-900 border-r border-slate-200">
@@ -3992,7 +3993,7 @@ export default function ReturnsDashboard({
                     {/* RCM Category 3: RCM on Guest House Charges */}
                     <tr className="hover:bg-slate-50/80 transition-colors bg-white">
                       <td className="py-2 px-4 font-sans text-xs text-slate-700 border-r border-slate-200 pl-8 flex items-center gap-2">
-                        <span className="text-slate-400 font-mono text-[11px]">•</span>
+                        <span className="text-slate-500 font-mono text-[11px]">•</span>
                         <span>RCM on Guest House Charges</span>
                       </td>
                       <td className="py-2 px-4 text-right tabular-nums text-slate-900 border-r border-slate-200">
@@ -4043,7 +4044,7 @@ export default function ReturnsDashboard({
                     {/* RCM Category 4: RCM on Advocate Charges */}
                     <tr className="hover:bg-slate-50/80 transition-colors bg-slate-50/30">
                       <td className="py-2 px-4 font-sans text-xs text-slate-700 border-r border-slate-200 pl-8 flex items-center gap-2">
-                        <span className="text-slate-400 font-mono text-[11px]">•</span>
+                        <span className="text-slate-500 font-mono text-[11px]">•</span>
                         <span>RCM on Advocate Charges</span>
                       </td>
                       <td className="py-2 px-4 text-right tabular-nums text-slate-900 border-r border-slate-200">
@@ -4618,7 +4619,7 @@ export default function ReturnsDashboard({
                               }}
                               className={`text-[9px] border px-1.5 py-0.2 rounded font-sans font-semibold ${
                                 isSheetLocked
-                                  ? 'opacity-40 cursor-not-allowed bg-slate-100 text-slate-400 border-slate-300'
+                                  ? 'opacity-40 cursor-not-allowed bg-slate-100 text-slate-500 border-slate-300'
                                   : 'bg-amber-100 hover:bg-amber-200 text-amber-800 border-amber-300 cursor-pointer'
                               }`}
                               title={isSheetLocked ? 'Sheet is locked' : 'Reset Total ITC Available to auto-calculated from Inward Supplies'}
@@ -4725,7 +4726,7 @@ export default function ReturnsDashboard({
                               }}
                               className={`text-[9px] border px-1.5 py-0.2 rounded font-sans font-semibold ${
                                 isSheetLocked
-                                  ? 'opacity-40 cursor-not-allowed bg-slate-100 text-slate-400 border-slate-300'
+                                  ? 'opacity-40 cursor-not-allowed bg-slate-100 text-slate-500 border-slate-300'
                                   : 'bg-amber-100 hover:bg-amber-200 text-amber-800 border-amber-300 cursor-pointer'
                               }`}
                               title={isSheetLocked ? 'Sheet is locked' : 'Reset to Auto Rule 88A calculation'}
@@ -4773,7 +4774,7 @@ export default function ReturnsDashboard({
                           />
                         ) : renderCell(adj.igst ? -adj.igst : 0)}
                       </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-slate-400">-</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-slate-500">-</td>
                     </tr>
 
                     {/* (-) GST TDS/TCS Opening Cash Balance */}
@@ -5014,16 +5015,16 @@ export default function ReturnsDashboard({
                     </tr>
 
                     {/* Balance Payable if any (Bottom Total Final Payment) */}
-                    <tr className="bg-slate-900 text-white font-bold text-sm">
-                      <td className="py-3.5 px-4 font-sans text-white font-bold border-r border-slate-800 uppercase tracking-wide">
+                    <tr className="bg-slate-50 text-slate-900 font-bold text-sm">
+                      <td className="py-3.5 px-4 font-sans text-slate-900 font-bold border-r border-slate-800 uppercase tracking-wide">
                         Balance Payable if any (Challan PMT-06 Net Outflow)
                       </td>
-                      <td className="py-3.5 px-4 text-right tabular-nums border-r border-slate-800 text-slate-400">-</td>
-                      <td className="py-3.5 px-4 text-right tabular-nums border-r border-slate-800 text-slate-300">
-                        {renderCell(netCgstDeposit, true, false, true, 'text-slate-200')}
+                      <td className="py-3.5 px-4 text-right tabular-nums border-r border-slate-800 text-slate-500">-</td>
+                      <td className="py-3.5 px-4 text-right tabular-nums border-r border-slate-800 text-slate-700">
+                        {renderCell(netCgstDeposit, true, false, true, 'text-slate-800')}
                       </td>
-                      <td className="py-3.5 px-4 text-right tabular-nums border-r border-slate-800 text-slate-300">
-                        {renderCell(netSgstDeposit, true, false, true, 'text-slate-200')}
+                      <td className="py-3.5 px-4 text-right tabular-nums border-r border-slate-800 text-slate-700">
+                        {renderCell(netSgstDeposit, true, false, true, 'text-slate-800')}
                       </td>
                       <td className="py-3.5 px-4 text-right tabular-nums border-r border-slate-800 text-indigo-300">
                         {renderCell(netIgstDeposit, true, false, true, 'text-indigo-300')}
@@ -5079,12 +5080,12 @@ export default function ReturnsDashboard({
                   <span className="material-symbols-outlined text-amber-300 text-[18px]">verified</span>
                 </div>
                 <div className="mt-2">
-                  <div className="font-mono text-2xl font-extrabold text-white tabular-nums">₹ {formatCur(finalNetCashDeposit)}</div>
+                  <div className="font-mono text-2xl font-extrabold text-slate-900 tabular-nums">₹ {formatCur(finalNetCashDeposit)}</div>
                   <p className="font-body-sm text-xs text-indigo-200 mt-0.5">Includes RCM Liability of ₹ {formatCur(rcmPayableVal)}</p>
                 </div>
                 <div className="mt-3 pt-2 border-t border-white/15 flex items-center justify-between text-[11px] font-mono">
                   <span className="text-indigo-200">TDS/TCS Adjusted:</span>
-                  <span className="text-white font-semibold">₹ {formatCur(tdsTcs.total)} Offset</span>
+                  <span className="text-slate-900 font-semibold">₹ {formatCur(tdsTcs.total)} Offset</span>
                 </div>
               </div>
             </div>
@@ -5105,12 +5106,12 @@ export default function ReturnsDashboard({
                   </div>
                   {/* Presets */}
                   <div className="flex items-center gap-1 text-[10px]">
-                    <span className="text-slate-400 font-semibold mr-1">Presets:</span>
+                    <span className="text-slate-500 font-semibold mr-1">Presets:</span>
                     <button
                       type="button"
                       disabled={isSheetLocked}
                       onClick={() => handleSetoffPreset('auto')}
-                      className={`px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold transition-all shadow-xs ${
+                      className={`px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 font-bold transition-all shadow-xs ${
                         isSheetLocked ? 'opacity-40 cursor-not-allowed' : ''
                       }`}
                       title={isSheetLocked ? 'Locked' : 'Auto Rule 88A'}
@@ -5184,7 +5185,7 @@ export default function ReturnsDashboard({
                         <span>Applied IGST:</span>
                         <span className="font-bold">₹ {formatCur(igstAppliedToIgst)}</span>
                       </div>
-                      <div className="flex justify-between text-slate-400">
+                      <div className="flex justify-between text-slate-500">
                         <span>Residual:</span>
                         <span>₹ {formatCur(residualIgst)}</span>
                       </div>
@@ -5209,7 +5210,7 @@ export default function ReturnsDashboard({
                         <span>Applied CGST:</span>
                         <span className="font-bold">₹ {formatCur(cgstAppliedToCgst)}</span>
                       </div>
-                      <div className="flex justify-between text-slate-400">
+                      <div className="flex justify-between text-slate-500">
                         <span>Cross IGST:</span>
                         <span>Locked</span>
                       </div>
@@ -5234,7 +5235,7 @@ export default function ReturnsDashboard({
                         <span>Applied SGST:</span>
                         <span className="font-bold">₹ {formatCur(sgstAppliedToSgst)}</span>
                       </div>
-                      <div className="flex justify-between text-slate-400">
+                      <div className="flex justify-between text-slate-500">
                         <span>Cross CGST:</span>
                         <span>Blocked</span>
                       </div>
@@ -5258,7 +5259,7 @@ export default function ReturnsDashboard({
                       <Landmark className="w-4 h-4 text-slate-700" />
                       <h4 className="text-xs font-bold text-slate-900">Electronic Credit Ledger</h4>
                     </div>
-                    <span className="text-[10px] text-slate-400 font-mono">Closing C/F</span>
+                    <span className="text-[10px] text-slate-500 font-mono">Closing C/F</span>
                   </div>
                   <div className="mt-3 space-y-2 text-xs font-mono">
                     <div className="flex justify-between items-center py-1 px-2 rounded-lg bg-slate-50">
@@ -5298,7 +5299,7 @@ export default function ReturnsDashboard({
                   </div>
                   <div className="hidden md:flex items-center gap-2 text-xs text-slate-500 font-mono">
                     <span>Client: <strong className="text-slate-800">{workingData.profile.firmName || 'DYP INFRAPROJECTS'}</strong></span>
-                    <span className="text-slate-300">•</span>
+                    <span className="text-slate-700">•</span>
                     <span>Net Payable: <strong className="text-indigo-600 font-bold">₹ {formatCur(finalNetCashDeposit)}</strong></span>
                   </div>
                 </div>
@@ -5352,12 +5353,12 @@ export default function ReturnsDashboard({
                   >
                     {isSheetLocked ? (
                       <>
-                        <Lock className="w-4 h-4 text-white" />
+                        <Lock className="w-4 h-4 text-slate-900" />
                         <span>Locked (Unlock {selectedMonth.slice(0, 3)})</span>
                       </>
                     ) : (
                       <>
-                        <Unlock className="w-4 h-4 text-white" />
+                        <Unlock className="w-4 h-4 text-slate-900" />
                         <span>Lock {selectedMonth.slice(0, 3)} Sheet</span>
                       </>
                     )}
@@ -5379,9 +5380,9 @@ export default function ReturnsDashboard({
                     title={`Launch Chrome autopilot to automatically upload ${selectedMonth} GSTR-3B JSON directly into GST Portal`}
                   >
                     {isUploadingPortalJson ? (
-                      <RefreshCw className="w-4 h-4 animate-spin text-white" />
+                      <RefreshCw className="w-4 h-4 animate-spin text-slate-900" />
                     ) : (
-                      <UploadCloud className="w-4 h-4 text-white" />
+                      <UploadCloud className="w-4 h-4 text-slate-900" />
                     )}
                     <span>{isUploadingPortalJson ? 'Uploading to Portal...' : 'Upload JSON directly to Portal'}</span>
                     <div className="absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-1000 bg-gradient-to-r from-transparent via-white/25 to-transparent"></div>
@@ -5455,9 +5456,9 @@ export default function ReturnsDashboard({
                 <div>
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-medium mb-1">
                     <span className="hover:text-slate-800 cursor-pointer">Suite 04</span>
-                    <ChevronRight className="w-3 h-3 text-slate-400" />
+                    <ChevronRight className="w-3 h-3 text-slate-500" />
                     <span className="hover:text-slate-800 cursor-pointer">Returns Preparation &amp; Filing</span>
-                    <ChevronRight className="w-3 h-3 text-slate-400" />
+                    <ChevronRight className="w-3 h-3 text-slate-500" />
                     <span className="text-slate-800 font-bold">FY360° Reconciliation Matrix</span>
                   </div>
                   <div className="flex items-center gap-2.5 flex-wrap">
@@ -5610,7 +5611,7 @@ export default function ReturnsDashboard({
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full xl:w-auto">
                 <div className="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs min-w-[110px] sm:min-w-[120px]">
-                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block font-sans">IGST BALANCE</span>
+                  <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block font-sans">IGST BALANCE</span>
                   <span className="font-mono text-xs sm:text-sm font-bold text-slate-900 block mt-0.5">
                     ₹ {formatCur(igstClosingBal)}
                   </span>
@@ -5620,7 +5621,7 @@ export default function ReturnsDashboard({
                 </div>
 
                 <div className="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs min-w-[110px] sm:min-w-[120px]">
-                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block font-sans">CGST BALANCE</span>
+                  <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block font-sans">CGST BALANCE</span>
                   <span className="font-mono text-xs sm:text-sm font-bold text-slate-900 block mt-0.5">
                     ₹ {formatCur(cgstClosingBal)}
                   </span>
@@ -5630,7 +5631,7 @@ export default function ReturnsDashboard({
                 </div>
 
                 <div className="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs min-w-[110px] sm:min-w-[120px]">
-                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block font-sans">SGST BALANCE</span>
+                  <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block font-sans">SGST BALANCE</span>
                   <span className="font-mono text-xs sm:text-sm font-bold text-slate-900 block mt-0.5">
                     ₹ {formatCur(sgstClosingBal)}
                   </span>
@@ -5728,7 +5729,7 @@ export default function ReturnsDashboard({
               {/* Tolerance Filter & Period Indicators Row */}
               <div className="px-4 py-1.5 sm:px-5 sm:py-1.5 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2 text-xs bg-slate-50/40">
                 <div className="flex items-center gap-2 text-slate-600">
-                  <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide mr-1 font-sans">TOLERANCE FILTER:</span>
+                  <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mr-1 font-sans">TOLERANCE FILTER:</span>
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-medium border border-emerald-200/60 font-mono text-[11px]">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Diff ≤ ₹2.00
                   </span>
@@ -6111,7 +6112,7 @@ export default function ReturnsDashboard({
                       <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-bold border border-emerald-200/50">
                         Tally Matched
                       </span>
-                      <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                      <div className="text-[10px] font-mono text-slate-500 mt-0.5">
                         {formatCur(workingData?.months?.March?.setoff?.balanceCfNextMonth?.igst || 0)}
                       </div>
                     </div>
@@ -6129,7 +6130,7 @@ export default function ReturnsDashboard({
                       <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-bold border border-emerald-200/50">
                         Tally Matched
                       </span>
-                      <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                      <div className="text-[10px] font-mono text-slate-500 mt-0.5">
                         {formatCur(workingData?.months?.March?.setoff?.balanceCfNextMonth?.cgst || 0)}
                       </div>
                     </div>
@@ -6147,7 +6148,7 @@ export default function ReturnsDashboard({
                       <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-bold border border-emerald-200/50">
                         Tally Matched
                       </span>
-                      <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                      <div className="text-[10px] font-mono text-slate-500 mt-0.5">
                         {formatCur(workingData?.months?.March?.setoff?.balanceCfNextMonth?.sgst || 0)}
                       </div>
                     </div>
@@ -6159,7 +6160,7 @@ export default function ReturnsDashboard({
             {/* COMPACT STICKY EXPORT & AUDIT SIGN-OFF FOOTER */}
             <footer className="sticky bottom-3 z-30 bg-white/95 backdrop-blur-md rounded-xl p-2.5 sm:px-4 border border-slate-200/90 shadow-lg flex flex-col sm:flex-row items-center justify-between gap-2.5">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold">
+                <div className="w-8 h-8 rounded-lg bg-slate-50 text-slate-900 flex items-center justify-center font-bold">
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
                 </div>
                 <div>
@@ -6183,7 +6184,7 @@ export default function ReturnsDashboard({
                   onClick={handleExportExcel}
                   className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all active:scale-95 shadow-sm"
                 >
-                  <FileSpreadsheet className="w-4 h-4 text-white" />
+                  <FileSpreadsheet className="w-4 h-4 text-slate-900" />
                   <span>Export 13-Col Excel (Formula Safe)</span>
                 </button>
               </div>
@@ -6200,6 +6201,14 @@ export default function ReturnsDashboard({
           currentGstin={workingData.profile.gstin}
           currentFirmName={workingData.profile.firmName}
           onApplyTo3B={handleApplyImsTo3B}
+        />
+      )}
+
+      {/* TAB 8: GSTR-3B DOWNLOADER (PORTAL) */}
+      {activeTab === 'gstr3b_downloader' && (
+        <Gstr3bDownloader
+          currentGstin={workingData.profile.gstin}
+          financialYear={workingData.profile.financialYear || '2026-27'}
         />
       )}
 
@@ -6277,29 +6286,29 @@ export default function ReturnsDashboard({
 
       {/* EDIT CLIENT PROFILE MODAL */}
       {isEditModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 animate-fade-in">
+        <div className="fixed inset-0 z-50 bg-white/80 backdrop-blur-sm flex items-center justify-center p-6 animate-fade-in">
           <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-lg shadow-2xl overflow-hidden">
-            <div className="p-4 border-b border-slate-800 flex justify-between items-center bg-slate-950">
-              <h3 className="text-white font-bold text-sm flex items-center gap-2">
+            <div className="p-4 border-b border-slate-800 flex justify-between items-center bg-slate-50">
+              <h3 className="text-slate-900 font-bold text-sm flex items-center gap-2">
                 <Edit3 className="w-4 h-4 text-blue-400" /> Edit Taxpayer / Firm Details
               </h3>
-              <button onClick={() => setIsEditModalOpen(false)} className="text-slate-400 hover:text-white">
+              <button onClick={() => setIsEditModalOpen(false)} className="text-slate-500 hover:text-white">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-6 space-y-4">
               <div>
-                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">Firm / Company Name</label>
+                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-1">Firm / Company Name</label>
                 <input
                   type="text"
                   value={workingData.profile.firmName}
                   onChange={e => setWorkingData(prev => ({ ...prev, profile: { ...prev.profile, firmName: e.target.value } }))}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:border-blue-500 outline-none"
+                  className="w-full bg-slate-50 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:border-blue-500 outline-none"
                 />
               </div>
 
               <div>
-                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">GSTIN</label>
+                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-1">GSTIN</label>
                 <input
                   type="text"
                   value={workingData.profile.gstin}
@@ -6308,96 +6317,96 @@ export default function ReturnsDashboard({
                     setWorkingData(prev => ({ ...prev, profile: { ...prev.profile, gstin: g } }));
                     setTargetGstin(g);
                   }}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white font-mono uppercase focus:border-blue-500 outline-none"
+                  className="w-full bg-slate-50 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-slate-900 font-mono uppercase focus:border-blue-500 outline-none"
                   maxLength={15}
                 />
               </div>
 
               <div>
-                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">Financial Year</label>
+                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-1">Financial Year</label>
                 <input
                   type="text"
                   value={workingData.profile.financialYear}
                   onChange={e => setWorkingData(prev => ({ ...prev, profile: { ...prev.profile, financialYear: e.target.value } }))}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white font-mono focus:border-blue-500 outline-none"
+                  className="w-full bg-slate-50 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-slate-900 font-mono focus:border-blue-500 outline-none"
                 />
               </div>
 
               <div>
-                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">Registered Address</label>
+                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-1">Registered Address</label>
                 <textarea
                   rows={2}
                   value={workingData.profile.address}
                   onChange={e => setWorkingData(prev => ({ ...prev, profile: { ...prev.profile, address: e.target.value } }))}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:border-blue-500 outline-none resize-none"
+                  className="w-full bg-slate-50 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:border-blue-500 outline-none resize-none"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">Authorised Signatory</label>
+                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-1">Authorised Signatory</label>
                   <input
                     type="text"
                     value={workingData.profile.authorisedSignatory || ''}
                     placeholder="e.g. Director / Partner"
                     onChange={e => setWorkingData(prev => ({ ...prev, profile: { ...prev.profile, authorisedSignatory: e.target.value } }))}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:border-blue-500 outline-none"
+                    className="w-full bg-slate-50 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:border-blue-500 outline-none"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">Nature of Business</label>
+                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-1">Nature of Business</label>
                   <input
                     type="text"
                     value={workingData.profile.natureOfBusiness || ''}
                     placeholder="e.g. Trading / Manufacturing"
                     onChange={e => setWorkingData(prev => ({ ...prev, profile: { ...prev.profile, natureOfBusiness: e.target.value } }))}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:border-blue-500 outline-none"
+                    className="w-full bg-slate-50 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:border-blue-500 outline-none"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">GSTN Status</label>
+                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-1">GSTN Status</label>
                   <input
                     type="text"
                     value={workingData.profile.gstnStatus || ''}
                     placeholder="e.g. Active"
                     onChange={e => setWorkingData(prev => ({ ...prev, profile: { ...prev.profile, gstnStatus: e.target.value } }))}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:border-blue-500 outline-none"
+                    className="w-full bg-slate-50 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:border-blue-500 outline-none"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">Registration Date</label>
+                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-1">Registration Date</label>
                   <input
                     type="text"
                     value={workingData.profile.registrationDate || ''}
                     placeholder="e.g. 01/07/2017"
                     onChange={e => setWorkingData(prev => ({ ...prev, profile: { ...prev.profile, registrationDate: e.target.value } }))}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:border-blue-500 outline-none"
+                    className="w-full bg-slate-50 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:border-blue-500 outline-none"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">Filing Email</label>
+                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-1">Filing Email</label>
                   <input
                     type="email"
                     value={workingData.profile.filingEmail || ''}
                     placeholder="accounts@example.com"
                     onChange={e => setWorkingData(prev => ({ ...prev, profile: { ...prev.profile, filingEmail: e.target.value } }))}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:border-blue-500 outline-none"
+                    className="w-full bg-slate-50 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:border-blue-500 outline-none"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">Filing Phone</label>
+                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-1">Filing Phone</label>
                   <input
                     type="text"
                     value={workingData.profile.filingPhone || ''}
                     placeholder="Mobile / Office phone"
                     onChange={e => setWorkingData(prev => ({ ...prev, profile: { ...prev.profile, filingPhone: e.target.value } }))}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:border-blue-500 outline-none"
+                    className="w-full bg-slate-50 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:border-blue-500 outline-none"
                   />
                 </div>
               </div>
@@ -6418,20 +6427,20 @@ export default function ReturnsDashboard({
 
       {/* OTP MODAL */}
       {showOtpModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 animate-fade-in">
+        <div className="fixed inset-0 z-50 bg-white/80 backdrop-blur-sm flex items-center justify-center p-6 animate-fade-in">
           <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-sm shadow-2xl overflow-hidden">
-            <div className="p-4 border-b border-slate-800 flex justify-between items-center bg-slate-950">
-              <h3 className="text-white font-bold flex items-center gap-2">
+            <div className="p-4 border-b border-slate-800 flex justify-between items-center bg-slate-50">
+              <h3 className="text-slate-900 font-bold flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" /> Verify Portal OTP
               </h3>
-              <button onClick={() => setShowOtpModal(false)} className="text-slate-400 hover:text-white">
+              <button onClick={() => setShowOtpModal(false)} className="text-slate-500 hover:text-white">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-6 space-y-4">
-              <p className="text-xs text-slate-400 text-center">
-                An OTP has been dispatched to the mobile number registered for <strong className="text-white">{targetGstin}</strong>.
+              <p className="text-xs text-slate-500 text-center">
+                An OTP has been dispatched to the mobile number registered for <strong className="text-slate-900">{targetGstin}</strong>.
               </p>
 
               <div>
@@ -6440,7 +6449,7 @@ export default function ReturnsDashboard({
                   value={gstinOtp}
                   onChange={e => setGstinOtp(e.target.value.replace(/[^0-9]/g, ''))}
                   placeholder="Enter 6-digit OTP"
-                  className="w-full h-12 bg-slate-950 border border-slate-700 rounded-xl px-4 text-center text-xl text-white tracking-[0.5em] font-mono focus:border-emerald-500 outline-none"
+                  className="w-full h-12 bg-slate-50 border border-slate-700 rounded-xl px-4 text-center text-xl text-slate-900 tracking-[0.5em] font-mono focus:border-emerald-500 outline-none"
                   maxLength={6}
                 />
               </div>
@@ -6459,7 +6468,7 @@ export default function ReturnsDashboard({
 
       {/* ─── SEND GSTR-3B SUMMARY EMAIL MODAL ─── */}
       {isEmailModalOpen && (
-        <div className="fixed inset-0 z-[1000] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 animate-fadeIn">
+        <div className="fixed inset-0 z-[1000] bg-slate-50/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 animate-fadeIn">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-xl w-full flex flex-col max-h-[92vh] overflow-hidden">
             {/* Modal Header */}
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
@@ -6479,7 +6488,7 @@ export default function ReturnsDashboard({
               <button
                 type="button"
                 onClick={() => setIsEmailModalOpen(false)}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -6532,10 +6541,10 @@ export default function ReturnsDashboard({
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
                   <span>Recipient Client Email <span className="text-rose-500">*</span></span>
-                  <span className="text-[11px] text-slate-400 font-normal">Will be saved to Client Master</span>
+                  <span className="text-[11px] text-slate-500 font-normal">Will be saved to Client Master</span>
                 </label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="email"
                     value={emailRecipient}
@@ -6564,7 +6573,7 @@ export default function ReturnsDashboard({
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
                   <span>Special Note / Auditor's Instructions (Optional)</span>
-                  <span className="text-[11px] text-slate-400 font-normal">Included in email body</span>
+                  <span className="text-[11px] text-slate-500 font-normal">Included in email body</span>
                 </label>
                 <textarea
                   value={emailCustomNote}
@@ -6641,7 +6650,7 @@ export default function ReturnsDashboard({
 
       {/* ─── GSTR-3B WORKING SHEET UNLOCK PASSWORD MODAL ─── */}
       {showUnlockModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+        <div className="fixed inset-0 z-50 bg-white/75 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
           <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
             {/* Modal Header */}
             <div className="p-4 bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 border-b border-slate-800 flex justify-between items-center text-white">
@@ -6650,10 +6659,10 @@ export default function ReturnsDashboard({
                   <Lock className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-sm text-white flex items-center gap-2">
+                  <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
                     Unlock {selectedMonth} Working Sheet & Cockpits
                   </h3>
-                  <p className="text-[11px] text-slate-300">Administrative authorization required for {selectedMonth} {currentMonthData.year}</p>
+                  <p className="text-[11px] text-slate-700">Administrative authorization required for {selectedMonth} {currentMonthData.year}</p>
                 </div>
               </div>
               <button
@@ -6663,7 +6672,7 @@ export default function ReturnsDashboard({
                   setUnlockPassword('');
                   setUnlockError('');
                 }}
-                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+                className="text-slate-500 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -6697,7 +6706,7 @@ export default function ReturnsDashboard({
                   <button
                     type="button"
                     onClick={() => setShowUnlockPassword(prev => !prev)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-600 p-1 cursor-pointer"
                     title={showUnlockPassword ? 'Hide password' : 'Show password'}
                   >
                     {showUnlockPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -6749,7 +6758,7 @@ export default function ReturnsDashboard({
 
       {/* 5-VERSION WORKING REVISIONS HISTORY MODAL */}
       {isRevisionsDrawerOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-50/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             {/* Header */}
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
@@ -6767,7 +6776,7 @@ export default function ReturnsDashboard({
               <button
                 type="button"
                 onClick={() => setIsRevisionsDrawerOpen(false)}
-                className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 flex items-center justify-center transition-colors cursor-pointer"
+                className="w-7 h-7 rounded-lg text-slate-500 hover:text-slate-600 hover:bg-slate-200/60 flex items-center justify-center transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -6776,15 +6785,15 @@ export default function ReturnsDashboard({
             {/* Body */}
             <div className="p-5 max-h-[60vh] overflow-y-auto space-y-3">
               {isLoadingRevisions ? (
-                <div className="py-8 flex flex-col items-center justify-center gap-2 text-slate-400">
+                <div className="py-8 flex flex-col items-center justify-center gap-2 text-slate-500">
                   <RefreshCw className="w-5 h-5 animate-spin text-indigo-600" />
                   <span className="text-xs">Loading revisions from SQLite database...</span>
                 </div>
               ) : revisionsList.length === 0 ? (
-                <div className="py-8 text-center text-slate-400">
+                <div className="py-8 text-center text-slate-500">
                   <Clock className="w-8 h-8 mx-auto mb-2 opacity-40" />
                   <p className="text-xs font-semibold text-slate-600">No revisions found yet</p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
+                  <p className="text-[11px] text-slate-500 mt-0.5">
                     Snapshots are automatically created each time you click "Save Working".
                   </p>
                 </div>
@@ -6804,7 +6813,7 @@ export default function ReturnsDashboard({
                         </span>
                       </div>
                       <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500">
-                        <Clock className="w-3 h-3 text-slate-400" />
+                        <Clock className="w-3 h-3 text-slate-500" />
                         <span>{new Date(rev.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
                         <span>•</span>
                         <span>By {rev.saved_by || 'User'}</span>

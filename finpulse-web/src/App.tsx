@@ -1,4 +1,4 @@
-import React, { Component, ErrorInfo, ReactNode, lazy, Suspense } from "react";
+import React, { Component, ErrorInfo, ReactNode, lazy, Suspense, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HashRouter, Route, Routes } from "react-router-dom";
 import { AlertTriangle, Copy, Check, RotateCcw, Home } from "lucide-react";
@@ -7,11 +7,14 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ConfirmProvider } from "@/components/ui/confirm-dialog";
 import { AuthProvider } from "@/lib/authContext";
-import Index from "./pages/Index.tsx";
-import ClothingRailHeroDemo from "@/components/ui/product-rail-gallery.demo";
-import CommandHubPreview from "./pages/CommandHubPreview";
+import { WebLanding } from "@/components/WebLanding";
+import { IS_WEB_BUILD } from "@/lib/webBuild";
+import { safeGetItem, safeSetItem } from "@/lib/utils";
 
 // Route-level code splitting via React.lazy
+const Index = lazy(() => import("./pages/Index.tsx"));
+const ClothingRailHeroDemo = lazy(() => import("@/components/ui/product-rail-gallery.demo"));
+const CommandHubPreview = lazy(() => import("./pages/CommandHubPreview"));
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
 const LivePreviewWindow = lazy(() => import("./pages/LivePreviewWindow.tsx"));
 const TBImportFullscreen = lazy(() => import("./pages/TBImportFullscreen.tsx"));
@@ -34,6 +37,15 @@ const RouteLoadingFallback = () => (
 );
 
 const queryClient = new QueryClient();
+
+/** Web build: show the light landing first, load the heavy app (Excel/PDF libs) only after "enter". */
+const WebHome = () => {
+  const [entered, setEntered] = useState(() => safeGetItem("np_visited_landing") === "true");
+  if (!entered) {
+    return <WebLanding onEnter={() => { safeSetItem("np_visited_landing", "true"); setEntered(true); }} />;
+  }
+  return <Index />;
+};
 
 function scrubSensitivePaths(str: string): string {
   return (str || '').replace(/([A-Za-z]:)?(\\|\/)(Users|home|root)(\\|\/)[^\\\/]+/gi, '[PATH_REDACTED]');
@@ -144,7 +156,7 @@ const App = () => (
               <HashRouter>
                 <Suspense fallback={<RouteLoadingFallback />}>
                   <Routes>
-                    <Route path="/" element={<Index />} />
+                    <Route path="/" element={IS_WEB_BUILD ? <WebHome /> : <Index />} />
                     <Route path="/live-preview" element={<LivePreviewWindow />} />
                     <Route path="/mapping-fullscreen" element={<TBImportFullscreen />} />
                     <Route path="/income-tax-calculator" element={<IncomeTaxDashboard />} />

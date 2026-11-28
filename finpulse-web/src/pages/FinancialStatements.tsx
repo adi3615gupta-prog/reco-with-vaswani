@@ -149,11 +149,11 @@ export default function FinancialStatements({ onBack }: Props) {
 
   return (
     <div className="w-full silk-reveal">
-      <header className="bg-slate-900/60 backdrop-blur-xl rounded-2xl border border-slate-800 shadow-md p-4 mb-6 flex items-center justify-between">
+      <header className="bg-slate-50/60 backdrop-blur-xl rounded-2xl border border-slate-800 shadow-md p-4 mb-6 flex items-center justify-between">
         {/* Back Button */}
         <button
           onClick={onBack}
-          className="text-slate-400 hover:text-white flex items-center gap-2 font-bold uppercase tracking-wider text-[10px] transition-colors"
+          className="text-slate-500 hover:text-white flex items-center gap-2 font-bold uppercase tracking-wider text-[10px] transition-colors"
         >
           <ArrowRight className="w-3.5 h-3.5 transform rotate-180" /> Back to Hub
         </button>
@@ -180,10 +180,10 @@ export default function FinancialStatements({ onBack }: Props) {
       {/* Module Title */}
       <div className="flex items-center gap-3 mb-6">
         <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-teal-500 flex items-center justify-center shadow-lg shadow-cyan-500/20">
-          <ScrollText className="w-5 h-5 text-white" />
+          <ScrollText className="w-5 h-5 text-slate-900" />
         </div>
         <div>
-          <h1 className="text-xl font-black text-white tracking-tight flex items-center gap-2">
+          <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
             Financial Statements Engine
             <span className="text-[9px] px-2 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 font-bold tracking-widest uppercase">
               Schedule III &amp; Non-Corporate
@@ -196,10 +196,10 @@ export default function FinancialStatements({ onBack }: Props) {
       </div>
 
       {/* Collapsible Quick Guide */}
-      <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-4 text-slate-300 backdrop-blur-md shadow-lg max-w-6xl mb-6">
+      <div className="bg-slate-50/40 border border-slate-800 rounded-2xl p-4 text-slate-700 backdrop-blur-md shadow-lg max-w-6xl mb-6">
         <header className="bg-[#F8FAFC] rounded-2xl border border-slate-200/80 shadow-[0_4px_24px_rgba(0,0,0,0.06)] p-4 mb-6 flex items-center justify-between"><button 
           onClick={() => setShowQuickGuide(!showQuickGuide)} 
-          className="flex items-center justify-between w-full text-slate-300 hover:text-white transition-colors"
+          className="flex items-center justify-between w-full text-slate-700 hover:text-white transition-colors"
         >
           <span className="flex items-center gap-2 font-bold text-xs uppercase tracking-wider">
             <Lightbulb className="w-4 h-4 text-yellow-400" />
@@ -208,11 +208,11 @@ export default function FinancialStatements({ onBack }: Props) {
           <span className="text-xs text-blue-400 font-bold hover:underline">{showQuickGuide ? 'Hide' : 'Show Instructions'}</span>
         </button></header>
         {showQuickGuide && (
-          <div className="mt-4 pt-4 border-t border-slate-800/80 text-xs text-slate-400 space-y-4 animate-in fade-in slide-in-from-top-1 duration-350">
+          <div className="mt-4 pt-4 border-t border-slate-800/80 text-xs text-slate-500 space-y-4 animate-in fade-in slide-in-from-top-1 duration-350">
             <p><strong>Overview:</strong> Prepare audited Corporate (Schedule III) and Non-Corporate (Proprietorship, Partnership, LLP) Financial Statements with automated AS-3 Cash Flow, MCA 2021 disclosures, 11 financial ratios, and 35+ preventive IFC checks.</p>
             <div className="grid md:grid-cols-2 gap-6">
               <div>
-                <p className="font-bold text-slate-300 mb-1.5">End-to-End Workflow:</p>
+                <p className="font-bold text-slate-700 mb-1.5">End-to-End Workflow:</p>
                 <ol className="space-y-1.5 pl-4 list-decimal">
                   <li><strong>Client Setup:</strong> Select Corporate vs Non-Corporate. Enter Turnover/Borrowings for automatic Level I–IV AS classification.</li>
                   <li><strong>TB Import:</strong> Upload raw Trial Balance from Excel or pull live from Tally Prime via direct HTTP Port 9000.</li>
@@ -225,7 +225,7 @@ export default function FinancialStatements({ onBack }: Props) {
                 </ol>
               </div>
               <div>
-                <p className="font-bold text-slate-300 mb-1.5">Key Compliance Guarantees:</p>
+                <p className="font-bold text-slate-700 mb-1.5">Key Compliance Guarantees:</p>
                 <ul className="space-y-1.5 pl-4 list-disc">
                   <li><strong>Strict Zero-Merge (`ws['!merges'] = []`):</strong> All 8 Excel sheets preserve filtering, sorting, and XLOOKUP compatibility.</li>
                   <li><strong>Tax Calculations:</strong> Section 115BAA (25.168%), Regular 25%/30%, MAT u/s 115JB (17.472%), and Deferred Tax provisions.</li>
@@ -256,7 +256,7 @@ export default function FinancialStatements({ onBack }: Props) {
             )}
             <header className="bg-[#F8FAFC] rounded-2xl border border-slate-200/80 shadow-[0_4px_24px_rgba(0,0,0,0.06)] p-4 mb-6 flex items-center justify-between"><button 
               onClick={() => setIsSidebarExpanded(!isSidebarExpanded)}
-              className="p-1 -m-1 rounded-lg hover:bg-white/5 text-slate-400 hover:text-white transition-colors mx-auto"
+              className="p-1 -m-1 rounded-lg hover:bg-white/5 text-slate-500 hover:text-white transition-colors mx-auto"
               title={isSidebarExpanded ? "Collapse Sidebar" : "Expand Sidebar"}
             >
               <ChevronRight className={`w-4 h-4 transition-transform duration-300 ${isSidebarExpanded ? 'rotate-180' : ''}`} />
@@ -303,7 +303,7 @@ export default function FinancialStatements({ onBack }: Props) {
                 </div>
                 <div className="flex items-center justify-between text-[9px]">
                   <span className="text-slate-500 uppercase tracking-wider font-bold">TB Accounts</span>
-                  <span className="text-slate-400 font-mono font-bold">{tbCount}</span>
+                  <span className="text-slate-500 font-mono font-bold">{tbCount}</span>
                 </div>
                 <div className="flex items-center justify-between text-[9px]">
                   <span className="text-slate-500 uppercase tracking-wider font-bold">Unmapped</span>
@@ -355,7 +355,7 @@ function ControlBanner({
     <div
       className={`rounded-2xl border p-4 backdrop-blur-xl transition-all duration-500 ${
         !hasData
-          ? 'bg-slate-900/40 border-slate-800/60'
+          ? 'bg-slate-50/40 border-slate-800/60'
           : balanceCheck.is_balanced
           ? 'bg-emerald-950/30 border-emerald-500/20 shadow-[0_0_30px_rgba(16,185,129,0.08)]'
           : 'bg-red-950/30 border-red-500/25 shadow-[0_0_30px_rgba(239,68,68,0.1)]'
@@ -382,7 +382,7 @@ function ControlBanner({
             )}
           </div>
           <div>
-            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+            <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">
               Control Dashboard
             </p>
             {!hasData ? (
@@ -407,7 +407,7 @@ function ControlBanner({
         {/* Quick Stats */}
         <div className="flex items-center gap-5">
           <div className="text-center">
-            <p className="text-lg font-black text-white font-mono">
+            <p className="text-lg font-black text-slate-900 font-mono">
               ₹{balanceCheck.total_assets.toLocaleString('en-IN', { minimumFractionDigits: 0 })}
             </p>
             <p className="text-[8px] text-slate-500 uppercase tracking-widest font-bold">
@@ -416,7 +416,7 @@ function ControlBanner({
           </div>
           <div className="w-px h-8 bg-slate-700/50" />
           <div className="text-center">
-            <p className="text-lg font-black text-white font-mono">
+            <p className="text-lg font-black text-slate-900 font-mono">
               ₹{balanceCheck.total_equity_liabilities.toLocaleString('en-IN', { minimumFractionDigits: 0 })}
             </p>
             <p className="text-[8px] text-slate-500 uppercase tracking-widest font-bold">
@@ -480,7 +480,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
       {/* Section Header */}
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
-          <h2 className="text-lg font-bold text-white flex items-center gap-2">
+          <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
             <Building2 className="w-5 h-5 text-cyan-400" />
             Client Setup &amp; Reporting Standards
           </h2>
@@ -491,7 +491,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
         <div className="flex items-center gap-2">
           <header className="bg-[#F8FAFC] rounded-2xl border border-slate-200/80 shadow-[0_4px_24px_rgba(0,0,0,0.06)] p-4 mb-6 flex items-center justify-between"><button
             onClick={handleReset}
-            className="px-3 py-2 rounded-lg bg-slate-800/50 border border-slate-700/50 text-slate-400 hover:text-white text-[10px] font-bold uppercase tracking-wider transition-all hover:bg-slate-800"
+            className="px-3 py-2 rounded-lg bg-slate-800/50 border border-slate-700/50 text-slate-500 hover:text-white text-[10px] font-bold uppercase tracking-wider transition-all hover:bg-slate-800"
           >
             <RotateCcw className="w-3 h-3 inline mr-1.5" />
             Reset
@@ -515,7 +515,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
         <div className="px-5 py-3.5 border-b border-white/5 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <Award className="w-4 h-4 text-cyan-400" />
-            <h3 className="text-[11px] font-black uppercase tracking-widest text-slate-300">
+            <h3 className="text-[11px] font-black uppercase tracking-widest text-slate-700">
               Entity Classification &amp; ICAI June 2022 Level Matrix
             </h3>
           </div>
@@ -536,7 +536,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
               <select
                 value={form.entity_type}
                 onChange={(e) => updateField('entity_type', e.target.value as EntityClassificationMode)}
-                className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3 text-xs text-white outline-none focus:border-cyan-500 transition-all font-bold"
+                className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3 text-xs text-slate-900 outline-none focus:border-cyan-500 transition-all font-bold"
               >
                 <option value="corporate">Corporate (Schedule III Division I)</option>
                 <option value="non_corporate">Non-Corporate (ICAI June 2022 TG)</option>
@@ -552,7 +552,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
                 <select
                   value={form.corporate_sub_type || 'pvt_ltd'}
                   onChange={(e) => updateField('corporate_sub_type', e.target.value as CorporateSubType)}
-                  className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3 text-xs text-white outline-none focus:border-cyan-500 transition-all"
+                  className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3 text-xs text-slate-900 outline-none focus:border-cyan-500 transition-all"
                 >
                   <option value="pvt_ltd">Private Limited Company</option>
                   <option value="ltd">Public Limited Company</option>
@@ -563,7 +563,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
                 <select
                   value={form.non_corporate_sub_type || 'partnership'}
                   onChange={(e) => updateField('non_corporate_sub_type', e.target.value as NonCorporateSubType)}
-                  className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3 text-xs text-white outline-none focus:border-amber-500 transition-all font-bold text-amber-300"
+                  className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3 text-xs text-slate-900 outline-none focus:border-amber-500 transition-all font-bold text-amber-300"
                 >
                   <option value="partnership">Partnership Firm</option>
                   <option value="proprietorship">Sole Proprietorship</option>
@@ -581,7 +581,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
               <select
                 value={form.denomination}
                 onChange={(e) => updateField('denomination', e.target.value as DenominationUnit)}
-                className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3 text-xs text-white outline-none focus:border-cyan-500 transition-all font-mono"
+                className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3 text-xs text-slate-900 outline-none focus:border-cyan-500 transition-all font-mono"
               >
                 <option value="in_rupees">Exact (in ₹ Rupees)</option>
                 <option value="hundreds">in Hundreds (₹ '00)</option>
@@ -603,7 +603,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
                 value={form.turnover_preceding_year || ''}
                 onChange={(e) => updateField('turnover_preceding_year', parseFloat(e.target.value) || 0)}
                 placeholder="e.g. 50000000"
-                className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-white font-mono outline-none focus:border-cyan-500"
+                className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-slate-900 font-mono outline-none focus:border-cyan-500"
               />
               <span className="text-[9px] text-slate-500 mt-1 block">
                 Turnover in Cr: ₹{((form.turnover_preceding_year || 0) / 10000000).toFixed(2)} Cr
@@ -619,7 +619,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
                 value={form.borrowings_preceding_year || ''}
                 onChange={(e) => updateField('borrowings_preceding_year', parseFloat(e.target.value) || 0)}
                 placeholder="e.g. 10000000"
-                className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-white font-mono outline-none focus:border-cyan-500"
+                className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-slate-900 font-mono outline-none focus:border-cyan-500"
               />
               <span className="text-[9px] text-slate-500 mt-1 block">
                 Borrowings in Cr: ₹{((form.borrowings_preceding_year || 0) / 10000000).toFixed(2)} Cr
@@ -628,14 +628,14 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
           </div>
 
           {/* Level Result Explanation Box */}
-          <div className="p-3 rounded-xl bg-slate-900/60 border border-white/5 flex items-center justify-between text-xs">
+          <div className="p-3 rounded-xl bg-slate-50/60 border border-white/5 flex items-center justify-between text-xs">
             <div className="flex items-center gap-2">
               <Info className="w-4 h-4 text-cyan-400 shrink-0" />
-              <span className="text-slate-300">
+              <span className="text-slate-700">
                 <strong>ICAI Evaluation:</strong> {levelRes.summary}
               </span>
             </div>
-            <span className="font-mono text-[10px] text-slate-400">
+            <span className="font-mono text-[10px] text-slate-500">
               AS 3 Cash Flow: <strong className={levelRes.is_cash_flow_mandatory ? 'text-red-400' : 'text-emerald-400'}>
                 {levelRes.is_cash_flow_mandatory ? 'Mandatory' : 'Exempt'}
               </strong>
@@ -648,7 +648,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
       <div className="rounded-2xl bg-[rgba(15,23,42,0.45)] backdrop-blur-xl border border-white/5 overflow-hidden">
         <div className="px-5 py-3.5 border-b border-white/5 flex items-center gap-2.5">
           <Building2 className="w-4 h-4 text-cyan-400" />
-          <h3 className="text-[11px] font-black uppercase tracking-widest text-slate-300">
+          <h3 className="text-[11px] font-black uppercase tracking-widest text-slate-700">
             Entity &amp; Financial Year Information
           </h3>
         </div>
@@ -662,7 +662,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
               value={form.company_name}
               onChange={(e) => updateField('company_name', e.target.value)}
               placeholder="e.g. ABC Industries Private Limited"
-              className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-white font-bold outline-none focus:border-cyan-500"
+              className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-slate-900 font-bold outline-none focus:border-cyan-500"
             />
           </div>
 
@@ -675,7 +675,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
               value={form.cin_number}
               onChange={(e) => updateField('cin_number', e.target.value)}
               placeholder="e.g. U12345MH2020PTC123456"
-              className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-white font-mono outline-none focus:border-cyan-500"
+              className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-slate-900 font-mono outline-none focus:border-cyan-500"
             />
           </div>
 
@@ -688,7 +688,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
               value={form.financial_year}
               onChange={(e) => updateField('financial_year', e.target.value)}
               placeholder="2024-25"
-              className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-white font-mono outline-none focus:border-cyan-500"
+              className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-slate-900 font-mono outline-none focus:border-cyan-500"
             />
           </div>
 
@@ -701,7 +701,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
               value={form.registered_address}
               onChange={(e) => updateField('registered_address', e.target.value)}
               placeholder="e.g. 101, Business Park, Mumbai 400001"
-              className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-white outline-none focus:border-cyan-500"
+              className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-slate-900 outline-none focus:border-cyan-500"
             />
           </div>
         </div>
@@ -711,7 +711,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
       <div className="rounded-2xl bg-[rgba(15,23,42,0.45)] backdrop-blur-xl border border-white/5 overflow-hidden">
         <div className="px-5 py-3.5 border-b border-white/5 flex items-center gap-2.5">
           <BadgeCheck className="w-4 h-4 text-purple-400" />
-          <h3 className="text-[11px] font-black uppercase tracking-widest text-slate-300">
+          <h3 className="text-[11px] font-black uppercase tracking-widest text-slate-700">
             Auditor Credentials &amp; Signing Information
           </h3>
         </div>
@@ -725,7 +725,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
               value={form.audit_firm_name}
               onChange={(e) => updateField('audit_firm_name', e.target.value)}
               placeholder="e.g. M/s Vaswani & Associates"
-              className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-white outline-none focus:border-cyan-500"
+              className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-slate-900 outline-none focus:border-cyan-500"
             />
           </div>
 
@@ -738,7 +738,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
               value={form.firm_reg_no}
               onChange={(e) => updateField('firm_reg_no', e.target.value)}
               placeholder="e.g. 123456W"
-              className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-white font-mono outline-none focus:border-cyan-500"
+              className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-slate-900 font-mono outline-none focus:border-cyan-500"
             />
           </div>
 
@@ -751,7 +751,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
               value={form.partner_name}
               onChange={(e) => updateField('partner_name', e.target.value)}
               placeholder="e.g. CA Vipul Patel"
-              className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-white outline-none focus:border-cyan-500"
+              className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-slate-900 outline-none focus:border-cyan-500"
             />
           </div>
 
@@ -764,7 +764,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
               value={form.membership_no}
               onChange={(e) => updateField('membership_no', e.target.value)}
               placeholder="e.g. 184754"
-              className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-white font-mono outline-none focus:border-cyan-500"
+              className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-slate-900 font-mono outline-none focus:border-cyan-500"
             />
           </div>
 
@@ -777,7 +777,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
               value={form.udin}
               onChange={(e) => updateField('udin', e.target.value)}
               placeholder="e.g. 25184754AAAAAA1234"
-              className="w-full h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-white font-mono outline-none focus:border-cyan-500"
+              className="w-full h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-slate-900 font-mono outline-none focus:border-cyan-500"
             />
           </div>
 
@@ -791,13 +791,13 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
                 value={form.place_of_signature || ''}
                 onChange={(e) => updateField('place_of_signature', e.target.value)}
                 placeholder="Pune"
-                className="w-1/2 h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3 text-sm text-white outline-none focus:border-cyan-500"
+                className="w-1/2 h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3 text-sm text-slate-900 outline-none focus:border-cyan-500"
               />
               <input
                 type="date"
                 value={form.date_of_signature || ''}
                 onChange={(e) => updateField('date_of_signature', e.target.value)}
-                className="w-1/2 h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3 text-sm text-white outline-none focus:border-cyan-500 font-mono"
+                className="w-1/2 h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3 text-sm text-slate-900 outline-none focus:border-cyan-500 font-mono"
               />
             </div>
           </div>
@@ -808,7 +808,7 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
       <div className="rounded-2xl bg-[rgba(15,23,42,0.45)] backdrop-blur-xl border border-white/5 overflow-hidden">
         <div className="px-5 py-3.5 border-b border-white/5 flex items-center gap-2.5">
           <User className="w-4 h-4 text-amber-400" />
-          <h3 className="text-[11px] font-black uppercase tracking-widest text-slate-300">
+          <h3 className="text-[11px] font-black uppercase tracking-widest text-slate-700">
             Signatory Directors / Partners
           </h3>
         </div>
@@ -823,14 +823,14 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
                 value={form.director_1_name}
                 onChange={(e) => updateField('director_1_name', e.target.value)}
                 placeholder="Mr. Om Ramchandani"
-                className="w-2/3 h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-white outline-none focus:border-cyan-500"
+                className="w-2/3 h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-slate-900 outline-none focus:border-cyan-500"
               />
               <input
                 type="text"
                 value={form.director_1_din || ''}
                 onChange={(e) => updateField('director_1_din', e.target.value)}
                 placeholder="DIN: 10598652"
-                className="w-1/3 h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3 text-sm text-white font-mono outline-none focus:border-cyan-500"
+                className="w-1/3 h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3 text-sm text-slate-900 font-mono outline-none focus:border-cyan-500"
               />
             </div>
           </div>
@@ -845,14 +845,14 @@ function ClientSetupForm({ onSaved }: { onSaved: () => void }) {
                 value={form.director_2_name}
                 onChange={(e) => updateField('director_2_name', e.target.value)}
                 placeholder="Mrs. Ragini Deshpande"
-                className="w-2/3 h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-white outline-none focus:border-cyan-500"
+                className="w-2/3 h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3.5 text-sm text-slate-900 outline-none focus:border-cyan-500"
               />
               <input
                 type="text"
                 value={form.director_2_din || ''}
                 onChange={(e) => updateField('director_2_din', e.target.value)}
                 placeholder="DIN: 10598653"
-                className="w-1/3 h-10 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3 text-sm text-white font-mono outline-none focus:border-cyan-500"
+                className="w-1/3 h-10 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3 text-sm text-slate-900 font-mono outline-none focus:border-cyan-500"
               />
             </div>
           </div>
@@ -934,7 +934,7 @@ function MasterDataViewer({ masterCodes }: { masterCodes: MasterGroupCode[] }) {
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h2 className="text-lg font-bold text-white flex items-center gap-2">
+          <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
             <BookOpen className="w-5 h-5 text-cyan-400" />
             Master 4-Digit Taxonomy Dictionary
           </h2>
@@ -945,13 +945,13 @@ function MasterDataViewer({ masterCodes }: { masterCodes: MasterGroupCode[] }) {
         <div className="flex items-center gap-2">
           <header className="bg-[#F8FAFC] rounded-2xl border border-slate-200/80 shadow-[0_4px_24px_rgba(0,0,0,0.06)] p-4 mb-6 flex items-center justify-between"><button
             onClick={expandAll}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-800/50 border border-slate-700/50 text-slate-400 hover:text-white text-[9px] font-bold uppercase tracking-wider transition-all hover:bg-slate-800"
+            className="px-2.5 py-1.5 rounded-lg bg-slate-800/50 border border-slate-700/50 text-slate-500 hover:text-white text-[9px] font-bold uppercase tracking-wider transition-all hover:bg-slate-800"
           >
             Expand All
           </button></header>
           <header className="bg-[#F8FAFC] rounded-2xl border border-slate-200/80 shadow-[0_4px_24px_rgba(0,0,0,0.06)] p-4 mb-6 flex items-center justify-between"><button
             onClick={collapseAll}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-800/50 border border-slate-700/50 text-slate-400 hover:text-white text-[9px] font-bold uppercase tracking-wider transition-all hover:bg-slate-800"
+            className="px-2.5 py-1.5 rounded-lg bg-slate-800/50 border border-slate-700/50 text-slate-500 hover:text-white text-[9px] font-bold uppercase tracking-wider transition-all hover:bg-slate-800"
           >
             Collapse All
           </button></header>
@@ -968,7 +968,7 @@ function MasterDataViewer({ masterCodes }: { masterCodes: MasterGroupCode[] }) {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search by code (e.g. 1001, 2801), particulars, or category..."
-            className="w-full h-9 bg-slate-950/60 border border-slate-700/60 rounded-lg pl-9 pr-3 text-xs text-white placeholder:text-slate-600 focus:border-cyan-500/50 outline-none transition-all"
+            className="w-full h-9 bg-slate-50/60 border border-slate-700/60 rounded-lg pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-600 focus:border-cyan-500/50 outline-none transition-all"
           />
           {search && (
             <header className="bg-[#F8FAFC] rounded-2xl border border-slate-200/80 shadow-[0_4px_24px_rgba(0,0,0,0.06)] p-4 mb-6 flex items-center justify-between"><button
@@ -981,7 +981,7 @@ function MasterDataViewer({ masterCodes }: { masterCodes: MasterGroupCode[] }) {
         </div>
 
         {/* Type Filter */}
-        <div className="flex items-center rounded-lg bg-slate-950/60 border border-slate-700/60 overflow-hidden">
+        <div className="flex items-center rounded-lg bg-slate-50/60 border border-slate-700/60 overflow-hidden">
           {(['ALL', 'BS', 'PL'] as const).map((t) => (
             <header className="bg-[#F8FAFC] rounded-2xl border border-slate-200/80 shadow-[0_4px_24px_rgba(0,0,0,0.06)] p-4 mb-6 flex items-center justify-between"><button
               key={t}
@@ -1002,7 +1002,7 @@ function MasterDataViewer({ masterCodes }: { masterCodes: MasterGroupCode[] }) {
           <select
             value={filterNote ?? ''}
             onChange={(e) => setFilterNote(e.target.value ? Number(e.target.value) : null)}
-            className="h-9 bg-slate-950/60 border border-slate-700/60 rounded-lg px-3 pr-8 text-xs text-white appearance-none cursor-pointer focus:border-cyan-500/50 outline-none transition-all"
+            className="h-9 bg-slate-50/60 border border-slate-700/60 rounded-lg px-3 pr-8 text-xs text-slate-900 appearance-none cursor-pointer focus:border-cyan-500/50 outline-none transition-all"
           >
             <option value="">All Notes</option>
             {uniqueNotes.map((n) => (
@@ -1057,7 +1057,7 @@ function MasterDataViewer({ masterCodes }: { masterCodes: MasterGroupCode[] }) {
                   {noteRef}
                 </div>
                 <div className="flex-1 text-left">
-                  <p className="text-sm font-bold text-white group-hover:text-cyan-400 transition-colors">
+                  <p className="text-sm font-bold text-slate-900 group-hover:text-cyan-400 transition-colors">
                     {firstCode.statement_category}
                   </p>
                   <p className="text-[10px] text-slate-500 mt-0.5">
@@ -1076,7 +1076,7 @@ function MasterDataViewer({ masterCodes }: { masterCodes: MasterGroupCode[] }) {
                 <div className="border-t border-white/5">
                   <table className="w-full">
                     <thead>
-                      <tr className="bg-slate-950/40">
+                      <tr className="bg-slate-50/40">
                         <th className="px-4 py-2 text-[9px] font-black text-slate-500 uppercase tracking-widest text-left w-24">
                           Code
                         </th>
@@ -1102,7 +1102,7 @@ function MasterDataViewer({ masterCodes }: { masterCodes: MasterGroupCode[] }) {
                               {code.group_code}
                             </span>
                           </td>
-                          <td className="px-4 py-2.5 text-xs text-slate-300">
+                          <td className="px-4 py-2.5 text-xs text-slate-700">
                             {code.particulars}
                           </td>
                           <td className="px-4 py-2.5 text-center">

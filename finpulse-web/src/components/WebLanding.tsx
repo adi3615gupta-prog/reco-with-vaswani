@@ -1,11 +1,24 @@
-import { Calculator, FileCheck2, Receipt, ShieldCheck, Download, ArrowRight, Lock } from 'lucide-react';
+import { Calculator, FileCheck2, Receipt, ShieldCheck, Download, ArrowRight, Lock, MonitorDown } from 'lucide-react';
+
+/** Desktop app suites, same order as the app's Command Hub. */
+const DESKTOP_SUITES = [
+  { title: 'GST & TDS Reco Engine', text: 'PR vs 2B matching (₹2 tolerance), party-wise dispute hub aur TRACES 26Q TDS reco.' },
+  { title: 'Tally Connectors & Bridge', text: 'TallyPrime se port 9000 par direct ledger aur voucher import/export.' },
+  { title: 'Returns Prep & 12M Filing', text: 'GSTR-2B aur GSTR-1 ka 12 mahine ka autopilot download, GSTR-3B working sheet aur IMS.' },
+  { title: 'Statutory & Tax Audit', text: 'SA 530 sampling, Form 3CD Clause 44 aur depreciation working.' },
+  { title: 'Income Tax & Regime Engine', text: 'Old vs New regime, surcharge, 87A rebate aur client-wise saved computation.' },
+  { title: 'Monthly Audit Working Paper', text: 'Audit checklist, observation log, client pending points aur Excel working papers.' },
+  { title: 'Tally Entries Maker', text: 'Excel se Sales, Purchase, Receipt, Payment, Journal aur GSTR-2B entries ka Tally XML.' },
+  { title: 'Practice & WIP Hub', text: 'Client roster, 12M filing tracker, GST notices aur Bank CMA appraisal.' },
+];
 
 interface WebLandingProps {
   onEnter: () => void;
 }
 
 /**
- * Public landing page for the web build (finpulse.co.in).
+ * Public landing page for the web build (finpulse.co.in): FinPulse is the company,
+ * Audit with Vaswani is the software.
  * Only the browser-only tools are offered here. Everything else is desktop-only.
  */
 export const WebLanding = ({ onEnter }: WebLandingProps) => (
@@ -14,12 +27,15 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => (
     <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
         <div className="flex items-center gap-2">
-          <img src="/logo.png" alt="FinPulse" className="h-8 w-8 rounded" />
-          <span className="text-lg font-extrabold tracking-tight">FinPulse</span>
+          <img src="/logo.png" alt="FinPulse logo" className="h-8 w-auto" />
+          <div className="leading-tight">
+            <span className="block text-lg font-extrabold tracking-tight">FinPulse</span>
+            <span className="block text-[11px] font-semibold text-slate-500">Audit with Vaswani</span>
+          </div>
         </div>
         <button
           onClick={onEnter}
-          className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-500"
+          className="min-h-11 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-500"
         >
           Web tools kholo
         </button>
@@ -36,6 +52,7 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => (
       </h1>
       <p className="mx-auto mt-5 max-w-2xl text-base text-slate-600">
         Apni files upload karo, result aur Excel report turant paao. Koi installation nahi chahiye.
+        Yeh <strong>Audit with Vaswani</strong> software ke web tools hain.
       </p>
       <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
         <button
@@ -92,17 +109,28 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => (
       </div>
     </section>
 
-    {/* Desktop download */}
+    {/* Desktop app: the full software */}
     <section className="mx-auto max-w-6xl px-6 py-12">
-      <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-        <Download className="mx-auto mb-4 h-8 w-8 text-indigo-600" />
-        <h2 className="text-2xl font-extrabold">Desktop App</h2>
+      <div className="text-center">
+        <MonitorDown className="mx-auto mb-4 h-8 w-8 text-indigo-600" />
+        <h2 className="text-2xl font-extrabold">Poora software: Audit with Vaswani desktop app</h2>
         <p className="mx-auto mt-3 max-w-2xl text-sm text-slate-600">
-          Tally connection, GST portal se automatic download, aur saved client data ke liye Windows desktop app use karo.
+          Tally connection, GST portal se automatic download aur saved client data ke liye Windows desktop app. Sab data aapke office ke computer par rehta hai.
         </p>
+      </div>
+      <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {DESKTOP_SUITES.map((suite, i) => (
+          <div key={suite.title} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <p className="text-[11px] font-bold uppercase tracking-widest text-indigo-600">Suite {String(i + 1).padStart(2, '0')}</p>
+            <h3 className="mt-1 font-bold">{suite.title}</h3>
+            <p className="mt-2 text-sm text-slate-600">{suite.text}</p>
+          </div>
+        ))}
+      </div>
+      <div className="mt-8 text-center">
         <button
           disabled
-          className="mt-6 inline-flex cursor-not-allowed items-center gap-2 rounded-xl bg-slate-200 px-6 py-3 text-sm font-bold uppercase tracking-wider text-slate-500"
+          className="inline-flex min-h-11 cursor-not-allowed items-center gap-2 rounded-xl bg-slate-200 px-6 py-3 text-sm font-bold uppercase tracking-wider text-slate-500"
         >
           <Download className="h-4 w-4" /> Download jaldi aayega
         </button>
@@ -112,7 +140,7 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => (
     {/* Footer */}
     <footer className="border-t border-slate-200 bg-white">
       <div className="mx-auto max-w-6xl px-6 py-6 text-center text-xs text-slate-500">
-        © {new Date().getFullYear()} FinPulse. Sab adhikar surakshit.
+        © {new Date().getFullYear()} FinPulse Consulting · Audit with Vaswani. Sab adhikar surakshit.
       </div>
     </footer>
   </div>

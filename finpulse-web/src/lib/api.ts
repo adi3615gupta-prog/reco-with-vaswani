@@ -1,3 +1,4 @@
+import { IS_WEB_BUILD } from './webBuild';
 /**
  * Centralized API Layer — Single Source of Truth
  * ================================================
@@ -79,6 +80,17 @@ const normalizeHeaders = (headers?: HeadersInit): Record<string, string> => {
  * Safe fetch wrapper that attempts getApiBase() and falls back to relative path (Vite proxy) or direct localhost if needed.
  */
 export const safeApiFetch = async (urlOrPath: string, options?: RequestInit): Promise<Response> => {
+  // Website: no local server. Some calls are answered in the browser from the user's data folder;
+  // the rest get a clear message instead of a failed request.
+  if (IS_WEB_BUILD) {
+    const { handleWebApi } = await import('./webApi');
+    const handled = await handleWebApi(urlOrPath, options);
+    if (handled) return handled;
+    return new Response(JSON.stringify({ success: false, error: 'Save aur history sirf desktop app mein hai. Result Excel mein download karein.' }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
   const isFullPath = urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://');
   const apiBase = getApiBase();
   const normalizedPath = urlOrPath.startsWith('/') ? urlOrPath : `/${urlOrPath}`;

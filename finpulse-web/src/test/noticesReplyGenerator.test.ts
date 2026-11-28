@@ -27,7 +27,7 @@ describe('GST Notices Statutory Legal Reply Drafter (NOTICES-05, T-12-06)', () =
                 category: 'SECTION_16_5_RELIEF' as any,
                 amount: 50000,
                 invoicesCount: 1,
-                statutoryGround: 'Section 16(5) & Circular 211/2024-GST',
+                statutoryGround: 'Section 16(5) & Circular 237/31/2024-GST',
                 legalRemarks: 'Retrospective relief for FY 18-19.',
                 invoices: []
             }
@@ -61,7 +61,7 @@ describe('GST Notices Statutory Legal Reply Drafter (NOTICES-05, T-12-06)', () =
         expect(reply.html).toContain('FORM GST DRC-06');
         expect(reply.html).toContain('Rule 142(4)');
         expect(reply.html).toContain('SECTION 16(5)');
-        expect(reply.html).toContain('Circular No. 211/2024-GST');
+        expect(reply.html).toContain('Circular No. 237/31/2024-GST');
         expect(reply.html).toContain('SECTION 128A');
         expect(reply.html).toContain('Suncraft Energy');
     });

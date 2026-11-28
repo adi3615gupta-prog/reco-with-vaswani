@@ -62,7 +62,7 @@ describe('Courtroom Formatter & Split-Screen Manual Format Alignment', () => {
 
         // Verify 2. Preliminary Objections
         expect(text).toContain('### 2. PRELIMINARY LEGAL OBJECTIONS');
-        expect(text).toContain('Uniworth Textiles Ltd. v. CCE (2013) 9 SCC 753');
+        expect(text).toContain('Supreme Court case law on suppression (verify before citing)');
         expect(text).toContain('Section 6(2)(b)');
         expect(text).toContain('Section 16(5) Retrospective ITC Protection');
 

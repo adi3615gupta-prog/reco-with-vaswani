@@ -672,81 +672,66 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#030712] text-slate-200 p-4 sm:p-8 font-sans selection:bg-cyan-500/30">
+    <div className="min-h-screen w-full bg-slate-50 text-slate-700 p-4 sm:p-8 font-sans ">
       <div className="max-w-7xl mx-auto space-y-6">
 
-        {/* Header */}
-        <div className="flex items-center justify-between mb-8">
-          <div className="flex items-center gap-4">
+        {/* Header: back and title on the left, actions on the right */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
             <button
               onClick={onBack}
-              className="w-10 h-10 bg-slate-800/80 border border-slate-700 rounded-xl flex items-center justify-center hover:bg-slate-700 hover:text-white transition-all text-slate-400"
+              aria-label="Back"
+              className="w-9 h-9 bg-white border border-slate-200 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-50 transition-colors"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             </button>
             <div>
-              <h1 className="text-3xl font-black tracking-tight">
-                <span className="bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent">
-                  Dual Depreciation Module
-                </span>
-              </h1>
-              <p className="text-sm text-slate-400 mt-1">
-                Automate Schedule II & Section 32 directly from TallyPrime
-              </p>
+              <h1 className="text-lg font-semibold text-slate-900">Dual depreciation engine</h1>
+              <p className="text-xs text-slate-500">Schedule II and Section 32, from TallyPrime</p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             {lastSaved && (
-              <span className="text-[11px] font-mono font-bold bg-cyan-950/60 text-cyan-300 px-3 py-1.5 rounded-lg border border-cyan-500/30 flex items-center gap-1.5 shadow-xs">
-                <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400" />
-                Saved: {lastSaved}
+              <span className="text-[11px] bg-emerald-50 border border-emerald-200 text-emerald-700 px-2.5 py-1 rounded-full font-medium flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                Saved {lastSaved}
               </span>
             )}
             <button
               onClick={handleSaveDepreciationSchedule}
               disabled={isSaving}
-              className="px-4 py-2 bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 text-white text-sm font-semibold rounded-lg flex items-center gap-2 shadow-lg shadow-cyan-500/10 disabled:opacity-50 transition-all"
-              title="Save Depreciation Schedule to central SQLite database"
+              className="h-9 px-3 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-lg flex items-center gap-1.5 border border-slate-300 disabled:opacity-40 transition-colors"
+              title="Save depreciation schedule to the database"
             >
-              <Save className={`w-4 h-4 ${isSaving ? 'animate-spin' : ''}`} />
-              {isSaving ? 'Saving...' : 'Save Schedule'}
+              <Save className={`w-3.5 h-3.5 ${isSaving ? 'animate-spin' : ''}`} aria-hidden="true" />
+              {isSaving ? 'Saving...' : 'Save'}
             </button>
             {entityType === 'company' && (
-              <>
-                <button onClick={triggerExportComprehensive} disabled={compAssets.length === 0} className="px-4 py-2 bg-gradient-to-r from-cyan-600 to-emerald-600 hover:from-cyan-500 hover:to-emerald-500 text-white text-sm font-semibold rounded-lg flex items-center gap-2 shadow-lg shadow-cyan-500/10 disabled:opacity-50 transition-all" title="Export Companies Act, Income Tax Act, and Deferred Tax Variance in one single sheet">
-                  <Download className="w-4 h-4" />
-                  Comprehensive Audit Report
-                </button>
-                <button onClick={triggerExportCompanies} disabled={compAssets.length === 0} className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-400 text-sm font-semibold rounded-lg flex items-center gap-2 border border-slate-700 disabled:opacity-50 transition-all">
-                  <Download className="w-4 h-4" />
-                  Companies Act
-                </button>
-              </>
+              <button onClick={triggerExportComprehensive} disabled={compAssets.length === 0} className="h-9 px-3 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded-lg flex items-center gap-1.5 disabled:opacity-40 transition-colors" title="Companies Act, Income Tax and deferred tax in one sheet">
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Export report
+              </button>
             )}
-            <button onClick={triggerExportIncomeTax} disabled={itBlocks.length === 0} className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-emerald-400 text-sm font-semibold rounded-lg flex items-center gap-2 border border-slate-700 disabled:opacity-50 transition-all">
-              <Download className="w-4 h-4" />
-              Income Tax Act
-            </button>
           </div>
         </div>
 
         {/* Tally Connection Panel */}
-        <div className="bg-slate-900/50 backdrop-blur-xl border border-white/5 rounded-2xl p-6 shadow-2xl">
+        <div className="bg-white backdrop-blur-xl border border-slate-200 rounded-2xl p-6 shadow-2xl">
           <div className="flex items-center gap-3 mb-5">
             <div className="w-8 h-8 bg-cyan-500/10 border border-cyan-500/20 rounded-lg flex items-center justify-center">
-              <Server className="w-4 h-4 text-cyan-400" />
+              <Server className="w-4 h-4 text-cyan-700" />
             </div>
-            <h2 className="text-lg font-bold text-white">Tally Connection</h2>
+            <h2 className="text-lg font-bold text-slate-900">Tally Connection</h2>
           </div>
 
           <div className="flex flex-wrap gap-4 items-end">
             <div>
-              <label className="text-[11px] text-slate-400 font-medium uppercase tracking-wider mb-1.5 block">Tally Port</label>
+              <label className="text-[11px] text-slate-500 font-medium uppercase tracking-wider mb-1.5 block">Tally Port</label>
               <input
                 type="number"
                 value={tallyPort}
                 onChange={(e) => setTallyPort(Number(e.target.value))}
-                className="w-28 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-cyan-500/50 transition-all"
+                className="w-28 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 outline-none focus:border-cyan-500/50 transition-all"
               />
             </div>
 
@@ -760,7 +745,7 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
             </button>
 
             {connectionStatus === 'connected' && (
-              <div className="flex items-center gap-2 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 px-4 py-2 rounded-lg text-sm font-medium animate-in fade-in">
+              <div className="flex items-center gap-2 bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 px-4 py-2 rounded-lg text-sm font-medium animate-in fade-in">
                 <Building2 className="w-4 h-4" />
                 {companyName}
               </div>
@@ -768,32 +753,32 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
 
             <div className="ml-auto flex gap-4 items-end">
               <div>
-                <label className="text-[11px] text-slate-400 font-medium uppercase tracking-wider mb-1.5 block font-sans">Entity Type</label>
+                <label className="text-[11px] text-slate-500 font-medium uppercase tracking-wider mb-1.5 block font-sans">Entity Type</label>
                 <select
                   value={entityType}
                   onChange={(e) => setEntityType(e.target.value as 'company' | 'individual')}
-                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-cyan-500/50 h-[38px] [color-scheme:dark]"
+                  className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 outline-none focus:border-cyan-500/50 h-[38px] [color-scheme:dark]"
                 >
                   <option value="company">Company / LLP</option>
                   <option value="individual">Individual / Firm / Proprietorship</option>
                 </select>
               </div>
               <div>
-                <label className="text-[11px] text-slate-400 font-medium uppercase tracking-wider mb-1.5 block">FY Start</label>
+                <label className="text-[11px] text-slate-500 font-medium uppercase tracking-wider mb-1.5 block">FY Start</label>
                 <input
                   type="date"
                   value={fyStart}
                   onChange={(e) => setFyStart(e.target.value)}
-                  className="w-36 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-cyan-500/50 [color-scheme:dark]"
+                  className="w-36 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 outline-none focus:border-cyan-500/50 [color-scheme:dark]"
                 />
               </div>
               <div>
-                <label className="text-[11px] text-slate-400 font-medium uppercase tracking-wider mb-1.5 block">FY End</label>
+                <label className="text-[11px] text-slate-500 font-medium uppercase tracking-wider mb-1.5 block">FY End</label>
                 <input
                   type="date"
                   value={fyEnd}
                   onChange={(e) => setFyEnd(e.target.value)}
-                  className="w-36 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-cyan-500/50 [color-scheme:dark]"
+                  className="w-36 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 outline-none focus:border-cyan-500/50 [color-scheme:dark]"
                 />
               </div>
               <button
@@ -808,14 +793,14 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
               <button
                 onClick={() => exportWorkingTemplate(compAssets)}
                 disabled={compAssets.length === 0}
-                className="h-[38px] px-4 bg-slate-800 hover:bg-slate-700 text-cyan-400 text-sm font-semibold rounded-lg flex items-center gap-2 border border-slate-700 disabled:opacity-50 transition-all"
+                className="h-[38px] px-4 bg-slate-800 hover:bg-slate-100 text-cyan-700 text-sm font-semibold rounded-lg flex items-center gap-2 border border-slate-200 disabled:opacity-50 transition-all"
                 title="Export current grid data to Excel Working Template for manual edits"
               >
                 <Download className="w-4 h-4" />
                 Export Working Template
               </button>
 
-              <label className="h-[38px] px-4 bg-slate-800 hover:bg-slate-700 text-amber-400 text-sm font-semibold rounded-lg flex items-center gap-2 border border-slate-700 cursor-pointer transition-all" title="Upload edited Excel Working Template back to the app">
+              <label className="h-[38px] px-4 bg-slate-800 hover:bg-slate-100 text-amber-700 text-sm font-semibold rounded-lg flex items-center gap-2 border border-slate-200 cursor-pointer transition-all" title="Upload edited Excel Working Template back to the app">
                 <Plus className="w-4 h-4" />
                 Import Working Template
                 <input
@@ -831,27 +816,27 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
 
         {/* Workspace */}
         {tallyAssets.length > 0 && (
-          <div className="bg-slate-900/50 backdrop-blur-xl border border-white/5 rounded-2xl overflow-hidden shadow-2xl">
+          <div className="bg-white backdrop-blur-xl border border-slate-200 rounded-2xl overflow-hidden shadow-2xl">
             {/* Tabs */}
-            <div className="flex border-b border-white/5 bg-slate-950/50">
+            <div className="flex border-b border-slate-200 bg-slate-50">
               {entityType === 'company' && (
                 <button
                   onClick={() => setActiveTab('companies')}
-                  className={`flex-1 py-4 text-sm font-bold tracking-wide uppercase transition-all flex items-center justify-center gap-2 ${activeTab === 'companies' ? 'text-cyan-400 border-b-2 border-cyan-400 bg-cyan-500/5' : 'text-slate-500 hover:text-slate-300'}`}
+                  className={`flex-1 py-4 text-sm font-bold tracking-wide uppercase transition-all flex items-center justify-center gap-2 ${activeTab === 'companies' ? 'text-cyan-700 border-b-2 border-cyan-400 bg-cyan-500/5' : 'text-slate-500 hover:text-slate-700'}`}
                 >
                   <FileSpreadsheet className="w-4 h-4" /> Companies Act, 2013
                 </button>
               )}
               <button
                 onClick={() => setActiveTab('incometax')}
-                className={`flex-1 py-4 text-sm font-bold tracking-wide uppercase transition-all flex items-center justify-center gap-2 ${activeTab === 'incometax' ? 'text-emerald-400 border-b-2 border-emerald-400 bg-emerald-500/5' : 'text-slate-500 hover:text-slate-300'}`}
+                className={`flex-1 py-4 text-sm font-bold tracking-wide uppercase transition-all flex items-center justify-center gap-2 ${activeTab === 'incometax' ? 'text-emerald-600 border-b-2 border-emerald-400 bg-emerald-500/5' : 'text-slate-500 hover:text-slate-700'}`}
               >
                 <Calculator className="w-4 h-4" /> Income Tax Act, 1961
               </button>
               {entityType === 'company' && (
                 <button
                   onClick={() => setActiveTab('variance')}
-                  className={`flex-1 py-4 text-sm font-bold tracking-wide uppercase transition-all flex items-center justify-center gap-2 ${activeTab === 'variance' ? 'text-purple-400 border-b-2 border-purple-400 bg-purple-500/5' : 'text-slate-500 hover:text-slate-300'}`}
+                  className={`flex-1 py-4 text-sm font-bold tracking-wide uppercase transition-all flex items-center justify-center gap-2 ${activeTab === 'variance' ? 'text-purple-400 border-b-2 border-purple-400 bg-purple-500/5' : 'text-slate-500 hover:text-slate-700'}`}
                 >
                   <TrendingUp className="w-4 h-4" /> Variance & DTA/DTL
                 </button>
@@ -864,13 +849,13 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
                 {activeTab === 'companies' && (
                   <motion.div key="companies" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
                     <div className="flex justify-between items-center mb-4">
-                      <h3 className="text-white font-semibold">Schedule II Working Papers</h3>
-                      <p className="text-sm text-slate-400">Total Calculated Dep: <span className="text-cyan-400 font-bold">₹{totalCompDep.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span></p>
+                      <h3 className="text-slate-900 font-semibold">Schedule II Working Papers</h3>
+                      <p className="text-sm text-slate-500">Total Calculated Dep: <span className="text-cyan-700 font-bold">₹{totalCompDep.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span></p>
                     </div>
 
-                    <div className="overflow-x-auto rounded-xl border border-white/5">
+                    <div className="overflow-x-auto rounded-xl border border-slate-200">
                       <table className="w-full text-sm text-left">
-                        <thead className="bg-slate-950/80 text-xs text-slate-400 uppercase">
+                        <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
                           <tr>
                             <th className="px-4 py-3">Asset Name</th>
                             <th className="px-4 py-3">Category</th>
@@ -880,36 +865,36 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
                             <th className="px-4 py-3 text-center">Life (Yrs)</th>
                             <th className="px-4 py-3 text-center">Method</th>
                             <th className="px-4 py-3 text-right">Opening Dep</th>
-                            <th className="px-4 py-3 text-right text-cyan-400">Calc. Dep</th>
+                            <th className="px-4 py-3 text-right text-cyan-700">Calc. Dep</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-white/5">
                           {compAssets.map((asset, i) => (
                             <tr key={i} className="hover:bg-white/[0.02]">
-                              <td className="px-4 py-2 font-medium text-slate-200">{asset.name}</td>
-                              <td className="px-4 py-2 text-slate-400">
-                                <input type="text" value={asset.category} onChange={(e) => updateCompAsset(i, 'category', e.target.value)} className="w-24 bg-transparent border-b border-transparent focus:border-cyan-500 outline-none text-slate-300" />
+                              <td className="px-4 py-2 font-medium text-slate-700">{asset.name}</td>
+                              <td className="px-4 py-2 text-slate-500">
+                                <input type="text" value={asset.category} onChange={(e) => updateCompAsset(i, 'category', e.target.value)} className="w-24 bg-transparent border-b border-transparent focus:border-cyan-500 outline-none text-slate-700" />
                               </td>
                               <td className="px-4 py-2 text-right">₹{asset.costOfPurchase.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</td>
                               <td className="px-4 py-2">
-                                <input type="date" value={asset.datePutInPlace} onChange={(e) => updateCompAsset(i, 'datePutInPlace', e.target.value)} className="bg-transparent border-b border-transparent focus:border-cyan-500 outline-none text-slate-300 [color-scheme:dark]" />
+                                <input type="date" value={asset.datePutInPlace} onChange={(e) => updateCompAsset(i, 'datePutInPlace', e.target.value)} className="bg-transparent border-b border-transparent focus:border-cyan-500 outline-none text-slate-700 [color-scheme:dark]" />
                               </td>
                               <td className="px-4 py-2">
-                                <input type="number" value={asset.residualValue} onChange={(e) => updateCompAsset(i, 'residualValue', Number(e.target.value))} className="w-24 text-right bg-transparent border-b border-transparent focus:border-cyan-500 outline-none text-slate-300 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
+                                <input type="number" value={asset.residualValue} onChange={(e) => updateCompAsset(i, 'residualValue', Number(e.target.value))} className="w-24 text-right bg-transparent border-b border-transparent focus:border-cyan-500 outline-none text-slate-700 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
                               </td>
                               <td className="px-4 py-2 text-center">
-                                <input type="number" value={asset.usefulLife} onChange={(e) => updateCompAsset(i, 'usefulLife', Number(e.target.value))} className="w-12 text-center bg-transparent border-b border-transparent focus:border-cyan-500 outline-none text-slate-300 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
+                                <input type="number" value={asset.usefulLife} onChange={(e) => updateCompAsset(i, 'usefulLife', Number(e.target.value))} className="w-12 text-center bg-transparent border-b border-transparent focus:border-cyan-500 outline-none text-slate-700 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
                               </td>
                               <td className="px-4 py-2 text-center">
-                                <select value={asset.method} onChange={(e) => updateCompAsset(i, 'method', e.target.value)} className="bg-transparent text-slate-300 outline-none">
-                                  <option className="bg-slate-900" value="WDV">WDV</option>
-                                  <option className="bg-slate-900" value="SLM">SLM</option>
+                                <select value={asset.method} onChange={(e) => updateCompAsset(i, 'method', e.target.value)} className="bg-transparent text-slate-700 outline-none">
+                                  <option className="bg-white" value="WDV">WDV</option>
+                                  <option className="bg-white" value="SLM">SLM</option>
                                 </select>
                               </td>
                               <td className="px-4 py-2">
-                                <input type="number" value={asset.openingAccumulatedDep} onChange={(e) => updateCompAsset(i, 'openingAccumulatedDep', Number(e.target.value))} className="w-24 text-right bg-transparent border-b border-transparent focus:border-cyan-500 outline-none text-slate-300 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
+                                <input type="number" value={asset.openingAccumulatedDep} onChange={(e) => updateCompAsset(i, 'openingAccumulatedDep', Number(e.target.value))} className="w-24 text-right bg-transparent border-b border-transparent focus:border-cyan-500 outline-none text-slate-700 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
                               </td>
-                              <td className="px-4 py-2 text-right font-bold text-cyan-400">
+                              <td className="px-4 py-2 text-right font-bold text-cyan-700">
                                 ₹{companiesResults[i]?.forPeriodEnded?.toLocaleString('en-IN', { maximumFractionDigits: 0 }) || 0}
                               </td>
                             </tr>
@@ -926,25 +911,25 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
                       {/* Left: Block Setup */}
                       <div>
                         <div className="flex justify-between items-center mb-4">
-                          <h3 className="text-white font-semibold flex items-center gap-2"><Layers className="w-4 h-4 text-emerald-400" /> IT Blocks Setup</h3>
-                          <button onClick={addItBlock} className="text-xs bg-emerald-500/20 text-emerald-400 px-2 py-1 rounded hover:bg-emerald-500/30 flex items-center gap-1"><Plus className="w-3 h-3" /> Add Block</button>
+                          <h3 className="text-slate-900 font-semibold flex items-center gap-2"><Layers className="w-4 h-4 text-emerald-600" /> IT Blocks Setup</h3>
+                          <button onClick={addItBlock} className="text-xs bg-emerald-500/20 text-emerald-600 px-2 py-1 rounded hover:bg-emerald-500/30 flex items-center gap-1"><Plus className="w-3 h-3" /> Add Block</button>
                         </div>
                         <div className="space-y-3">
                           {itBlocks.map((block, i) => (
-                            <div key={i} className="flex gap-2 items-center bg-slate-950/50 p-3 rounded-xl border border-white/5">
-                              <input type="text" value={block.blockName} onChange={(e) => updateItBlock(i, 'blockName', e.target.value)} className="flex-1 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-sm outline-none focus:border-emerald-500" placeholder="Block Name" />
+                            <div key={i} className="flex gap-2 items-center bg-slate-50 p-3 rounded-xl border border-slate-200">
+                              <input type="text" value={block.blockName} onChange={(e) => updateItBlock(i, 'blockName', e.target.value)} className="flex-1 bg-white border border-slate-200 rounded px-2 py-1 text-sm outline-none focus:border-emerald-500" placeholder="Block Name" />
                               <div className="relative w-20">
-                                <input type="number" value={block.rate * 100} onChange={(e) => updateItBlock(i, 'rate', Number(e.target.value) / 100)} className="w-full bg-slate-900 border border-slate-800 rounded px-2 py-1 text-sm outline-none focus:border-emerald-500 text-right pr-6" />
+                                <input type="number" value={block.rate * 100} onChange={(e) => updateItBlock(i, 'rate', Number(e.target.value) / 100)} className="w-full bg-white border border-slate-200 rounded px-2 py-1 text-sm outline-none focus:border-emerald-500 text-right pr-6" />
                                 <span className="absolute right-2 top-1.5 text-slate-500 text-sm">%</span>
                               </div>
-                              <input type="number" value={block.openingWdv} onChange={(e) => updateItBlock(i, 'openingWdv', Number(e.target.value))} className="w-28 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-sm outline-none focus:border-emerald-500 text-right" placeholder="Opening WDV" />
+                              <input type="number" value={block.openingWdv} onChange={(e) => updateItBlock(i, 'openingWdv', Number(e.target.value))} className="w-28 bg-white border border-slate-200 rounded px-2 py-1 text-sm outline-none focus:border-emerald-500 text-right" placeholder="Opening WDV" />
 
-                              <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-800 rounded px-2 py-1.5 text-[11px] text-slate-400">
+                              <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded px-2 py-1.5 text-[11px] text-slate-500">
                                 <input
                                   type="checkbox"
                                   checked={!!block.isAllAssetsSold}
                                   onChange={(e) => updateItBlock(i, 'isAllAssetsSold', e.target.checked)}
-                                  className="rounded border-slate-700 bg-slate-950 accent-emerald-500 w-3 h-3 cursor-pointer"
+                                  className="rounded border-slate-200 bg-slate-50 accent-emerald-500 w-3 h-3 cursor-pointer"
                                   title="Flag block as empty / all assets sold or scrapped"
                                 />
                                 <span className="select-none cursor-pointer" onClick={() => updateItBlock(i, 'isAllAssetsSold', !block.isAllAssetsSold)}>Empty</span>
@@ -956,12 +941,12 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
                         </div>
 
                         <div className="mt-8 bg-emerald-500/5 border border-emerald-500/20 rounded-xl p-4">
-                          <h4 className="text-sm font-bold text-emerald-400 mb-3 flex items-center gap-2"><Calculator className="w-4 h-4" /> Section 50 Calculated Results</h4>
+                          <h4 className="text-sm font-bold text-emerald-600 mb-3 flex items-center gap-2"><Calculator className="w-4 h-4" /> Section 50 Calculated Results</h4>
                           <div className="space-y-3">
                             {itData.blockResults.map((r: any, i: number) => (
-                              <div key={i} className="border-b border-white/5 pb-2 last:border-0 last:pb-0">
+                              <div key={i} className="border-b border-slate-200 pb-2 last:border-0 last:pb-0">
                                 <div className="flex justify-between text-sm">
-                                  <span className="text-slate-300 font-semibold truncate w-48">{r.block}</span>
+                                  <span className="text-slate-700 font-semibold truncate w-48">{r.block}</span>
                                   <span className="text-slate-500">{r.rateStr}</span>
                                   <span className="font-mono text-emerald-300">₹{r.dep.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
                                 </div>
@@ -973,7 +958,7 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
                                       </span>
                                     )}
                                     {r.stcl > 0 && (
-                                      <span className="text-[10px] font-bold text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/20">
+                                      <span className="text-[10px] font-bold text-rose-600 bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/20">
                                         STCL (Loss): ₹{r.stcl.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                                       </span>
                                     )}
@@ -983,7 +968,7 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
                             ))}
 
                             <div className="border-t border-emerald-500/20 pt-2 space-y-1">
-                              <div className="flex justify-between font-bold text-emerald-400 text-sm">
+                              <div className="flex justify-between font-bold text-emerald-600 text-sm">
                                 <span>Total IT Depreciation</span>
                                 <span>₹{totalItDep.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
                               </div>
@@ -994,7 +979,7 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
                                 </div>
                               )}
                               {itData.totals.totalStcl > 0 && (
-                                <div className="flex justify-between text-xs text-rose-400 font-semibold">
+                                <div className="flex justify-between text-xs text-rose-600 font-semibold">
                                   <span>Total Short-Term Capital Losses</span>
                                   <span>₹{itData.totals.totalStcl.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
                                 </div>
@@ -1006,19 +991,19 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
 
                       {/* Right: Asset Mapping */}
                       <div>
-                        <h3 className="text-white font-semibold mb-4 flex items-center gap-2">Asset Mapping <span className="text-xs font-normal text-slate-400 bg-slate-800 px-2 py-0.5 rounded-full">{tallyAssets.length} Assets</span></h3>
-                        <div className="overflow-hidden border border-white/5 rounded-xl bg-slate-950/50">
+                        <h3 className="text-white font-semibold mb-4 flex items-center gap-2">Asset Mapping <span className="text-xs font-normal text-slate-500 bg-slate-800 px-2 py-0.5 rounded-full">{tallyAssets.length} Assets</span></h3>
+                        <div className="overflow-hidden border border-slate-200 rounded-xl bg-slate-50">
                           <div className="max-h-[400px] overflow-y-auto p-2 space-y-2">
                             {tallyAssets.map((asset, i) => (
-                              <div key={i} className="flex flex-col gap-1 p-2 bg-slate-900/50 rounded-lg">
+                              <div key={i} className="flex flex-col gap-1 p-2 bg-white rounded-lg">
                                 <div className="flex justify-between text-sm">
-                                  <span className="font-medium text-slate-200">{asset.ledgerName}</span>
+                                  <span className="font-medium text-slate-700">{asset.ledgerName}</span>
                                   <span className="text-xs text-slate-500">{asset.parentGroup}</span>
                                 </div>
                                 <select
                                   value={assetBlockMapping[asset.ledgerName] || ''}
                                   onChange={(e) => setAssetBlockMapping(prev => ({ ...prev, [asset.ledgerName]: e.target.value }))}
-                                  className={`w-full text-sm bg-slate-950 border rounded px-2 py-1 outline-none transition-colors ${assetBlockMapping[asset.ledgerName] ? 'border-emerald-500/50 text-emerald-400' : 'border-slate-800 text-slate-500'}`}
+                                  className={`w-full text-sm bg-slate-50 border rounded px-2 py-1 outline-none transition-colors ${assetBlockMapping[asset.ledgerName] ? 'border-emerald-500/50 text-emerald-600' : 'border-slate-200 text-slate-500'}`}
                                 >
                                   <option value="">-- Select IT Block --</option>
                                   {itBlocks.map((b, idx) => (
@@ -1037,37 +1022,37 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
                 {activeTab === 'variance' && (
                   <motion.div key="variance" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
                     <div className="max-w-2xl mx-auto py-8">
-                      <div className="bg-slate-950/80 border border-white/5 rounded-3xl p-8 relative overflow-hidden">
+                      <div className="bg-slate-50 border border-slate-200 rounded-3xl p-8 relative overflow-hidden">
                         <div className="absolute top-0 right-0 w-64 h-64 bg-purple-500/10 blur-[80px] rounded-full pointer-events-none"></div>
                         <div className="absolute bottom-0 left-0 w-64 h-64 bg-cyan-500/10 blur-[80px] rounded-full pointer-events-none"></div>
 
                         <h2 className="text-2xl font-black text-center mb-8 bg-gradient-to-r from-purple-400 to-pink-500 bg-clip-text text-transparent">Variance Dashboard</h2>
 
                         <div className="space-y-6 relative z-10">
-                          <div className="flex justify-between items-center p-4 bg-slate-900/80 rounded-xl border border-slate-800">
+                          <div className="flex justify-between items-center p-4 bg-white rounded-xl border border-slate-200">
                             <div>
-                              <p className="text-slate-400 text-sm font-medium">Companies Act Depreciation</p>
+                              <p className="text-slate-500 text-sm font-medium">Companies Act Depreciation</p>
                               <p className="text-xs text-slate-500">As per Schedule II</p>
                             </div>
-                            <span className="text-2xl font-bold text-cyan-400 font-mono">₹{totalCompDep.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
+                            <span className="text-2xl font-bold text-cyan-700 font-mono">₹{totalCompDep.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
                           </div>
 
-                          <div className="flex justify-between items-center p-4 bg-slate-900/80 rounded-xl border border-slate-800">
+                          <div className="flex justify-between items-center p-4 bg-white rounded-xl border border-slate-200">
                             <div>
-                              <p className="text-slate-400 text-sm font-medium">Income Tax Depreciation</p>
+                              <p className="text-slate-500 text-sm font-medium">Income Tax Depreciation</p>
                               <p className="text-xs text-slate-500">As per Section 32</p>
                             </div>
-                            <span className="text-2xl font-bold text-emerald-400 font-mono">₹{totalItDep.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
+                            <span className="text-2xl font-bold text-emerald-600 font-mono">₹{totalItDep.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
                           </div>
 
                           <div className="h-px w-full bg-gradient-to-r from-transparent via-slate-700 to-transparent my-4"></div>
 
-                          <div className={`flex justify-between items-center p-5 rounded-xl border ${dtaDtl > 0 ? 'bg-green-500/10 border-green-500/30' : (dtaDtl < 0 ? 'bg-red-500/10 border-red-500/30' : 'bg-slate-800 border-slate-700')}`}>
+                          <div className={`flex justify-between items-center p-5 rounded-xl border ${dtaDtl > 0 ? 'bg-green-500/10 border-green-500/30' : (dtaDtl < 0 ? 'bg-red-500/10 border-red-500/30' : 'bg-slate-800 border-slate-200')}`}>
                             <div>
-                              <p className="text-white font-bold text-lg">{dtaDtlType}</p>
+                              <p className="text-slate-900 font-bold text-lg">{dtaDtlType}</p>
                               <p className="text-xs opacity-70">Impact on Financials</p>
                             </div>
-                            <span className={`text-3xl font-black font-mono ${dtaDtl > 0 ? 'text-green-400' : (dtaDtl < 0 ? 'text-red-400' : 'text-slate-400')}`}>
+                            <span className={`text-3xl font-black font-mono ${dtaDtl > 0 ? 'text-green-400' : (dtaDtl < 0 ? 'text-red-400' : 'text-slate-500')}`}>
                               {dtaDtl < 0 ? '-' : ''}₹{Math.abs(dtaDtl).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                             </span>
                           </div>

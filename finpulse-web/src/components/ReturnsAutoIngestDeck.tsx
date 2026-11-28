@@ -1197,21 +1197,21 @@ export default function ReturnsAutoIngestDeck({
 
       {/* ─── TOP MASTER BAR: Responsive across full and compact modes ─── */}
       {compactMode ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500/20 via-blue-500/20 to-emerald-500/20 border border-indigo-500/30 text-indigo-400 flex items-center justify-center font-bold">
               <Layers className="w-4 h-4 text-indigo-400" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-xs font-bold text-white tracking-wide">
+                <h3 className="text-xs font-bold text-slate-900 tracking-wide">
                   Autopilot Ingestion Deck
                 </h3>
                 <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-blue-500/10 border border-blue-500/30 text-blue-400 text-[9px] font-mono font-bold uppercase">
                   <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" /> Active
                 </span>
               </div>
-              <p className="text-[10px] text-slate-400">
+              <p className="text-[10px] text-slate-500">
                 GSTR-1 Outward & GSTR-2B Inward Portal Sync for {selectedMonth}
               </p>
             </div>
