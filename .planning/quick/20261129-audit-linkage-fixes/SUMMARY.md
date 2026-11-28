@@ -19,3 +19,5 @@ All 8 findings fixed in web (finpulse-web) and desktop (src):
 
 Verified: tsc (tsconfig.app.json, no errors in touched files; total 30 = HEAD), vitest (new auditLinkage 4 tests; suites fail only where HEAD fails), live Tally earlier for the regex/cash/closing evidence.
 Not verified: live Tally run of the new code (Tally hung after a SVFROMDATE+SVTODATE ledger query and was down), browser UI (user asked not to open preview).
+
+Live Tally re-check (after restart): Shubham EPC closing on 31-Mar-26 by the new method = 15,17,751.29 = Tally opening; 30-Jun-26 = 12,97,857.29. MasterID present on all 16,900 FY26-27 entries. Forensic Purchase now returns 715 vouchers (Purchase GST 683, URD PURCHASE 32; exact match gave 0), Journal 1,960 (incl. 203 JV/GST/EXP).
