@@ -18,6 +18,9 @@ async function init() {
   const bytes = getFolderName() ? await readBytes(DB_FILE) : null;
   loadedFromFolder = Boolean(getFolderName());
   const adapter = new SqliteAdapter(bytes ? new SQL.Database(bytes) : new SQL.Database());
+  // TDS local snapshots look up their folder here; on the website they stay inside tds.sqlite.
+  adapter.raw.run('CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT)');
+  adapter.raw.run("INSERT OR IGNORE INTO app_config (key, value) VALUES ('reco_history_path', 'FinPulse Data/reco_history')");
   const { app, routes } = createRecordingApp();
   setupTdsRoutes(app as any, adapter as any);
   await new Promise((r) => setTimeout(r, 0)); // let table creation and rule seeding callbacks finish

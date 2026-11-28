@@ -35,7 +35,19 @@ const tallyRoutes: Route[] = [
   }],
 ];
 
-const ROUTES: Route[] = [...tallyRoutes, ...monthlyAuditRoutes, ...auditStorageRoutes];
+/** CMA Report Excel, built in the browser by the desktop's Python script (src/lib/webApi/cma.ts). */
+const cmaRoutes: Route[] = [
+  ['POST', '/api/cma/generate', async ({ body }) => {
+    try {
+      const bytes = await (await import('./cma')).generateCmaWorkbook(body);
+      return new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } });
+    } catch (err: any) {
+      return [500, { error: err?.message || String(err) }];
+    }
+  }],
+];
+
+const ROUTES: Route[] = [...tallyRoutes, ...monthlyAuditRoutes, ...auditStorageRoutes, ...cmaRoutes];
 
 /** Tables live in "<data folder>/FinPulse Data/<table>.json". */
 export const folderTables: Tables = {
@@ -95,6 +107,7 @@ export async function handleWebApi(urlOrPath: string, init?: RequestInit, tables
     queue = run.catch(() => undefined);
     try {
       const out = await run;
+      if (out instanceof Response) return out;
       return Array.isArray(out) ? json(out[0], out[1]) : json(200, out);
     } catch (err: any) {
       return json(500, { success: false, error: err?.message || String(err) });

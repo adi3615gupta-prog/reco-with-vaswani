@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react';
+import { IS_WEB_BUILD } from '@/lib/webBuild';
+import { sendTallyRequest } from '@/lib/tallyApi';
 import { 
   ArrowLeft, ArrowRight, Upload, Building2, Sparkles, 
   FileSpreadsheet, RotateCcw, Landmark, BarChart3, 
@@ -399,6 +401,8 @@ export default function CmaReport({ onBack }: Props) {
         ledgerXmlResponse = await (window as any).electronAPI.fetchTallyData(tallyPort, ledgerPayload);
       } else {
         const fetchTally = async (payload: string) => {
+          // Website: through the FinPulse Tally Bridge extension
+          if (IS_WEB_BUILD) return sendTallyRequest(payload, { host: 'localhost', port: Number(tallyPort) || 9000 }, 120000);
           const res = await fetch('/tally-api', {
             method: 'POST',
             headers: { 'Content-Type': 'text/xml;charset=utf-8' },

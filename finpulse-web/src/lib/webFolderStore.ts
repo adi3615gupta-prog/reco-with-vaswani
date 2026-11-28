@@ -31,7 +31,19 @@ export const onFolderChange = (fn: () => void) => { listeners.add(fn); return ()
 const changed = () => listeners.forEach((fn) => fn());
 
 /** Name of the chosen folder, or null if none is usable right now. */
-export const getFolderName = (): string | null => (root ? root.name || 'Data folder' : null);
+export const getFolderName = (): string | null =>
+  root ? (isFolderStorageSupported() ? root.name || 'Data folder' : 'Browser storage') : null;
+
+/**
+ * Firefox/Safari have no folder picker: use the browser's own private storage (same API).
+ * Data then stays inside this browser on this computer.
+ */
+async function useBrowserStorage(): Promise<DirHandle> {
+  root = await navigator.storage.getDirectory();
+  navigator.storage.persist?.().catch(() => undefined); // ask the browser not to clear it
+  changed();
+  return root;
+}
 
 /** Remembered folder from an earlier visit (permission may still need a click). */
 export async function getSavedFolder(): Promise<DirHandle | null> {
@@ -53,7 +65,7 @@ export async function pickFolder(): Promise<string> {
  */
 export async function ensureFolder(): Promise<DirHandle> {
   if (root) return root;
-  if (!isFolderStorageSupported()) throw new Error('Data folder ke liye Chrome ya Edge browser use karein.');
+  if (!isFolderStorageSupported()) return useBrowserStorage();
   const saved = await getSavedFolder();
   if (saved) {
     const opts = { mode: 'readwrite' };
@@ -76,6 +88,7 @@ let restoring: Promise<void> | null = null;
 /** Use the remembered folder silently if the browser still allows it (checked once per page load). */
 export function restoreFolder(): Promise<void> {
   restoring ??= (async () => {
+    if (!isFolderStorageSupported()) { await useBrowserStorage(); return; }
     const saved = await getSavedFolder();
     if (!root && saved && (await saved.queryPermission({ mode: 'readwrite' })) === 'granted') {
       root = saved;

@@ -17,7 +17,7 @@ export const IS_WEB_BUILD: boolean = import.meta.env.VITE_WEB_BUILD === 'true';
 export const WEB_ALLOWED_ROUTES: readonly string[] = ['hub', 'reco', 'income-tax', 'tally-direct', 'ledger-import', 'tally', 'tally-xml',
   'audit', 'clause44', 'depreciation', 'fin-statements', 'tracker', 'gstin-scan', 'voucher-reclass',
   'monthly-audit', 'bank-cma',
-  'tds-reco'];
+  'tds-reco', 'cma'];
 // monthly-audit, the audit saves and tds-reco keep their data in the user's data folder (src/lib/webApi).
 
 /** True when the route can be shown. Always true in the desktop build. */

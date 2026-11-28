@@ -11,6 +11,6 @@ export interface Tables {
   writeFile(path: string, data: Uint8Array): Promise<void>;
 }
 
-/** A handler returns the JSON body (status 200) or [status, body]. */
+/** A handler returns the JSON body (status 200), [status, body], or a ready Response (files). */
 export type Handler = (req: WebReq, t: Tables) => Promise<any | [number, any]>;
 export type Route = [method: string, pattern: string, handler: Handler];

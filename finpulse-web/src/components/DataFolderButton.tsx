@@ -15,7 +15,18 @@ export const DataFolderButton = () => {
     return () => { off(); };
   }, []);
 
-  if (!isFolderStorageSupported()) return null;
+  // Firefox/Safari: data stays in the browser's own storage; say so instead of offering a folder.
+  if (!isFolderStorageSupported()) {
+    return (
+      <span
+        className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-semibold min-h-8"
+        title="Data isi browser mein save hota hai. Apna folder chunne ke liye Chrome ya Edge use karein."
+      >
+        <FolderOpen className="w-3.5 h-3.5 text-amber-500" />
+        <span className="hidden sm:inline">Browser storage</span>
+      </span>
+    );
+  }
 
   const onClick = async () => {
     try {
