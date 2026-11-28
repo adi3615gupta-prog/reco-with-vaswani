@@ -193,7 +193,7 @@ export default function TdsReconciliation({ onBack }: TdsReconciliationProps) {
             return;
         }
         try {
-            toast.loading("Saving TDS run to SQLite database...");
+            toast.loading("Saving TDS run to SQLite database...", { id: 'tds-save-run' });
             await saveLocalRecoSnapshot({
                 version: '1.0',
                 timestamp: new Date().toISOString(),
@@ -205,11 +205,9 @@ export default function TdsReconciliation({ onBack }: TdsReconciliationProps) {
                 results: reconResults,
                 summary: reconSummary,
             });
-            toast.dismiss();
-            toast.success(`Saved TDS reconciliation for '${companyInfo?.name || 'Company'}' (${selectedFY}) to SQLite!`);
+            toast.success(`Saved TDS reconciliation for '${companyInfo?.name || 'Company'}' (${selectedFY}) to SQLite!`, { id: 'tds-save-run' });
         } catch (err: any) {
-            toast.dismiss();
-            toast.error("Save failed", { description: err.message });
+            toast.error("Save failed", { id: 'tds-save-run', description: err.message });
         }
     };
 
