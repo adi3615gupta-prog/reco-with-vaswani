@@ -112,7 +112,7 @@ export default function Reconciliation(props: any) {
         toast.info('Google Drive cloud backup not configured yet. Admin setup required.');
         return;
       }
-      toast.loading('Uploading snapshot to Google Drive...');
+      toast.loading('Uploading snapshot to Google Drive...', { id: 'reco-drive-upload' });
       const meta = await uploadRecoSnapshotToDrive({
         version: '1.0',
         timestamp: new Date().toISOString(),
@@ -123,11 +123,9 @@ export default function Reconciliation(props: any) {
         debitNotes: parsedDebitNotes,
         summary,
       });
-      toast.dismiss();
-      toast.success(`Saved snapshot '${meta.name}' to Google Drive!`);
+      toast.success(`Saved snapshot '${meta.name}' to Google Drive!`, { id: 'reco-drive-upload' });
     } catch (err: any) {
-      toast.dismiss();
-      toast.error(err.message || 'Failed to upload snapshot to Google Drive');
+      toast.error(err.message || 'Failed to upload snapshot to Google Drive', { id: 'reco-drive-upload' });
     }
   };
 

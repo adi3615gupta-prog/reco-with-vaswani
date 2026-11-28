@@ -998,18 +998,16 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
 
   const handleConnectAndRunFinalisationScrutiny = async () => {
     setIsScrutinyLoading(true);
-    toast.loading("Connecting to Tally & extracting vouchers for Creditor Finalisation Scrutiny...");
+    toast.loading("Connecting to Tally & extracting vouchers for Creditor Finalisation Scrutiny...", { id: 'creditor-finalisation' });
     try {
       const config: TallyConnectionConfig = { host: 'localhost', port: tallyPort };
       const tallyData = await fetchFinalisationDataFromTally(fromDate, evaluationDate, config);
       const obs = runCreditorFinalisationScrutiny(tallyData);
       setScrutinyObservations(obs);
       setSelectedSubModule('creditor-finalisation');
-      toast.dismiss();
-      toast.success(`Scrutiny complete! Identified ${obs.length} audit finalisation queries across 12 rule categories.`);
+      toast.success(`Scrutiny complete! Identified ${obs.length} audit finalisation queries across 12 rule categories.`, { id: 'creditor-finalisation' });
     } catch (err: any) {
-      toast.dismiss();
-      toast.error("Failed to run Tally Finalisation Scrutiny", { description: err.message || String(err) });
+      toast.error("Failed to run Tally Finalisation Scrutiny", { id: 'creditor-finalisation', description: err.message || String(err) });
     } finally {
       setIsScrutinyLoading(false);
     }
@@ -1067,6 +1065,8 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
   };
 
   const handleFetchTallyData = async () => {
+    // One toast for the whole sync: each step updates it, the end turns it into success/error.
+    const syncToastId = 'audit-tally-sync';
     setIsFetching(true);
 
     const safeNum = (val: string | null | undefined): number => {
@@ -1098,7 +1098,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
     try {
       clearTallyMetadataCache();
       const config: TallyConnectionConfig = { host: 'localhost', port: tallyPort };
-      toast.loading("Fetching company info & metadata from Tally...");
+      toast.loading("Fetching company info & metadata from Tally...", { id: syncToastId });
       const companyInfo = await fetchCompanyInfo(config);
       if (companyInfo && companyInfo.name) {
         setCompanyName(companyInfo.name);
@@ -1106,7 +1106,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
 
       const metadata = await fetchTallyMetadata(config);
 
-      toast.loading(`Fetching all ledger closing balances as of ${evaluationDate}...`);
+      toast.loading(`Fetching all ledger closing balances as of ${evaluationDate}...`, { id: syncToastId });
       const ledgersXml = buildAuditLedgersXml(evaluationDate);
       const ledgersResp = await sendTallyRequest(ledgersXml, config, 25000);
 
@@ -1192,7 +1192,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
       pyFromDate.setFullYear(pyFromDate.getFullYear() - 1);
       const fromPYStr = pyFromDate.toISOString().split('T')[0];
 
-      toast.loading(`Querying transaction ledger entries for period ${fromPYStr} to ${evaluationDate}...`);
+      toast.loading(`Querying transaction ledger entries for period ${fromPYStr} to ${evaluationDate}...`, { id: syncToastId });
       const from = fromPYStr.replace(/-/g, '');
       const to = evaluationDate.replace(/-/g, '');
 
@@ -1259,7 +1259,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
         });
       }
 
-      toast.loading("Processing FIFO calculations and opening balances...");
+      toast.loading("Processing FIFO calculations and opening balances...", { id: syncToastId });
       const parsedDebtors: AuditParty[] = [];
       const parsedCreditors: AuditParty[] = [];
       const parsedCashAccounts: AuditParty[] = [];
@@ -1396,11 +1396,9 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
       setAllVouchersList(parsedAllVouchers);
       setIsDemoData(false);
 
-      toast.dismiss();
-      toast.success(`Audit sync complete! Loaded ${parsedDebtors.length} debtors, ${parsedCreditors.length} creditors, and ${parsedCashAccounts.length} cash accounts.`);
+      toast.success(`Audit sync complete! Loaded ${parsedDebtors.length} debtors, ${parsedCreditors.length} creditors, and ${parsedCashAccounts.length} cash accounts.`, { id: syncToastId });
     } catch (err) {
-      toast.dismiss();
-      toast.error('Sync failed', { description: String(err) });
+      toast.error('Sync failed', { id: syncToastId, description: String(err) });
     } finally {
       setIsFetching(false);
     }
