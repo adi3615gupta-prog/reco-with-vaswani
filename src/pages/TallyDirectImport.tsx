@@ -85,7 +85,6 @@ const subtreeLedgers = (node: TaxTreeNode): TdsMasterLedger[] =>
 interface VoucherTypeConfig {
   type: TallyVoucherType;
   label: string;
-  icon?: string;
   color?: string;
   bgColor?: string;
   borderColor?: string;
@@ -132,26 +131,15 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
   };
 
   const addCustomTaxLedger = () => {
-    const newLedgers = [...customTaxLedgers, { id: Date.now().toString(), name: '', category: 'CGST' as const, type: 'Input' as const }];
-    setCustomTaxLedgers(newLedgers);
-    localStorage.setItem(`tallyCustomTaxLedgers_${companyInfo?.name || 'default'}`, JSON.stringify(newLedgers));
-    localStorage.setItem('tallyCustomTaxLedgers', JSON.stringify(newLedgers));
+    saveTaxLedgers([...customTaxLedgers, { id: Date.now().toString(), name: '', category: 'CGST', type: 'Input' }]);
   };
 
   const updateCustomTaxLedger = (id: string, field: keyof CustomTaxLedger, value: string) => {
-    const newLedgers = customTaxLedgers.map(l => l.id === id ? { ...l, [field]: value } : l);
-    setCustomTaxLedgers(newLedgers);
-    localStorage.setItem(`tallyCustomTaxLedgers_${companyInfo?.name || 'default'}`, JSON.stringify(newLedgers));
-    localStorage.setItem('tallyCustomTaxLedgers', JSON.stringify(newLedgers));
-    clearTallyMetadataCache();
+    saveTaxLedgers(customTaxLedgers.map(l => (l.id === id ? { ...l, [field]: value } : l)));
   };
 
   const removeCustomTaxLedger = (id: string) => {
-    const newLedgers = customTaxLedgers.filter(l => l.id !== id);
-    setCustomTaxLedgers(newLedgers);
-    localStorage.setItem(`tallyCustomTaxLedgers_${companyInfo?.name || 'default'}`, JSON.stringify(newLedgers));
-    localStorage.setItem('tallyCustomTaxLedgers', JSON.stringify(newLedgers));
-    clearTallyMetadataCache();
+    saveTaxLedgers(customTaxLedgers.filter(l => l.id !== id));
   };
 
   const saveTaxLedgers = (list: CustomTaxLedger[]) => {
@@ -508,18 +496,16 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
 
   // Voucher type selection
   const [voucherTypes, setVoucherTypes] = useState<VoucherTypeConfig[]>([
-    { type: 'Purchase', label: 'Purchase Vouchers', icon: '🛒', color: 'text-blue-700', bgColor: 'bg-blue-500/10', borderColor: 'border-blue-500/20', enabled: true },
-    { type: 'Journal', label: 'Journal Vouchers', icon: '📒', color: 'text-yellow-700', bgColor: 'bg-yellow-500/10', borderColor: 'border-yellow-500/20', enabled: true },
-    { type: 'Debit Note', label: 'Debit Notes', icon: '🟢', color: 'text-emerald-700', bgColor: 'bg-emerald-500/10', borderColor: 'border-emerald-500/20', enabled: true },
-    { type: 'Credit Note', label: 'Credit Notes', icon: '🔴', color: 'text-red-700', bgColor: 'bg-red-500/10', borderColor: 'border-red-500/20', enabled: true },
-    { type: 'Payment', label: 'Payment Vouchers', icon: '💳', color: 'text-purple-700', bgColor: 'bg-purple-500/10', borderColor: 'border-purple-500/20', enabled: true },
-    { type: 'Sales', label: 'Sales Vouchers', icon: '💰', color: 'text-green-700', bgColor: 'bg-green-500/10', borderColor: 'border-green-500/20', enabled: false },
+    { type: 'Purchase', label: 'Purchase Vouchers', color: 'text-blue-700', bgColor: 'bg-blue-500/10', borderColor: 'border-blue-500/20', enabled: true },
+    { type: 'Journal', label: 'Journal Vouchers', color: 'text-yellow-700', bgColor: 'bg-yellow-500/10', borderColor: 'border-yellow-500/20', enabled: true },
+    { type: 'Debit Note', label: 'Debit Notes', color: 'text-emerald-700', bgColor: 'bg-emerald-500/10', borderColor: 'border-emerald-500/20', enabled: true },
+    { type: 'Credit Note', label: 'Credit Notes', color: 'text-red-700', bgColor: 'bg-red-500/10', borderColor: 'border-red-500/20', enabled: true },
+    { type: 'Payment', label: 'Payment Vouchers', color: 'text-purple-700', bgColor: 'bg-purple-500/10', borderColor: 'border-purple-500/20', enabled: true },
+    { type: 'Sales', label: 'Sales Vouchers', color: 'text-green-700', bgColor: 'bg-green-500/10', borderColor: 'border-green-500/20', enabled: false },
   ]);
 
   // Fetch state
   const [isFetching, setIsFetching] = useState(false);
-  const [fetchProgress, setFetchProgress] = useState<string[]>([]);
-  const [fetchTotal, setFetchTotal] = useState(0);
   const [fetchItems, setFetchItems] = useState<FetchItem[]>([]);
   const [currentStep, setCurrentStep] = useState(1);
   const [fetchedData, setFetchedData] = useState<TallyFlatVoucher[]>([]);
@@ -692,9 +678,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
     clearTallyMetadataCache();
 
     setIsFetching(true);
-    setFetchProgress([]);
     setFetchedData([]);
-    setFetchTotal(activeTypes.length);
     setFetchItems(activeTypes.map(vt => ({ type: vt.type, label: vt.label, state: 'pending' as const, count: 0 })));
     let current = -1;
 
@@ -724,7 +708,6 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
           customTaxLedgers,
           strictMode
         );
-        setFetchProgress((prev) => [...prev, `✅ ${vt.type}: ${data.length} vouchers fetched`]);
         setFetchItems(prev => prev.map((it, idx) => (idx === i ? { ...it, state: 'done' as const, count: data.length } : it)));
         all.push(...data);
       }
@@ -1633,13 +1616,13 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   {[
-                    { type: 'ALL', label: 'All Types', icon: '⚡', color: 'border-slate-200' },
-                    { type: 'Purchase', label: 'Purchase', icon: '🛒', color: 'border-blue-500/30' },
-                    { type: 'Journal', label: 'Journal', icon: '📒', color: 'border-yellow-500/30' },
-                    { type: 'Debit Note', label: 'Debit Note', icon: '🟢', color: 'border-emerald-500/30' },
-                    { type: 'Credit Note', label: 'Credit Note', icon: '🔴', color: 'border-red-500/30' },
-                    { type: 'Payment', label: 'Payment', icon: '💳', color: 'border-purple-500/30' },
-                    { type: 'Sales', label: 'Sales', icon: '💰', color: 'border-green-500/30' },
+                    { type: 'ALL', label: 'All Types', color: 'border-slate-200' },
+                    { type: 'Purchase', label: 'Purchase', color: 'border-blue-500/30' },
+                    { type: 'Journal', label: 'Journal', color: 'border-yellow-500/30' },
+                    { type: 'Debit Note', label: 'Debit Note', color: 'border-emerald-500/30' },
+                    { type: 'Credit Note', label: 'Credit Note', color: 'border-red-500/30' },
+                    { type: 'Payment', label: 'Payment', color: 'border-purple-500/30' },
+                    { type: 'Sales', label: 'Sales', color: 'border-green-500/30' },
                   ].map((vt) => {
                     const count = vt.type === 'ALL'
                       ? fetchedData.length
