@@ -2352,7 +2352,7 @@ export default function Index() {
                         {[
                           {
                             key: 'converter',
-                            title: 'Tally dual-engine XML converter',
+                            title: 'Tally dual-engine Excel converter',
                             desc: 'Decode raw Tally XML files into styled Excel workbooks in 500 ms.',
                             icon: FileCode2,
                             tile: 'bg-indigo-50 text-indigo-600',
@@ -2361,7 +2361,7 @@ export default function Index() {
                           },
                           {
                             key: 'direct',
-                            title: 'Tally direct XML API import',
+                            title: 'Tally direct Excel import',
                             desc: 'Connect to TallyPrime and fetch ledgers and vouchers automatically.',
                             icon: Server,
                             tile: 'bg-emerald-50 text-emerald-700',

@@ -11,12 +11,15 @@
  * ═══════════════════════════════════════════════════════════════
  */
 
-import { useState, useEffect, useCallback } from 'react';
-import { motion } from 'framer-motion';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { ImportProgress, type FetchItem } from '@/components/TallyImportProgress';
 import {
   ArrowLeft, Server, Wifi, WifiOff, RefreshCw, Download,
   CheckCircle2, AlertTriangle, Loader2, FileSpreadsheet, Building2,
-  ChevronRight, Zap, Database, ArrowRight, Settings2, Lightbulb
+  ChevronRight, ChevronDown, Zap, Database, ArrowRight, Settings2, Lightbulb, Search,
+  Clock, Layers, ShoppingCart, BookOpen, FileMinus, FilePlus, CreditCard, Receipt, ShieldCheck,
+  type LucideIcon
 } from 'lucide-react';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx-js-style';
@@ -25,6 +28,9 @@ import {
   fetchCompanyInfo,
   fetchVouchers,
   clearTallyMetadataCache,
+  fetchTaxLedgerMaster,
+  fetchVoucherTypeNames,
+  type TdsMasterLedger,
   type TallyVoucherType,
   type TallyFlatVoucher,
   type TallyCompanyInfo,
@@ -39,6 +45,42 @@ interface CustomTaxLedger {
   category: 'CGST' | 'SGST' | 'IGST';
   type: 'Input' | 'Output' | 'RCM';
 }
+
+const STEP_LABELS = ['Connect', 'Voucher names', 'Period & types', 'Tax ledgers', 'Fetch & preview'];
+
+const VOUCHER_ICONS: Record<string, LucideIcon> = {
+  ALL: Layers,
+  Purchase: ShoppingCart,
+  Journal: BookOpen,
+  'Debit Note': FileMinus,
+  'Credit Note': FilePlus,
+  Payment: CreditCard,
+  Sales: Receipt,
+};
+
+const VoucherGlyph = ({ type, className }: { type: string; className?: string }) => {
+  const Icon = VOUCHER_ICONS[type] ?? FileSpreadsheet;
+  return <Icon className={className} aria-hidden="true" />;
+};
+
+// Each page slides in from the right and out to the left.
+const pageMotion = {
+  initial: { opacity: 0, x: 32 },
+  animate: { opacity: 1, x: 0 },
+  exit: { opacity: 0, x: -32 },
+  transition: { duration: 0.3, ease: 'easeOut' as const },
+};
+
+interface TaxTreeNode {
+  key: string;
+  name: string;
+  children: Map<string, TaxTreeNode>;
+  ledgers: TdsMasterLedger[];
+}
+
+/** Every ledger in a group, including those in its sub-groups. */
+const subtreeLedgers = (node: TaxTreeNode): TdsMasterLedger[] =>
+  [...node.ledgers, ...Array.from(node.children.values()).flatMap(subtreeLedgers)];
 
 interface VoucherTypeConfig {
   type: TallyVoucherType;
@@ -64,7 +106,14 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
   const [customTaxLedgers, setCustomTaxLedgers] = useState<CustomTaxLedger[]>([]);
   const [customInputTaxGroups, setCustomInputTaxGroups] = useState<string>(() => localStorage.getItem('tallyCustomInputTaxGroups') || '');
   const [customOutputTaxGroups, setCustomOutputTaxGroups] = useState<string>(() => localStorage.getItem('tallyCustomOutputTaxGroups') || '');
-  const [strictMode, setStrictMode] = useState<boolean>(() => localStorage.getItem('tallyStrictMode') === 'true');
+  // Strict is the default: only the GST ledgers ticked in the Tally scan are fetched.
+  const [strictMode, setStrictMode] = useState<boolean>(() => localStorage.getItem('tallyStrictMode') !== 'false');
+  const [scannedTaxLedgers, setScannedTaxLedgers] = useState<TdsMasterLedger[]>([]);
+  const [isScanningTax, setIsScanningTax] = useState(false);
+  const [scannedVoucherNames, setScannedVoucherNames] = useState<string[]>([]);
+  const [isScanningVouchers, setIsScanningVouchers] = useState(false);
+  // Groups start collapsed; each one toggles on its own header click.
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     return () => {
@@ -103,6 +152,206 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
     localStorage.setItem(`tallyCustomTaxLedgers_${companyInfo?.name || 'default'}`, JSON.stringify(newLedgers));
     localStorage.setItem('tallyCustomTaxLedgers', JSON.stringify(newLedgers));
     clearTallyMetadataCache();
+  };
+
+  const saveTaxLedgers = (list: CustomTaxLedger[]) => {
+    setCustomTaxLedgers(list);
+    localStorage.setItem(`tallyCustomTaxLedgers_${companyInfo?.name || 'default'}`, JSON.stringify(list));
+    localStorage.setItem('tallyCustomTaxLedgers', JSON.stringify(list));
+    clearTallyMetadataCache();
+  };
+
+  const sameLedger = (a: string, b: string) => a.replace(/\s+/g, ' ').trim().toUpperCase() === b.replace(/\s+/g, ' ').trim().toUpperCase();
+
+  const handleScanVoucherTypes = async () => {
+    setIsScanningVouchers(true);
+    try {
+      const names = await fetchVoucherTypeNames({ host: 'localhost', port: tallyPort });
+      setScannedVoucherNames(names);
+      toast.success(`${names.length} voucher types found in Tally`);
+    } catch (err) {
+      toast.error('Voucher scan failed', { description: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setIsScanningVouchers(false);
+    }
+  };
+
+  // Puts a Tally voucher name under one voucher type's aliases (or none), removing it from any other.
+  const assignVoucherName = (name: string, target: string) => {
+    setCustomVoucherMapping(prev => {
+      const next: Record<string, string> = {};
+      for (const [type, csv] of Object.entries(prev)) {
+        next[type] = csv.split(',').map(s => s.trim()).filter(s => s && !sameLedger(s, name)).join(', ');
+      }
+      if (target) {
+        next[target] = [...(next[target] || '').split(',').map(s => s.trim()).filter(Boolean), name].join(', ');
+      }
+      localStorage.setItem(`tallyCustomVouchers_${companyInfo?.name || 'default'}`, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const toggleGroup = (group: string) => {
+    setExpandedGroups(prev => {
+      const next = new Set(prev);
+      if (next.has(group)) next.delete(group);
+      else next.add(group);
+      return next;
+    });
+  };
+
+  const handleScanTaxLedgers = async () => {
+    setIsScanningTax(true);
+    try {
+      clearTallyMetadataCache();
+      const ledgers = await fetchTaxLedgerMaster({ host: 'localhost', port: tallyPort });
+      setScannedTaxLedgers(ledgers);
+      setExpandedGroups(new Set());
+      if (ledgers.length === 0) toast.info('No ledgers found under Duties & Taxes');
+      else toast.success(`${ledgers.length} ledgers found under Duties & Taxes`);
+    } catch (err) {
+      toast.error('Scan failed', { description: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setIsScanningTax(false);
+    }
+  };
+
+  // Builds a GST ledger entry with category and type guessed from the Tally name and group.
+  const buildTaxLedger = (ledger: TdsMasterLedger): CustomTaxLedger => {
+    const upper = ledger.ledgerName.toUpperCase();
+    const category: CustomTaxLedger['category'] = upper.includes('IGST') ? 'IGST' : upper.includes('SGST') || upper.includes('UTGST') ? 'SGST' : 'CGST';
+    const context = `${ledger.ledgerName} ${ledger.parentGroup}`.toUpperCase();
+    const type: CustomTaxLedger['type'] = /RCM|REVERSE/.test(context) ? 'RCM' : /OUTPUT|OUTWARD|SALES/.test(context) ? 'Output' : 'Input';
+    return { id: `${Date.now()}-${upper}`, name: ledger.ledgerName, category, type };
+  };
+
+  const toggleScannedTaxLedger = (ledger: TdsMasterLedger, on: boolean) => {
+    if (!on) {
+      saveTaxLedgers(customTaxLedgers.filter(l => !sameLedger(l.name, ledger.ledgerName)));
+      return;
+    }
+    saveTaxLedgers([...customTaxLedgers, buildTaxLedger(ledger)]);
+  };
+
+  // Ticks every ledger in a group that is not ticked yet, or unticks all of them.
+  const setGroupTicked = (ledgers: TdsMasterLedger[], on: boolean) => {
+    if (!on) {
+      saveTaxLedgers(customTaxLedgers.filter(c => !ledgers.some(l => sameLedger(c.name, l.ledgerName))));
+      return;
+    }
+    const missing = ledgers.filter(l => !customTaxLedgers.some(c => sameLedger(c.name, l.ledgerName)));
+    saveTaxLedgers([...customTaxLedgers, ...missing.map(buildTaxLedger)]);
+  };
+
+  const updateScannedTaxLedger = (ledgerName: string, field: 'category' | 'type', value: string) => {
+    saveTaxLedgers(customTaxLedgers.map(l => sameLedger(l.name, ledgerName) ? { ...l, [field]: value } : l));
+  };
+
+  // Nested tree that mirrors Tally: Duties & Taxes > GST > INPUT GST > ledgers.
+  const scannedTree = useMemo(() => {
+    const root: TaxTreeNode = { key: '', name: '', children: new Map(), ledgers: [] };
+    for (const l of scannedTaxLedgers) {
+      // parentGroupHierarchy is nearest-first and ends at Duties & Taxes; walk it top-down below that root.
+      const chain = [...l.parentGroupHierarchy].reverse();
+      const rootIdx = chain.findIndex(g => /^DUTIES\s*(AND|&)\s*TAXES$/i.test(g.trim()));
+      let node = root;
+      for (const seg of rootIdx >= 0 ? chain.slice(rootIdx + 1) : chain) {
+        const key = `${node.key}/${seg}`;
+        let child = node.children.get(seg);
+        if (!child) {
+          child = { key, name: seg, children: new Map(), ledgers: [] };
+          node.children.set(seg, child);
+        }
+        node = child;
+      }
+      node.ledgers.push(l);
+    }
+    return root;
+  }, [scannedTaxLedgers]);
+
+  const renderLedgerRow = (l: TdsMasterLedger) => {
+    const entry = customTaxLedgers.find(c => sameLedger(c.name, l.ledgerName));
+    return (
+      <li key={l.ledgerName} className="flex flex-wrap items-center gap-3 px-3 py-2">
+        <label className="flex flex-1 min-w-[12rem] items-center gap-2 cursor-pointer text-xs text-slate-900">
+          <input
+            type="checkbox"
+            checked={!!entry}
+            onChange={e => toggleScannedTaxLedger(l, e.target.checked)}
+            className="h-4 w-4 accent-emerald-600"
+          />
+          {l.ledgerName}
+        </label>
+        {entry && (
+          <div className="flex items-center gap-2">
+            <select
+              aria-label={`Tax category for ${l.ledgerName}`}
+              value={entry.category}
+              onChange={e => updateScannedTaxLedger(l.ledgerName, 'category', e.target.value)}
+              className="h-8 bg-white border border-slate-300 rounded px-2 text-xs text-slate-900"
+            >
+              <option value="CGST">CGST</option>
+              <option value="SGST">SGST</option>
+              <option value="IGST">IGST</option>
+            </select>
+            <select
+              aria-label={`Tax type for ${l.ledgerName}`}
+              value={entry.type}
+              onChange={e => updateScannedTaxLedger(l.ledgerName, 'type', e.target.value)}
+              className="h-8 bg-white border border-slate-300 rounded px-2 text-xs text-slate-900"
+            >
+              <option value="Input">Input</option>
+              <option value="Output">Output</option>
+              <option value="RCM">RCM</option>
+            </select>
+          </div>
+        )}
+      </li>
+    );
+  };
+
+  // One collapsible Tally group. Its header ticks/unticks every ledger below it, sub-groups included.
+  const renderTaxNode = (node: TaxTreeNode, depth: number): React.ReactNode => {
+    const all = subtreeLedgers(node);
+    const tickedCount = all.filter(l => customTaxLedgers.some(c => sameLedger(c.name, l.ledgerName))).length;
+    const isOpen = expandedGroups.has(node.key);
+    const children = Array.from(node.children.values()).sort((a, b) => a.name.localeCompare(b.name));
+    const ledgers = [...node.ledgers].sort((a, b) => a.ledgerName.localeCompare(b.ledgerName));
+    return (
+      <div key={node.key} className={`bg-white border border-slate-200 rounded-lg overflow-hidden ${depth > 0 ? 'ml-4' : ''}`}>
+        <div className="flex items-center gap-2 px-3 py-2 hover:bg-slate-50 transition-colors">
+          <button
+            type="button"
+            aria-expanded={isOpen}
+            onClick={() => toggleGroup(node.key)}
+            className="flex-1 min-w-0 text-left text-xs font-bold text-slate-900 flex items-center justify-between gap-3"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              {isOpen ? <ChevronDown className="w-4 h-4 shrink-0 text-slate-600" /> : <ChevronRight className="w-4 h-4 shrink-0 text-slate-600" />}
+              <span className="truncate">{node.name}</span>
+            </span>
+            <span className="font-medium text-slate-600 shrink-0">{tickedCount} of {all.length} ticked</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setGroupTicked(all, tickedCount < all.length)}
+            className="h-7 px-2.5 shrink-0 rounded-md border border-emerald-600 bg-white text-emerald-700 text-[11px] font-bold hover:bg-emerald-50 transition-colors"
+          >
+            {tickedCount === all.length ? 'Untick all' : 'Tick all'}
+          </button>
+        </div>
+        {isOpen && (
+          <div className="border-t border-slate-200 p-2 space-y-2">
+            {children.map(c => renderTaxNode(c, depth + 1))}
+            {ledgers.length > 0 && (
+              <ul className="divide-y divide-slate-200 rounded-md border border-slate-200">
+                {ledgers.map(l => renderLedgerRow(l))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+    );
   };
 
   const exportTaxLedgers = () => {
@@ -259,17 +508,20 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
 
   // Voucher type selection
   const [voucherTypes, setVoucherTypes] = useState<VoucherTypeConfig[]>([
-    { type: 'Purchase', label: 'Purchase Vouchers', icon: '🛒', color: 'text-blue-400', bgColor: 'bg-blue-500/10', borderColor: 'border-blue-500/20', enabled: true },
-    { type: 'Journal', label: 'Journal Vouchers', icon: '📒', color: 'text-yellow-400', bgColor: 'bg-yellow-500/10', borderColor: 'border-yellow-500/20', enabled: true },
-    { type: 'Debit Note', label: 'Debit Notes', icon: '🟢', color: 'text-emerald-400', bgColor: 'bg-emerald-500/10', borderColor: 'border-emerald-500/20', enabled: true },
-    { type: 'Credit Note', label: 'Credit Notes', icon: '🔴', color: 'text-red-400', bgColor: 'bg-red-500/10', borderColor: 'border-red-500/20', enabled: true },
-    { type: 'Payment', label: 'Payment Vouchers', icon: '💳', color: 'text-purple-400', bgColor: 'bg-purple-500/10', borderColor: 'border-purple-500/20', enabled: true },
-    { type: 'Sales', label: 'Sales Vouchers', icon: '💰', color: 'text-green-400', bgColor: 'bg-green-500/10', borderColor: 'border-green-500/20', enabled: false },
+    { type: 'Purchase', label: 'Purchase Vouchers', icon: '🛒', color: 'text-blue-700', bgColor: 'bg-blue-500/10', borderColor: 'border-blue-500/20', enabled: true },
+    { type: 'Journal', label: 'Journal Vouchers', icon: '📒', color: 'text-yellow-700', bgColor: 'bg-yellow-500/10', borderColor: 'border-yellow-500/20', enabled: true },
+    { type: 'Debit Note', label: 'Debit Notes', icon: '🟢', color: 'text-emerald-700', bgColor: 'bg-emerald-500/10', borderColor: 'border-emerald-500/20', enabled: true },
+    { type: 'Credit Note', label: 'Credit Notes', icon: '🔴', color: 'text-red-700', bgColor: 'bg-red-500/10', borderColor: 'border-red-500/20', enabled: true },
+    { type: 'Payment', label: 'Payment Vouchers', icon: '💳', color: 'text-purple-700', bgColor: 'bg-purple-500/10', borderColor: 'border-purple-500/20', enabled: true },
+    { type: 'Sales', label: 'Sales Vouchers', icon: '💰', color: 'text-green-700', bgColor: 'bg-green-500/10', borderColor: 'border-green-500/20', enabled: false },
   ]);
 
   // Fetch state
   const [isFetching, setIsFetching] = useState(false);
   const [fetchProgress, setFetchProgress] = useState<string[]>([]);
+  const [fetchTotal, setFetchTotal] = useState(0);
+  const [fetchItems, setFetchItems] = useState<FetchItem[]>([]);
+  const [currentStep, setCurrentStep] = useState(1);
   const [fetchedData, setFetchedData] = useState<TallyFlatVoucher[]>([]);
   const [selectedMonthFilter, setSelectedMonthFilter] = useState<string>('ALL');
   const [selectedVoucherTypeFilter, setSelectedVoucherTypeFilter] = useState<string>('ALL');
@@ -286,6 +538,8 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
   const connectToTally = useCallback(async () => {
     setConnectionStatus('connecting');
     setCompanyInfo(null);
+    setScannedTaxLedgers([]);
+    setScannedVoucherNames([]);
     // Clear metadata cache so the ledger GSTIN map re-fetches for this company
     clearTallyMetadataCache();
 
@@ -440,12 +694,18 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
     setIsFetching(true);
     setFetchProgress([]);
     setFetchedData([]);
+    setFetchTotal(activeTypes.length);
+    setFetchItems(activeTypes.map(vt => ({ type: vt.type, label: vt.label, state: 'pending' as const, count: 0 })));
+    let current = -1;
 
     try {
       const config: TallyConnectionConfig = { host: 'localhost', port: tallyPort };
 
       const all: TallyFlatVoucher[] = [];
-      for (const vt of activeTypes) {
+      for (let i = 0; i < activeTypes.length; i++) {
+        const vt = activeTypes[i];
+        current = i;
+        setFetchItems(prev => prev.map((it, idx) => (idx === i ? { ...it, state: 'loading' as const } : it)));
         const customNamesStr = customVoucherMapping[vt.type] || '';
         const extraNames = customNamesStr.split(',').map(s => s.trim()).filter(s => s.length > 0);
         const typesToFetch = [vt.type, ...extraNames];
@@ -465,12 +725,15 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
           strictMode
         );
         setFetchProgress((prev) => [...prev, `✅ ${vt.type}: ${data.length} vouchers fetched`]);
+        setFetchItems(prev => prev.map((it, idx) => (idx === i ? { ...it, state: 'done' as const, count: data.length } : it)));
         all.push(...data);
       }
 
       setFetchedData(all);
       toast.success(`Fetched ${all.length} vouchers from Tally!`);
+      // Let the 100% bar show briefly, then move to the preview page.
     } catch (err) {
+      setFetchItems(prev => prev.map((it, idx) => (idx === current ? { ...it, state: 'error' as const } : it)));
       toast.error('Fetch failed', { description: String(err) });
     } finally {
       setIsFetching(false);
@@ -706,9 +969,9 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
 
   const statusColors: Record<ConnectionStatus, string> = {
     disconnected: 'text-slate-600',
-    connecting: 'text-amber-400',
-    connected: 'text-emerald-400',
-    error: 'text-red-400',
+    connecting: 'text-amber-700',
+    connected: 'text-emerald-700',
+    error: 'text-red-700',
   };
 
   const statusLabels: Record<ConnectionStatus, string> = {
@@ -718,32 +981,34 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
     error: 'Connection Failed',
   };
 
+  const canNext = currentStep === 1 ? connectionStatus === 'connected' : currentStep < 5;
+
   return (
-    <div className="min-h-screen w-full bg-slate-50/40 text-slate-900 p-2 sm:p-4 silk-reveal">
+    <div className="min-h-screen w-full bg-slate-50/40 text-slate-900 p-2 sm:p-3 silk-reveal">
       {/* Header */}
-      <div className="max-w-7xl mx-auto">
-        <header className="mb-3 bg-white/95 backdrop-blur-xl shadow-xs rounded-2xl px-5 py-2.5 flex flex-wrap items-center justify-between gap-4 border border-slate-200/80">
+      <div className="w-full">
+        <header className="mb-3 bg-gradient-to-r from-slate-900 via-slate-800 to-teal-900 shadow-md rounded-2xl px-5 py-3 flex flex-wrap items-center justify-between gap-4 border border-slate-800">
           <div className="flex items-center gap-3">
             <button
               onClick={onBack}
-              className="w-10 h-10 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 hover:text-slate-900 flex items-center justify-center transition-all shadow-2xs group"
+              className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white flex items-center justify-center transition-all group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-300"
               title="Return to Master Central Hub"
             >
               <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
             </button>
-            <div className="w-10 h-10 rounded-xl bg-teal-50 border border-teal-200/70 flex items-center justify-center text-teal-600 shrink-0 shadow-2xs">
+            <div className="w-10 h-10 rounded-xl bg-teal-400/20 border border-teal-300/40 flex items-center justify-center text-teal-200 shrink-0">
               <Server className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-base sm:text-lg font-bold tracking-wide uppercase text-slate-900 leading-tight">
+                <h1 className="text-base sm:text-lg font-bold tracking-wide uppercase text-white leading-tight">
                   Tally Direct Import
                 </h1>
                 <span className="text-[10px] font-mono font-bold bg-teal-50 text-teal-700 px-2 py-0.5 rounded border border-teal-200 uppercase tracking-wider">
                   Suite 03 · Live
                 </span>
               </div>
-              <p className="text-xs text-slate-500 font-mono">
+              <p className="text-xs text-teal-100/80 font-mono">
                 Direct Port 9000 XML Gateway & Native Voucher Synchronization Engine
               </p>
             </div>
@@ -761,22 +1026,56 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
           </div>
         </header>
 
+        {/* Step indicator: each step is its own page */}
+        <nav aria-label="Import steps" className="mb-2 grid grid-cols-2 md:grid-cols-5 gap-2">
+          {STEP_LABELS.map((label, i) => {
+            const n = i + 1;
+            const active = currentStep === n;
+            const done = n < currentStep;
+            const reachable = n === 1 || connectionStatus === 'connected';
+            return (
+              <button
+                key={label}
+                type="button"
+                disabled={!reachable}
+                onClick={() => setCurrentStep(n)}
+                aria-current={active ? 'step' : undefined}
+                className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-left transition-all disabled:opacity-40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${active
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-md'
+                  : done
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-white text-slate-700 border-slate-200'
+                  }`}
+              >
+                <span className={`w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-[11px] font-bold ${active ? 'bg-white text-slate-900' : done ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'
+                  }`}>
+                  {done ? '✓' : n}
+                </span>
+                <span className="text-xs font-semibold truncate">{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <AnimatePresence mode="wait">
+        {currentStep === 1 && (
+        <motion.div key="page-1" {...pageMotion}>
         {/* Collapsible Quick Guide */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 text-slate-700 shadow-xs mb-6">
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 text-slate-700 shadow-xs mb-3">
           <button
             onClick={() => setShowQuickGuide(!showQuickGuide)}
             className="flex items-center justify-between w-full text-slate-700 hover:text-slate-900 transition-colors"
           >
             <span className="flex items-center gap-2 font-bold text-xs uppercase tracking-wider">
-              <Lightbulb className="w-4 h-4 text-yellow-400" />
+              <Lightbulb className="w-4 h-4 text-yellow-700" />
               Quick Tally Direct Import User Guide
             </span>
-            <span className="text-xs text-blue-400 font-bold hover:underline">{showQuickGuide ? 'Hide' : 'Show Instructions'}</span>
+            <span className="text-xs text-blue-700 font-bold hover:underline">{showQuickGuide ? 'Hide' : 'Show Instructions'}</span>
           </button>
           {showQuickGuide && (
-            <div className="mt-4 pt-4 border-t border-slate-200/80 text-xs text-slate-600 space-y-4 animate-in fade-in slide-in-from-top-1 duration-350">
+            <div className="mt-2 pt-2 border-t border-slate-200/80 text-xs text-slate-600 space-y-2 animate-in fade-in slide-in-from-top-1 duration-350">
               <p><strong>Overview:</strong> Directly import purchase, sales, debit/credit notes, and journal vouchers from your running TallyPrime application via XML API.</p>
-              <div className="grid md:grid-cols-2 gap-6">
+              <div className="grid md:grid-cols-2 gap-3">
                 <div>
                   <p className="font-bold text-slate-700 mb-1.5">Step-by-step Steps:</p>
                   <ol className="space-y-1.5 pl-4 list-decimal">
@@ -800,10 +1099,10 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
         </div>
 
         {/* ─── Step 1: Connection Panel ─── */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs rounded-2xl p-6 mb-6">
-          <div className="flex items-center gap-3 mb-5">
+        <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs rounded-2xl p-4 mb-3">
+          <div className="flex items-center gap-3 mb-3">
             <div className="w-8 h-8 bg-teal-500/10 border border-teal-500/20 rounded-lg flex items-center justify-center">
-              <Server className="w-4 h-4 text-teal-400" />
+              <Server className="w-4 h-4 text-teal-700" />
             </div>
 
             <div>
@@ -814,7 +1113,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-4 items-end">
+          <div className="flex flex-wrap gap-2 items-end">
             <div>
               <label className="text-[10px] text-slate-500 uppercase tracking-wider block mb-1">
                 Tally Port
@@ -856,9 +1155,9 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
 
           {/* Company Info Card */}
           {companyInfo && (
-            <div className="mt-5 bg-slate-100 border border-teal-500/20 rounded-xl p-4 flex items-center gap-4">
+            <div className="mt-3 bg-slate-100 border border-teal-500/20 rounded-xl p-4 flex items-center gap-2">
               <div className="w-12 h-12 bg-teal-500/10 rounded-xl flex items-center justify-center">
-                <Building2 className="w-6 h-6 text-teal-400" />
+                <Building2 className="w-6 h-6 text-teal-700" />
               </div>
               <div>
                 <p className="text-sm font-bold text-slate-900">{companyInfo.name}</p>
@@ -870,24 +1169,36 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
             </div>
           )}
         </div>
+        </motion.div>
+        )}
+        </AnimatePresence>
 
+        <AnimatePresence mode="wait">
+        {currentStep === 2 && (
+        <motion.div key="page-2" {...pageMotion}>
         {/* ─── Step 2: Custom Voucher Mapping ─── */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs rounded-2xl p-6 mb-6">
-          <div className="flex items-center gap-3 mb-5">
-            <div className="w-8 h-8 bg-purple-500/10 border border-purple-500/20 rounded-lg flex items-center justify-center">
-              <Settings2 className="w-4 h-4 text-purple-400" />
+        <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs p-4 mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2">
+              <Settings2 className="w-4 h-4 text-purple-700 shrink-0" />
+              <h2 className="text-sm font-bold">Step 2: Custom Voucher Names</h2>
+              <span className="text-[11px] text-slate-500">Optional. Comma-separate multiple names.</span>
             </div>
-            <div>
-              <h2 className="text-sm font-bold">Step 2: Custom Voucher Mapping (Optional)</h2>
-              <p className="text-[10px] text-slate-500">
-                If you use custom voucher names (e.g., 'GST Purchase'), add them here, comma-separated.
-              </p>
-            </div>
+            <button
+              type="button"
+              onClick={handleScanVoucherTypes}
+              disabled={isScanningVouchers || connectionStatus !== 'connected'}
+              className="h-8 px-3 rounded-md bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 disabled:opacity-50 transition-colors flex items-center gap-1.5"
+            >
+              {isScanningVouchers ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+              {isScanningVouchers ? 'Scanning...' : 'Scan Tally'}
+            </button>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-3 gap-y-2">
             {voucherTypes.map(v => (
-              <div key={v.type} className="flex flex-col gap-1.5">
-                <label className="text-[10px] text-slate-500 uppercase tracking-wider">{v.label} Aliases</label>
+              <label key={v.type} className="flex items-center gap-2 min-w-0">
+                <span className="w-28 shrink-0 text-[11px] font-semibold text-slate-700 truncate">{v.label}</span>
                 <input
                   type="text"
                   placeholder={`e.g. GST ${v.label}`}
@@ -897,22 +1208,66 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                     localStorage.setItem(`tallyCustomVouchers_${companyInfo?.name || 'default'}`, JSON.stringify(n));
                     return n;
                   })}
-                  className="h-9 bg-slate-100 border border-slate-200 rounded-lg px-3 text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 placeholder:text-slate-600"
+                  className="h-8 flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-md px-2 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500 placeholder:text-slate-500"
                 />
-              </div>
+              </label>
             ))}
           </div>
-        </div>
 
-        {/* ─── Step 3: Select Voucher Types & Fetch ─── */}
-        {connectionStatus === 'connected' && (
-          <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs rounded-2xl p-6 mb-6 silk-reveal">
-            <div className="flex items-center gap-3 mb-5">
+          <div className="mt-3 pt-3 border-t border-slate-200">
+            {(() => {
+              const customNames = scannedVoucherNames.filter(n => !voucherTypes.some(v => sameLedger(v.type, n)));
+              if (scannedVoucherNames.length === 0) {
+                return <p className="text-[11px] text-slate-500">Not scanned. Connect to Tally, then click Scan Tally to pick custom voucher types.</p>;
+              }
+              if (customNames.length === 0) {
+                return <p className="text-[11px] text-slate-500">Tally has only standard voucher names. Nothing to map.</p>;
+              }
+              return (
+                <>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-600 mb-2">Tally voucher types ({customNames.length})</p>
+                  <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-3 gap-y-2">
+                    {customNames.map(name => {
+                      const target = voucherTypes.find(v =>
+                        (customVoucherMapping[v.type] || '').split(',').map(s => s.trim()).some(s => sameLedger(s, name))
+                      )?.type ?? '';
+                      return (
+                        <li key={name} className="flex items-center gap-2 min-w-0">
+                          <span className="flex-1 min-w-0 truncate text-[11px] font-medium text-slate-900" title={name}>{name}</span>
+                          <select
+                            aria-label={`Voucher type for ${name}`}
+                            value={target}
+                            onChange={e => assignVoucherName(name, e.target.value)}
+                            className="h-8 w-36 shrink-0 bg-white border border-slate-300 rounded-md px-2 text-xs text-slate-900"
+                          >
+                            <option value="">Not mapped</option>
+                            {voucherTypes.map(v => (
+                              <option key={v.type} value={v.type}>{v.label}</option>
+                            ))}
+                          </select>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+        </motion.div>
+        )}
+        </AnimatePresence>
+
+        {/* ─── Page 3: Select Voucher Types & Period ─── */}
+        <AnimatePresence mode="wait">
+        {currentStep === 3 && connectionStatus === 'connected' && (
+          <motion.div key="page-3" {...pageMotion} className="bg-white border border-slate-200/80 rounded-2xl shadow-xs p-4 mb-3 silk-reveal">
+            <div className="flex items-center gap-3 mb-3">
               <div className="w-8 h-8 bg-cyan-500/10 border border-cyan-500/20 rounded-lg flex items-center justify-center">
-                <Database className="w-4 h-4 text-cyan-400" />
+                <Database className="w-4 h-4 text-cyan-700" />
               </div>
               <div>
-                <h2 className="text-sm font-bold">Step 3: Select Voucher Types & Fetch</h2>
+                <h2 className="text-sm font-bold">Step 3: Select Voucher Types & Period</h2>
                 <p className="text-[10px] text-slate-500">
                   Choose which voucher types to fetch and the financial period
                 </p>
@@ -920,7 +1275,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
             </div>
 
             {/* Date Range */}
-            <div className="flex flex-wrap gap-4 mb-4">
+            <div className="flex flex-wrap gap-2 mb-2">
               <div>
                 <label className="text-[10px] text-slate-500 uppercase tracking-wider block mb-1">
                   From Date
@@ -946,7 +1301,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
             </div>
 
             {/* Quick Month / Period Presets */}
-            <div className="mb-5 bg-slate-50 border border-slate-200 p-3 rounded-xl border border-slate-200">
+            <div className="mb-3 bg-slate-50 border border-slate-200 p-3 rounded-xl border border-slate-200">
               <label className="text-[10px] text-slate-600 font-bold uppercase tracking-wider block mb-2 flex items-center gap-1.5">
                 <span>⚡</span> Quick Month Selection (Presets):
               </label>
@@ -974,7 +1329,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                       setToDate(preset.to);
                     }}
                     className={`px-2.5 py-1 text-[11px] font-bold rounded-lg border transition-all ${fromDate === preset.from && toDate === preset.to
-                      ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50 shadow-sm shadow-cyan-500/20'
+                      ? 'bg-cyan-500/20 text-cyan-700 border-cyan-500/50 shadow-sm shadow-cyan-500/20'
                       : 'bg-slate-100 text-slate-600 border-slate-200/60 hover:bg-slate-100 hover:text-slate-900'
                       }`}
                   >
@@ -985,7 +1340,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
             </div>
 
             {/* Voucher Types */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-3">
               {voucherTypes.map((vt, idx) => (
                 <button
                   key={vt.type}
@@ -995,7 +1350,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                     : 'bg-slate-50 border-slate-200 opacity-50 hover:opacity-80'
                     }`}
                 >
-                  <span className="text-xl">{vt.icon}</span>
+                  <VoucherGlyph type={vt.type} className="h-5 w-5" />
                   <p className={`text-xs font-bold mt-1 ${vt.enabled ? vt.color : 'text-slate-600'}`}>
                     {vt.label}
                   </p>
@@ -1005,16 +1360,23 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                 </button>
               ))}
             </div>
+          </motion.div>
+        )}
+        </AnimatePresence>
 
-            <h2 className="text-sm font-bold mb-4 flex items-center gap-2">
-              <span className="w-4 h-4 text-emerald-400">🛡</span>
-              Step 3: Custom Tax Mapping
+        {/* ─── Page 4: Tax ledgers ─── */}
+        <AnimatePresence mode="wait">
+        {currentStep === 4 && connectionStatus === 'connected' && (
+          <motion.div key="page-4" {...pageMotion} className="bg-white border border-slate-200/80 rounded-2xl shadow-xs p-4 mb-3 silk-reveal">
+            <h2 className="text-sm font-bold mb-2 flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+              Step 4: Custom Tax Mapping
             </h2>
-            <p className="text-xs text-slate-600 mb-4">
+            <p className="text-xs text-slate-600 mb-2">
               Explicitly define your Tax Ledgers here if the auto-detection is not picking up the values. If you add ledgers here, it will guarantee they are classified correctly.
             </p>
 
-            <div className="flex items-center gap-2 mb-4">
+            <div className="flex items-center gap-2 mb-2">
               <label className="text-xs font-semibold text-slate-700 flex items-center gap-2 cursor-pointer bg-white px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100/50 transition-colors">
                 <input
                   type="checkbox"
@@ -1025,22 +1387,63 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                   }}
                   className="rounded border-slate-600 bg-slate-100 text-emerald-500 focus:ring-emerald-500 focus:ring-offset-slate-900"
                 />
-                Strict Mapping (Ignore Auto-Detect and ONLY import mapped ledgers)
+                Strict Mapping (fetch only the GST ledgers ticked below)
               </label>
             </div>
 
-            <div className="mb-6">
+            {strictMode && customTaxLedgers.length === 0 && (
+              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 mb-2">
+                No GST ledgers ticked yet. Click Scan Tally and tick them, or tax will be blank in the fetched vouchers.
+              </p>
+            )}
+
+            <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                <div>
+                  <p className="text-xs font-bold text-slate-900">Scan Duties &amp; Taxes from Tally</p>
+                  <p className="text-xs text-slate-600 mt-0.5">Tick the GST ledgers and mark each one Input, Output or RCM.</p>
+                </div>
+                <button
+                  onClick={handleScanTaxLedgers}
+                  disabled={isScanningTax}
+                  className="h-9 px-4 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50 transition-colors flex items-center gap-2"
+                >
+                  {isScanningTax ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                  {isScanningTax ? 'Scanning...' : 'Scan Tally'}
+                </button>
+              </div>
+
+              {scannedTaxLedgers.length === 0 ? (
+                <p className="text-xs text-slate-600">Not scanned yet. Click Scan Tally to load the ledgers under Duties &amp; Taxes.</p>
+              ) : (
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-600 mb-2">Duties &amp; Taxes</p>
+                  <div className="space-y-2">
+                    {Array.from(scannedTree.children.values())
+                      .sort((a, b) => a.name.localeCompare(b.name))
+                      .map(child => renderTaxNode(child, 0))}
+                    {scannedTree.ledgers.length > 0 && (
+                      <ul className="divide-y divide-slate-200 rounded-md border border-slate-200 bg-white">
+                        {[...scannedTree.ledgers].sort((a, b) => a.ledgerName.localeCompare(b.ledgerName)).map(l => renderLedgerRow(l))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="mb-3">
               <div className="flex items-center justify-between mb-3">
                 <label className="block text-xs font-semibold text-slate-700">Explicit Ledger Mapping Table</label>
                 <div className="flex items-center gap-2">
-                  <button onClick={exportTaxLedgers} className="text-xs bg-slate-100 text-slate-700 hover:bg-slate-100 px-3 py-1 rounded transition-colors flex items-center gap-1">
+                  <button onClick={exportTaxLedgers} className="text-xs bg-slate-200 text-slate-800 hover:bg-slate-300 px-3 py-1 rounded transition-colors flex items-center gap-1">
                     Export Excel
                   </button>
-                  <label className="text-xs bg-slate-100 text-slate-700 hover:bg-slate-100 px-3 py-1 rounded transition-colors cursor-pointer flex items-center gap-1">
+                  <label className="text-xs bg-slate-200 text-slate-800 hover:bg-slate-300 px-3 py-1 rounded transition-colors cursor-pointer flex items-center gap-1">
                     Import Excel
                     <input type="file" accept=".xlsx" className="hidden" onChange={importTaxLedgers} />
                   </label>
-                  <button onClick={addCustomTaxLedger} className="text-xs bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 px-3 py-1 rounded transition-colors">
+                  <button onClick={addCustomTaxLedger} className="text-xs bg-emerald-600 text-white hover:bg-emerald-700 px-3 py-1 rounded transition-colors">
                     + Add Ledger
                   </button>
                 </div>
@@ -1051,16 +1454,16 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                   <table className="w-full text-left text-xs">
                     <thead className="bg-white border-b border-slate-200 text-slate-600">
                       <tr>
-                        <th className="px-3 py-2 font-medium">Exact Ledger Name (in Tally)</th>
-                        <th className="px-3 py-2 font-medium w-32">Tax Category</th>
-                        <th className="px-3 py-2 font-medium w-32">Tax Type</th>
-                        <th className="px-3 py-2 font-medium w-16 text-center">Action</th>
+                        <th className="px-3 py-1.5 font-medium">Exact Ledger Name (in Tally)</th>
+                        <th className="px-3 py-1.5 font-medium w-32">Tax Category</th>
+                        <th className="px-3 py-1.5 font-medium w-32">Tax Type</th>
+                        <th className="px-3 py-1.5 font-medium w-16 text-center">Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800">
+                    <tbody className="divide-y divide-slate-200">
                       {customTaxLedgers.map(ledger => (
                         <tr key={ledger.id}>
-                          <td className="px-3 py-2">
+                          <td className="px-3 py-1.5">
                             <input
                               type="text"
                               value={ledger.name}
@@ -1069,7 +1472,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                               placeholder="e.g. CGST @ 9% Input"
                             />
                           </td>
-                          <td className="px-3 py-2">
+                          <td className="px-3 py-1.5">
                             <select
                               value={ledger.category}
                               onChange={e => updateCustomTaxLedger(ledger.id, 'category', e.target.value)}
@@ -1080,7 +1483,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                               <option value="IGST">IGST</option>
                             </select>
                           </td>
-                          <td className="px-3 py-2">
+                          <td className="px-3 py-1.5">
                             <select
                               value={ledger.type}
                               onChange={e => updateCustomTaxLedger(ledger.id, 'type', e.target.value)}
@@ -1091,8 +1494,8 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                               <option value="RCM">RCM</option>
                             </select>
                           </td>
-                          <td className="px-3 py-2 text-center">
-                            <button onClick={() => removeCustomTaxLedger(ledger.id)} className="text-red-400 hover:text-red-300">✕</button>
+                          <td className="px-3 py-1.5 text-center">
+                            <button onClick={() => removeCustomTaxLedger(ledger.id)} aria-label={`Remove ${ledger.name || 'ledger'}`} className="text-red-600 hover:text-red-700 font-bold">✕</button>
                           </td>
                         </tr>
                       ))}
@@ -1100,21 +1503,21 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                   </table>
                 </div>
               ) : (
-                <div className="text-center py-4 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-500">
+                <div className="text-center py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600">
                   No explicit ledgers defined. Auto-detection via Groups will be used.
                 </div>
               )}
             </div>
 
-            <div className="grid gap-4 pt-4 border-t border-slate-200">
-              <p className="text-xs text-slate-500 col-span-full">Or map entire Ledger Groups (Fallback Auto-Detection):</p>
+            <div className="grid gap-2 pt-2 border-t border-slate-200">
+              <p className="text-xs text-slate-600 col-span-full">Or map entire Ledger Groups (Fallback Auto-Detection):</p>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Input Tax Groups (Purchases)</label>
                 <input
                   type="text"
                   value={customInputTaxGroups}
                   onChange={e => handleInputTaxGroupsChange(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 font-medium focus:border-teal-500 outline-none"
+                  className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-900 font-medium focus:border-teal-500 outline-none"
                   placeholder="e.g. ITC, DUTIES & TAXES"
                 />
               </div>
@@ -1124,17 +1527,36 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                   type="text"
                   value={customOutputTaxGroups}
                   onChange={e => handleOutputTaxGroupsChange(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs"
                   placeholder="e.g. OUTPUT, DUTIES & TAXES"
                 />
               </div>
             </div>
 
+          </motion.div>
+        )}
+        </AnimatePresence>
+
+        {/* ─── Page 5: Preview & Export ─── */}
+        <AnimatePresence mode="wait">
+        {currentStep === 5 && (
+        <motion.div key="page-5" {...pageMotion}>
+        {/* Fetch card: moved from the tax page so fetching happens at the end */}
+        <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs p-4 mb-3 silk-reveal">
+          <div className="flex items-center gap-3 mb-3">
+            <div className="w-8 h-8 bg-cyan-500/10 border border-cyan-500/20 rounded-lg flex items-center justify-center">
+              <Zap className="w-4 h-4 text-cyan-700" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold">Step 5: Fetch Vouchers & Preview</h2>
+              <p className="text-[10px] text-slate-500">Uses the voucher types, period and GST ledgers chosen on the earlier pages.</p>
+            </div>
+          </div>
             {/* Fetch Button */}
             <button
               onClick={handleFetchVouchers}
               disabled={isFetching || voucherTypes.every((v) => !v.enabled)}
-              className="w-full h-12 bg-gradient-to-r from-cyan-600 to-teal-600 text-slate-900 font-black text-sm rounded-xl hover:from-cyan-500 hover:to-teal-500 transition-all disabled:opacity-40 flex items-center justify-center gap-3"
+              className="w-full h-12 cursor-pointer bg-gradient-to-r from-cyan-600 to-teal-600 text-white font-black text-sm rounded-xl shadow-md shadow-teal-900/20 hover:from-cyan-500 hover:to-teal-500 hover:shadow-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
             >
               {isFetching ? (
                 <>
@@ -1149,30 +1571,22 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
               )}
             </button>
 
-            {/* Progress log */}
-            {fetchProgress.length > 0 && (
-              <div className="mt-4 bg-slate-100/50 rounded-xl p-3 max-h-40 overflow-y-auto">
-                {fetchProgress.map((msg, i) => (
-                  <p key={i} className="text-[11px] text-slate-700 font-mono py-0.5">
-                    {msg}
-                  </p>
-                ))}
-              </div>
+            {(isFetching || fetchItems.length > 0) && (
+              <ImportProgress items={fetchItems.map(it => ({ ...it, icon: VOUCHER_ICONS[it.type] }))} isFetching={isFetching} />
             )}
-          </div>
-        )}
-        {/* ─── Step 4: Preview & Export ─── */}
+        </div>
+
         {fetchedData.length > 0 && (
-          <motion.div
+          <motion.div key="page-5-preview"
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5, ease: 'easeOut' }}
-            className="bg-white border border-slate-200/80 rounded-2xl shadow-xs rounded-2xl p-6 mb-6 silk-reveal"
+            className="bg-white border border-slate-200/80 rounded-2xl shadow-xs rounded-2xl p-4 mb-3 silk-reveal"
           >
-            <div className="flex items-center justify-between mb-5">
+            <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 bg-emerald-500/10 border border-emerald-500/20 rounded-lg flex items-center justify-center">
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
                 </div>
                 <div>
                   <h2 className="text-sm font-bold">Step 4: Preview & Export</h2>
@@ -1185,14 +1599,14 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
               <div className="flex items-center gap-2">
                 <button
                   onClick={handleExportExcel}
-                  className="h-9 px-5 bg-gradient-to-r from-emerald-600 to-green-600 text-slate-900 font-bold text-xs rounded-lg hover:from-emerald-500 hover:to-green-500 transition-all flex items-center gap-2"
+                  className="h-9 px-5 bg-gradient-to-r from-emerald-600 to-green-600 text-white font-bold text-xs rounded-lg hover:from-emerald-500 hover:to-green-500 transition-all flex items-center gap-2"
                 >
                   <Download className="w-4 h-4" />
                   Combined Workbook
                 </button>
                 <button
                   onClick={handleExportSeparate}
-                  className="h-9 px-5 bg-gradient-to-r from-violet-600 to-purple-600 text-slate-900 font-bold text-xs rounded-lg hover:from-violet-500 hover:to-purple-500 transition-all flex items-center gap-2"
+                  className="h-9 px-5 bg-gradient-to-r from-violet-600 to-purple-600 text-white font-bold text-xs rounded-lg hover:from-violet-500 hover:to-purple-500 transition-all flex items-center gap-2"
                 >
                   <Download className="w-4 h-4" />
                   Separate Workbooks
@@ -1201,7 +1615,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
             </div>
 
             {/* Filter Bar: Voucher Types & Months */}
-            <div className="mb-5 bg-slate-50/80 border border-slate-200 p-3 rounded-xl space-y-3">
+            <div className="mb-3 bg-slate-50/80 border border-slate-200 p-3 rounded-xl space-y-2">
               {/* Voucher Type Filter Options */}
               <div>
                 <div className="flex items-center justify-between mb-2 px-1">
@@ -1211,7 +1625,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                   {selectedVoucherTypeFilter !== 'ALL' && (
                     <button
                       onClick={() => setSelectedVoucherTypeFilter('ALL')}
-                      className="text-[11px] font-bold text-amber-400 hover:text-amber-300 hover:underline"
+                      className="text-[11px] font-bold text-amber-700 hover:text-amber-700 hover:underline"
                     >
                       Show All Types
                     </button>
@@ -1241,9 +1655,9 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                           : `bg-slate-50 text-slate-700 ${vt.color} hover:bg-slate-100 hover:text-slate-900`
                           }`}
                       >
-                        <span>{vt.icon}</span>
+                        <VoucherGlyph type={vt.type} className="h-3.5 w-3.5" />
                         <span>{vt.label}</span>
-                        <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-black ${isSelected ? 'bg-blue-50 text-blue-700 font-bold' : 'bg-slate-700/60 text-slate-700'
+                        <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-black ${isSelected ? 'bg-blue-50 text-blue-700 font-bold' : 'bg-slate-200 text-slate-800'
                           }`}>
                           {count}
                         </span>
@@ -1262,7 +1676,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                   {(selectedMonthFilter !== 'ALL' || selectedVoucherTypeFilter !== 'ALL') && (
                     <button
                       onClick={() => { setSelectedMonthFilter('ALL'); setSelectedVoucherTypeFilter('ALL'); }}
-                      className="text-[11px] font-bold text-teal-400 hover:text-teal-300 hover:underline"
+                      className="text-[11px] font-bold text-teal-700 hover:text-teal-700 hover:underline"
                     >
                       Reset All Filters
                     </button>
@@ -1299,7 +1713,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                           }`}
                       >
                         <span>{m.label}</span>
-                        <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-black ${isSelected ? 'bg-blue-50 text-blue-700 font-bold' : 'bg-slate-700/60 text-slate-700'
+                        <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-black ${isSelected ? 'bg-blue-50 text-blue-700 font-bold' : 'bg-slate-200 text-slate-800'
                           }`}>
                           {count}
                         </span>
@@ -1327,13 +1741,13 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
 
               const cards = [
                 { label: 'Total Vouchers', value: displayData.length.toLocaleString(), color: 'text-slate-800', bg: 'bg-slate-100/50', border: 'border-slate-200' },
-                { label: 'Total Taxable Value', value: `₹${totalTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-cyan-400', bg: 'bg-cyan-500/10', border: 'border-cyan-500/20' },
-                { label: 'Total IGST', value: `₹${totalIgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-blue-400', bg: 'bg-blue-500/10', border: 'border-blue-500/20' },
-                { label: 'Total CGST', value: `₹${totalCgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-purple-400', bg: 'bg-purple-500/10', border: 'border-purple-500/20' },
-                { label: 'Total SGST', value: `₹${totalSgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-pink-400', bg: 'bg-pink-500/10', border: 'border-pink-500/20' },
-                { label: 'Total Tax', value: `₹${totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/20' },
-                { label: 'Total Invoice Amount', value: `₹${totalInvAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-amber-400', bg: 'bg-amber-500/10', border: 'border-amber-500/20' },
-                { label: 'Unique Parties', value: new Set(displayData.map((v) => v.partyName)).size.toLocaleString(), color: 'text-indigo-400', bg: 'bg-indigo-500/10', border: 'border-indigo-500/20' },
+                { label: 'Total Taxable Value', value: `₹${totalTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-cyan-700', bg: 'bg-cyan-500/10', border: 'border-cyan-500/20' },
+                { label: 'Total IGST', value: `₹${totalIgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-blue-700', bg: 'bg-blue-500/10', border: 'border-blue-500/20' },
+                { label: 'Total CGST', value: `₹${totalCgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-purple-700', bg: 'bg-purple-500/10', border: 'border-purple-500/20' },
+                { label: 'Total SGST', value: `₹${totalSgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-pink-700', bg: 'bg-pink-500/10', border: 'border-pink-500/20' },
+                { label: 'Total Tax', value: `₹${totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-emerald-700', bg: 'bg-emerald-500/10', border: 'border-emerald-500/20' },
+                { label: 'Total Invoice Amount', value: `₹${totalInvAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, color: 'text-amber-700', bg: 'bg-amber-500/10', border: 'border-amber-500/20' },
+                { label: 'Unique Parties', value: new Set(displayData.map((v) => v.partyName)).size.toLocaleString(), color: 'text-indigo-700', bg: 'bg-indigo-500/10', border: 'border-indigo-500/20' },
               ];
 
               return (
@@ -1344,7 +1758,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                     hidden: { opacity: 0 },
                     show: { opacity: 1, transition: { staggerChildren: 0.05 } }
                   }}
-                  className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6"
+                  className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3"
                 >
                   {cards.map((card) => (
                     <motion.div
@@ -1408,36 +1822,36 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
               });
 
               return (
-                <div className="mb-6 bg-white/60 border border-teal-500/30 rounded-xl overflow-hidden shadow-xl backdrop-blur-md">
-                  <div className="bg-gradient-to-r from-teal-950/80 via-slate-900 to-slate-900 px-4 py-3 border-b border-teal-500/20 flex flex-wrap items-center justify-between gap-2">
+                <div className="mb-3 bg-white/60 border border-teal-500/30 rounded-xl overflow-hidden shadow-xl backdrop-blur-md">
+                  <div className="bg-gradient-to-r from-teal-950/80 via-slate-900 to-slate-900 px-4 py-1.5 border-b border-teal-500/20 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="text-base">🧮</span>
                       <div>
-                        <h3 className="text-sm font-bold text-teal-300">Tax Bifurcation & Mathematical Audit Proof</h3>
+                        <h3 className="text-sm font-bold text-teal-700">Tax Bifurcation & Mathematical Audit Proof</h3>
                         <p className="text-[10px] text-slate-600">Step-by-step breakdown of how Net Tax ₹{netTotalTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })} is calculated and reconciled with Books</p>
                       </div>
                     </div>
-                    <span className="px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px] font-bold rounded-lg flex items-center gap-1.5">
+                    <span className="px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 text-[10px] font-bold rounded-lg flex items-center gap-1.5">
                       <span>✅</span> 100% Reconciled with Tally Books
                     </span>
                   </div>
 
-                  <div className="p-4 space-y-4">
+                  <div className="p-4 space-y-2">
                     {/* Mathematical Formula Banner */}
-                    <div className="bg-slate-50/90 border border-slate-200 rounded-lg p-3 flex flex-wrap items-center justify-around gap-4 text-center">
+                    <div className="bg-slate-50/90 border border-slate-200 rounded-lg p-3 flex flex-wrap items-center justify-around gap-2 text-center">
                       <div>
                         <p className="text-[9px] text-slate-600 font-bold uppercase">Gross Inward / Purchase Tax (+)</p>
-                        <p className="text-sm font-black text-cyan-400">₹{positiveTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</p>
+                        <p className="text-sm font-black text-cyan-700">₹{positiveTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</p>
                       </div>
                       <span className="text-slate-500 text-lg font-bold">−</span>
                       <div>
                         <p className="text-[9px] text-slate-600 font-bold uppercase">Reversals & Adjustments (−)</p>
-                        <p className="text-sm font-black text-amber-400">₹{Math.abs(negativeTax).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</p>
+                        <p className="text-sm font-black text-amber-700">₹{Math.abs(negativeTax).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</p>
                       </div>
                       <span className="text-slate-500 text-lg font-bold">=</span>
                       <div>
                         <p className="text-[9px] text-slate-600 font-bold uppercase">Net Claimable Tax Total</p>
-                        <p className="text-base font-black text-emerald-400">₹{netTotalTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</p>
+                        <p className="text-base font-black text-emerald-700">₹{netTotalTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</p>
                       </div>
                     </div>
 
@@ -1446,30 +1860,30 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                       <table className="w-full text-xs">
                         <thead>
                           <tr className="bg-slate-100 text-slate-600 text-[10px] uppercase font-bold tracking-wider">
-                            <th className="px-3 py-2 text-left">Voucher Type</th>
-                            <th className="px-3 py-2 text-center">Count</th>
-                            <th className="px-3 py-2 text-right">Taxable Value (₹)</th>
-                            <th className="px-3 py-2 text-right">IGST (₹)</th>
-                            <th className="px-3 py-2 text-right">CGST (₹)</th>
-                            <th className="px-3 py-2 text-right">SGST (₹)</th>
-                            <th className="px-3 py-2 text-right">Net Tax (₹)</th>
-                            <th className="px-3 py-2 text-center">Audit Impact</th>
+                            <th className="px-3 py-1.5 text-left">Voucher Type</th>
+                            <th className="px-3 py-1.5 text-center">Count</th>
+                            <th className="px-3 py-1.5 text-right">Taxable Value (₹)</th>
+                            <th className="px-3 py-1.5 text-right">IGST (₹)</th>
+                            <th className="px-3 py-1.5 text-right">CGST (₹)</th>
+                            <th className="px-3 py-1.5 text-right">SGST (₹)</th>
+                            <th className="px-3 py-1.5 text-right">Net Tax (₹)</th>
+                            <th className="px-3 py-1.5 text-center">Audit Impact</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/60 font-mono">
                           {breakdown.map((row) => (
                             <tr key={row.type} className="hover:bg-slate-100/40 transition-colors">
-                              <td className="px-3 py-2 font-sans font-semibold text-slate-800">{row.type}</td>
-                              <td className="px-3 py-2 text-center text-slate-600">{row.count}</td>
-                              <td className="px-3 py-2 text-right text-cyan-300">{row.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                              <td className="px-3 py-2 text-right text-blue-300">{row.igst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                              <td className="px-3 py-2 text-right text-purple-300">{row.cgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                              <td className="px-3 py-2 text-right text-pink-300">{row.sgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                              <td className={`px-3 py-2 text-right font-bold ${row.tax >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                              <td className="px-3 py-1.5 font-sans font-semibold text-slate-800">{row.type}</td>
+                              <td className="px-3 py-1.5 text-center text-slate-600">{row.count}</td>
+                              <td className="px-3 py-1.5 text-right text-cyan-700">{row.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                              <td className="px-3 py-1.5 text-right text-blue-700">{row.igst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                              <td className="px-3 py-1.5 text-right text-purple-700">{row.cgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                              <td className="px-3 py-1.5 text-right text-pink-700">{row.sgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                              <td className={`px-3 py-1.5 text-right font-bold ${row.tax >= 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
                                 {row.tax >= 0 ? '' : '−'}₹{Math.abs(row.tax).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                               </td>
-                              <td className="px-3 py-2 text-center font-sans">
-                                <span className={`px-2 py-0.5 rounded text-[9px] font-bold ${row.tax >= 0 ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+                              <td className="px-3 py-1.5 text-center font-sans">
+                                <span className={`px-2 py-0.5 rounded text-[9px] font-bold ${row.tax >= 0 ? 'bg-emerald-500/10 text-emerald-700 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-700 border border-amber-500/20'
                                   }`}>
                                   {row.tax >= 0 ? '+ Inward Tax' : '− Reversal'}
                                 </span>
@@ -1477,14 +1891,14 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                             </tr>
                           ))}
                           <tr className="bg-slate-100 font-sans font-bold text-slate-900 border-t-2 border-slate-200">
-                            <td className="px-3 py-2.5">NET TOTALS</td>
-                            <td className="px-3 py-2.5 text-center text-slate-700">{displayData.length}</td>
-                            <td className="px-3 py-2.5 text-right font-mono text-cyan-300">{totalTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                            <td className="px-3 py-2.5 text-right font-mono text-blue-300">{totalIgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                            <td className="px-3 py-2.5 text-right font-mono text-purple-300">{totalCgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                            <td className="px-3 py-2.5 text-right font-mono text-pink-300">{totalSgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                            <td className="px-3 py-2.5 text-right font-mono text-emerald-400 text-sm">₹{netTotalTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                            <td className="px-3 py-2.5 text-center text-[10px] text-emerald-400">Reconciled ✅</td>
+                            <td className="px-3 py-1.5">NET TOTALS</td>
+                            <td className="px-3 py-1.5 text-center text-slate-700">{displayData.length}</td>
+                            <td className="px-3 py-1.5 text-right font-mono text-cyan-700">{totalTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                            <td className="px-3 py-1.5 text-right font-mono text-blue-700">{totalIgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                            <td className="px-3 py-1.5 text-right font-mono text-purple-700">{totalCgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                            <td className="px-3 py-1.5 text-right font-mono text-pink-700">{totalSgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                            <td className="px-3 py-1.5 text-right font-mono text-emerald-700 text-sm">₹{netTotalTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                            <td className="px-3 py-1.5 text-center text-[10px] text-emerald-700">Reconciled ✅</td>
                           </tr>
                         </tbody>
                       </table>
@@ -1542,16 +1956,16 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
               const totalNet = totalGross + totalReversals;
 
               return (
-                <div className="mb-6 bg-white/60 border border-cyan-500/30 rounded-xl overflow-hidden shadow-xl backdrop-blur-md">
-                  <div className="bg-gradient-to-r from-cyan-950/80 via-slate-900 to-slate-900 px-4 py-3 border-b border-cyan-500/20 flex flex-wrap items-center justify-between gap-2">
+                <div className="mb-3 bg-white/60 border border-cyan-500/30 rounded-xl overflow-hidden shadow-xl backdrop-blur-md">
+                  <div className="bg-gradient-to-r from-cyan-950/80 via-slate-900 to-slate-900 px-4 py-1.5 border-b border-cyan-500/20 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="text-base">📅</span>
                       <div>
-                        <h3 className="text-sm font-bold text-cyan-300">Month-by-Month Reconciliation Audit Grid</h3>
+                        <h3 className="text-sm font-bold text-cyan-700">Month-by-Month Reconciliation Audit Grid</h3>
                         <p className="text-[10px] text-slate-600">Identify exact month-wise inward tax, reversals, and net claimable tax to pinpoint mismatches</p>
                       </div>
                     </div>
-                    <span className="px-2.5 py-1 bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-[10px] font-bold rounded-lg">
+                    <span className="px-2.5 py-1 bg-cyan-500/10 border border-cyan-500/30 text-cyan-700 text-[10px] font-bold rounded-lg">
                       12-Month Financial Year Audit
                     </span>
                   </div>
@@ -1560,13 +1974,13 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                     <table className="w-full text-xs">
                       <thead>
                         <tr className="bg-slate-100 text-slate-600 text-[10px] uppercase font-bold tracking-wider border-b border-slate-200">
-                          <th className="px-3 py-2 text-left">Month</th>
-                          <th className="px-3 py-2 text-center">Vouchers</th>
-                          <th className="px-3 py-2 text-right">Inward Tax (+)</th>
-                          <th className="px-3 py-2 text-right">Reversals (−)</th>
-                          <th className="px-3 py-2 text-right">Net Tax Total</th>
-                          <th className="px-3 py-2 text-center">Monthly Audit Status</th>
-                          <th className="px-3 py-2 text-center">Action</th>
+                          <th className="px-3 py-1.5 text-left">Month</th>
+                          <th className="px-3 py-1.5 text-center">Vouchers</th>
+                          <th className="px-3 py-1.5 text-right">Inward Tax (+)</th>
+                          <th className="px-3 py-1.5 text-right">Reversals (−)</th>
+                          <th className="px-3 py-1.5 text-right">Net Tax Total</th>
+                          <th className="px-3 py-1.5 text-center">Monthly Audit Status</th>
+                          <th className="px-3 py-1.5 text-center">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800/60 font-mono">
@@ -1579,34 +1993,34 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                               className={`transition-colors ${isCurrentFiltered ? 'bg-cyan-950/40 border-l-4 border-l-cyan-400' : 'hover:bg-slate-100/40'
                                 }`}
                             >
-                              <td className="px-3 py-2 font-sans font-bold text-slate-800">{row.label}</td>
-                              <td className="px-3 py-2 text-center text-slate-600">{row.count}</td>
-                              <td className="px-3 py-2 text-right text-cyan-300">₹{row.grossInward.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                              <td className={`px-3 py-2 text-right ${row.reversals < 0 ? 'text-amber-400 font-bold' : 'text-slate-500'}`}>
+                              <td className="px-3 py-1.5 font-sans font-bold text-slate-800">{row.label}</td>
+                              <td className="px-3 py-1.5 text-center text-slate-600">{row.count}</td>
+                              <td className="px-3 py-1.5 text-right text-cyan-700">₹{row.grossInward.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                              <td className={`px-3 py-1.5 text-right ${row.reversals < 0 ? 'text-amber-700 font-bold' : 'text-slate-500'}`}>
                                 {row.reversals < 0 ? '−' : ''}₹{Math.abs(row.reversals).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                               </td>
-                              <td className="px-3 py-2 text-right font-bold text-emerald-400">
+                              <td className="px-3 py-1.5 text-right font-bold text-emerald-700">
                                 ₹{row.netTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                               </td>
-                              <td className="px-3 py-2 text-center font-sans">
+                              <td className="px-3 py-1.5 text-center font-sans">
                                 {row.count === 0 ? (
                                   <span className="text-[10px] text-slate-600">No Vouchers</span>
                                 ) : row.reversals < 0 ? (
-                                  <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                                  <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-amber-500/10 text-amber-700 border border-amber-500/20">
                                     ⚠️ Reversals Active
                                   </span>
                                 ) : (
-                                  <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                                  <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-emerald-500/10 text-emerald-700 border border-emerald-500/20">
                                     ✅ Fully Inward
                                   </span>
                                 )}
                               </td>
-                              <td className="px-3 py-2 text-center font-sans">
+                              <td className="px-3 py-1.5 text-center font-sans">
                                 <button
                                   onClick={() => setSelectedMonthFilter(row.key)}
                                   className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${isCurrentFiltered
                                     ? 'bg-cyan-500 text-slate-900 font-black'
-                                    : 'bg-slate-100 hover:bg-slate-100 text-cyan-300'
+                                    : 'bg-slate-100 hover:bg-slate-100 text-cyan-700'
                                     }`}
                                 >
                                   {isCurrentFiltered ? 'Selected ✓' : 'Inspect Month 🔍'}
@@ -1616,12 +2030,12 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                           );
                         })}
                         <tr className="bg-slate-100 font-sans font-bold text-slate-900 border-t-2 border-slate-200">
-                          <td className="px-3 py-2.5">FY GRAND TOTALS</td>
-                          <td className="px-3 py-2.5 text-center text-slate-700">{totalCount}</td>
-                          <td className="px-3 py-2.5 text-right font-mono text-cyan-300">₹{totalGross.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                          <td className="px-3 py-2.5 text-right font-mono text-amber-400">−₹{Math.abs(totalReversals).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                          <td className="px-3 py-2.5 text-right font-mono text-emerald-400 text-sm">₹{totalNet.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                          <td className="px-3 py-2.5 text-center text-[10px] text-emerald-400" colSpan={2}>12 Months Reconciled ✅</td>
+                          <td className="px-3 py-1.5">FY GRAND TOTALS</td>
+                          <td className="px-3 py-1.5 text-center text-slate-700">{totalCount}</td>
+                          <td className="px-3 py-1.5 text-right font-mono text-cyan-700">₹{totalGross.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                          <td className="px-3 py-1.5 text-right font-mono text-amber-700">−₹{Math.abs(totalReversals).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                          <td className="px-3 py-1.5 text-right font-mono text-emerald-700 text-sm">₹{totalNet.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                          <td className="px-3 py-1.5 text-center text-[10px] text-emerald-700" colSpan={2}>12 Months Reconciled ✅</td>
                         </tr>
                       </tbody>
                     </table>
@@ -1641,11 +2055,11 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
               if (anomalies.length === 0) return null;
 
               return (
-                <div className="mb-6 border border-amber-500/30 rounded-xl overflow-hidden">
-                  <div className="bg-amber-500/10 px-4 py-3 border-b border-amber-500/20 flex items-center justify-between">
+                <div className="mb-3 border border-amber-500/30 rounded-xl overflow-hidden">
+                  <div className="bg-amber-500/10 px-4 py-1.5 border-b border-amber-500/20 flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 text-amber-400" />
-                      <h3 className="text-sm font-bold text-amber-400">Exception Report: Tax Anomalies ({anomalies.length})</h3>
+                      <AlertTriangle className="w-4 h-4 text-amber-700" />
+                      <h3 className="text-sm font-bold text-amber-700">Exception Report: Tax Anomalies ({anomalies.length})</h3>
                     </div>
                     <button
                       onClick={() => handleExportAnomalies(anomalies)}
@@ -1663,25 +2077,25 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                       <table className="w-full text-xs">
                         <thead>
                           <tr className="bg-slate-100">
-                            <th className="px-3 py-2 text-left text-slate-600">Date</th>
-                            <th className="px-3 py-2 text-left text-slate-600">Voucher Type</th>
-                            <th className="px-3 py-2 text-left text-slate-600">Party</th>
-                            <th className="px-3 py-2 text-left text-slate-600">Voucher No</th>
-                            <th className="px-3 py-2 text-left text-slate-600">Anomalies Detected</th>
+                            <th className="px-3 py-1.5 text-left text-slate-600">Date</th>
+                            <th className="px-3 py-1.5 text-left text-slate-600">Voucher Type</th>
+                            <th className="px-3 py-1.5 text-left text-slate-600">Party</th>
+                            <th className="px-3 py-1.5 text-left text-slate-600">Voucher No</th>
+                            <th className="px-3 py-1.5 text-left text-slate-600">Anomalies Detected</th>
                           </tr>
                         </thead>
                         <tbody>
                           {anomalies.slice(0, 15).map((v, i) => (
                             <tr key={i} className="border-t border-slate-200 hover:bg-slate-100/50">
-                              <td className="px-3 py-2 text-slate-700">{v.date}</td>
-                              <td className="px-3 py-2 text-slate-700">
+                              <td className="px-3 py-1.5 text-slate-700">{v.date}</td>
+                              <td className="px-3 py-1.5 text-slate-700">
                                 <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[10px] font-bold text-slate-700">
                                   {v.voucherType}
                                 </span>
                               </td>
-                              <td className="px-3 py-2 text-slate-900 truncate max-w-[200px]">{v.partyName}</td>
-                              <td className="px-3 py-2 text-slate-700">{v.voucherNumber}</td>
-                              <td className="px-3 py-2 text-amber-300">
+                              <td className="px-3 py-1.5 text-slate-900 truncate max-w-[200px]">{v.partyName}</td>
+                              <td className="px-3 py-1.5 text-slate-700">{v.voucherNumber}</td>
+                              <td className="px-3 py-1.5 text-amber-700">
                                 <ul className="list-disc pl-4">
                                   {v.anomalies.map((anomaly, idx) => (
                                     <li key={idx} className="mb-0.5">{anomaly}</li>
@@ -1693,7 +2107,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                         </tbody>
                       </table>
                       {anomalies.length > 15 && (
-                        <div className="text-center py-2 text-[10px] text-slate-500 bg-slate-100/30">
+                        <div className="text-center py-1.5 text-[10px] text-slate-500 bg-slate-100/30">
                           Showing 15 of {anomalies.length} anomalies • Export to Excel for full data
                         </div>
                       )}
@@ -1731,9 +2145,9 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
               const inwardCount = baseFiltered.filter(v => (v.igst + v.cgst + v.sgst) > 0).length;
 
               return (
-                <div className="bg-white border border-slate-200/80 shadow-xs rounded-xl overflow-hidden mb-6 shadow-xl backdrop-blur-md">
+                <div className="bg-white border border-slate-200/80 shadow-xs rounded-xl overflow-hidden mb-3 shadow-xl backdrop-blur-md">
                   {/* Table Control Header */}
-                  <div className="bg-slate-50/90 px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                  <div className="bg-slate-50/90 px-4 py-1.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-bold text-slate-800">📋 Vouchers Data Table</span>
                       <span className="text-xs text-slate-600 font-mono">({totalItems.toLocaleString()} vouchers)</span>
@@ -1753,8 +2167,8 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                       <button
                         onClick={() => setPreviewImpactFilter('REVERSALS')}
                         className={`px-2.5 py-1 rounded text-xs font-bold transition-all flex items-center gap-1.5 ${previewImpactFilter === 'REVERSALS'
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30 shadow'
-                          : 'text-amber-400/70 hover:text-amber-300'
+                          ? 'bg-amber-500/20 text-amber-700 border border-amber-500/30 shadow'
+                          : 'text-amber-700/70 hover:text-amber-700'
                           }`}
                       >
                         <span>🔄</span> Reversals Only ({reversalsCount})
@@ -1762,8 +2176,8 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                       <button
                         onClick={() => setPreviewImpactFilter('INWARD')}
                         className={`px-2.5 py-1 rounded text-xs font-bold transition-all flex items-center gap-1.5 ${previewImpactFilter === 'INWARD'
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shadow'
-                          : 'text-emerald-400/70 hover:text-emerald-300'
+                          ? 'bg-emerald-500/20 text-emerald-700 border border-emerald-500/30 shadow'
+                          : 'text-emerald-700/70 hover:text-emerald-700'
                           }`}
                       >
                         <span>📥</span> Inward Only ({inwardCount})
@@ -1810,7 +2224,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                             (h) => (
                               <th
                                 key={h}
-                                className={`px-3 py-2.5 ${['Taxable Value', 'IGST', 'CGST', 'SGST', 'Total Tax', 'Total Inv Amt'].includes(h) ? 'text-right' : h === '#' || h === 'Impact' ? 'text-center' : 'text-left'
+                                className={`px-3 py-1.5 ${['Taxable Value', 'IGST', 'CGST', 'SGST', 'Total Tax', 'Total Inv Amt'].includes(h) ? 'text-right' : h === '#' || h === 'Impact' ? 'text-center' : 'text-left'
                                   }`}
                               >
                                 {h}
@@ -1842,28 +2256,28 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                                     : 'hover:bg-slate-100/40'
                                   }`}
                               >
-                                <td className="px-3 py-2 text-center text-slate-500 font-mono text-[11px]">{globalIndex}</td>
-                                <td className="px-3 py-2">
+                                <td className="px-3 py-1.5 text-center text-slate-500 font-mono text-[11px]">{globalIndex}</td>
+                                <td className="px-3 py-1.5">
                                   <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[10px] font-bold text-slate-700">
                                     {v.voucherType}
                                   </span>
                                 </td>
-                                <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{v.date}</td>
-                                <td className="px-3 py-2 text-slate-900 font-medium max-w-[220px] truncate">{v.partyName}</td>
-                                <td className="px-3 py-2 text-slate-700 font-mono text-[10px]">{v.gstin || '—'}</td>
-                                <td className="px-3 py-2 text-slate-700 font-mono">{v.invoiceNo || v.voucherNumber}</td>
-                                <td className="px-3 py-2 text-right text-cyan-300 font-mono">{v.taxableValue.toFixed(2)}</td>
-                                <td className={`px-3 py-2 text-right font-mono ${v.igst < 0 ? 'text-amber-400 font-bold' : 'text-slate-700'}`}>{v.igst.toFixed(2)}</td>
-                                <td className={`px-3 py-2 text-right font-mono ${v.cgst < 0 ? 'text-amber-400 font-bold' : 'text-slate-700'}`}>{v.cgst.toFixed(2)}</td>
-                                <td className={`px-3 py-2 text-right font-mono ${v.sgst < 0 ? 'text-amber-400 font-bold' : 'text-slate-700'}`}>{v.sgst.toFixed(2)}</td>
-                                <td className={`px-3 py-2 text-right font-mono font-bold ${isReversal ? 'text-amber-400' : 'text-emerald-400'}`}>
+                                <td className="px-3 py-1.5 text-slate-700 whitespace-nowrap">{v.date}</td>
+                                <td className="px-3 py-1.5 text-slate-900 font-medium max-w-[220px] truncate">{v.partyName}</td>
+                                <td className="px-3 py-1.5 text-slate-700 font-mono text-[10px]">{v.gstin || '—'}</td>
+                                <td className="px-3 py-1.5 text-slate-700 font-mono">{v.invoiceNo || v.voucherNumber}</td>
+                                <td className="px-3 py-1.5 text-right text-cyan-700 font-mono">{v.taxableValue.toFixed(2)}</td>
+                                <td className={`px-3 py-1.5 text-right font-mono ${v.igst < 0 ? 'text-amber-700 font-bold' : 'text-slate-700'}`}>{v.igst.toFixed(2)}</td>
+                                <td className={`px-3 py-1.5 text-right font-mono ${v.cgst < 0 ? 'text-amber-700 font-bold' : 'text-slate-700'}`}>{v.cgst.toFixed(2)}</td>
+                                <td className={`px-3 py-1.5 text-right font-mono ${v.sgst < 0 ? 'text-amber-700 font-bold' : 'text-slate-700'}`}>{v.sgst.toFixed(2)}</td>
+                                <td className={`px-3 py-1.5 text-right font-mono font-bold ${isReversal ? 'text-amber-700' : 'text-emerald-700'}`}>
                                   {totalTax.toFixed(2)}
                                 </td>
-                                <td className="px-3 py-2 text-right text-slate-900 font-bold font-mono">{v.totalAmount.toFixed(2)}</td>
-                                <td className="px-3 py-2 text-center whitespace-nowrap">
+                                <td className="px-3 py-1.5 text-right text-slate-900 font-bold font-mono">{v.totalAmount.toFixed(2)}</td>
+                                <td className="px-3 py-1.5 text-center whitespace-nowrap">
                                   <span className={`px-2 py-0.5 rounded text-[9px] font-bold ${isReversal
-                                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                                    : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                                    ? 'bg-amber-500/20 text-amber-700 border border-amber-500/30'
+                                    : 'bg-emerald-500/10 text-emerald-700 border border-emerald-500/20'
                                     }`}>
                                     {isReversal ? '− Reversal' : '+ Inward'}
                                   </span>
@@ -1878,7 +2292,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
 
                   {/* Pagination Navigation Footer */}
                   {totalItems > 0 && pageSize !== -1 && (
-                    <div className="bg-slate-50 border-t border-slate-200 px-4 py-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="bg-slate-50 border-t border-slate-200 px-4 py-1.5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
                       <div className="text-slate-600">
                         Showing <span className="font-bold text-slate-900">{startIndex + 1}</span> to{' '}
                         <span className="font-bold text-slate-900">{Math.min(startIndex + pageSize, totalItems)}</span> of{' '}
@@ -1903,7 +2317,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
 
                         <div className="flex items-center gap-1 px-2">
                           <span className="text-slate-600">Page</span>
-                          <span className="font-bold text-teal-400 font-mono px-1">{safePage}</span>
+                          <span className="font-bold text-teal-700 font-mono px-1">{safePage}</span>
                           <span className="text-slate-600">of {totalPages}</span>
                         </div>
 
@@ -1931,19 +2345,43 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
 
           </motion.div>
         )}
+        </motion.div>
+        )}
+        </AnimatePresence>
+
+        {/* Page navigation */}
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <button
+            type="button"
+            onClick={() => setCurrentStep(s => Math.max(1, s - 1))}
+            disabled={currentStep === 1}
+            className="h-10 px-5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-bold hover:bg-slate-50 disabled:opacity-40 transition-colors"
+          >
+            ← Back
+          </button>
+          <span className="text-xs text-slate-600 font-mono">Step {currentStep} of {STEP_LABELS.length}: {STEP_LABELS[currentStep - 1]}</span>
+          <button
+            type="button"
+            onClick={() => setCurrentStep(s => Math.min(STEP_LABELS.length, s + 1))}
+            disabled={currentStep === STEP_LABELS.length || !canNext}
+            className="h-10 px-5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-40 transition-colors"
+          >
+            Next →
+          </button>
+        </div>
 
         {/* Debug Logs Panel */}
-        <div className="bg-slate-955/90 border border-slate-200 rounded-2xl p-4 mt-6 backdrop-blur-md shadow-2xl">
+        <div className="bg-slate-955/90 border border-slate-200 rounded-2xl p-4 mt-3 backdrop-blur-md shadow-2xl">
           <p className="text-xs font-bold text-slate-700 uppercase tracking-widest mb-2 flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-teal-400 animate-pulse inline-block" />
             Tally Engine Console Debugger (Active Logs)
           </p>
-          <div className="h-60 overflow-y-auto bg-white/60 border border-slate-900 rounded-xl p-3 font-mono text-[10px] text-slate-600 space-y-1.5 select-all scrollbar-thin">
+          <div className="h-44 overflow-y-auto bg-white/60 border border-slate-900 rounded-xl p-3 font-mono text-[10px] text-slate-600 space-y-1.5 select-all scrollbar-thin">
             {logs.length === 0 ? (
               <span className="text-slate-600 italic">No logs recorded yet. Connect to Tally and click 'Fetch Vouchers'.</span>
             ) : (
               logs.map((log, idx) => (
-                <div key={idx} className={log.startsWith('❌') ? 'text-red-400 font-semibold' : log.startsWith('⚠️') ? 'text-amber-400' : 'text-slate-700'}>
+                <div key={idx} className={log.startsWith('❌') ? 'text-red-700 font-semibold' : log.startsWith('⚠️') ? 'text-amber-700' : 'text-slate-700'}>
                   {log}
                 </div>
               ))
@@ -1952,7 +2390,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
         </div>
 
         {/* Footer */}
-        <div className="text-center pt-4 pb-8">
+        <div className="text-center pt-2 pb-3">
           <p className="text-[9px] font-mono tracking-[0.3em] text-slate-600 uppercase">
             Tally Direct Import Module • Powered by TallyPrime XML API (Port {tallyPort})
           </p>

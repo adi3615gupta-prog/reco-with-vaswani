@@ -958,6 +958,48 @@ async function fetchLedgerMasterUnder(
 
 // ─── Fixed Assets API ───────────────────────────────────────
 
+/** Voucher types defined in the open Tally company, e.g. "Purchase", "GST Purchase". */
+export async function fetchVoucherTypeNames(
+  config: TallyConnectionConfig = DEFAULT_CONFIG
+): Promise<string[]> {
+  const xml = `<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>List of Voucher Types</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="List of Voucher Types">
+            <TYPE>VoucherType</TYPE>
+            <FETCH>Name</FETCH>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>`;
+  const resp = await sendTallyRequest(xml, config, 15000);
+
+  const names = new Set<string>();
+  // Matches <VOUCHERTYPE .../> and <VOUCHERTYPE ...>...</VOUCHERTYPE>
+  const blockRegex = /<VOUCHERTYPE\b([^>]*?)(?:\/>|>([\s\S]*?)<\/VOUCHERTYPE>)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = blockRegex.exec(resp)) !== null) {
+    const attrName = m[1].match(/\bNAME="([^"]*)"/i);
+    const tagName = m[2]?.match(/<NAME\b[^>]*>([^<]+)<\/NAME>/i);
+    const name = unescapeXml(attrName ? attrName[1] : tagName ? tagName[1] : '').replace(/\s+/g, ' ').trim();
+    if (name) names.add(name);
+  }
+  return Array.from(names).sort((a, b) => a.localeCompare(b));
+}
+
 export interface TallyFixedAsset {
   ledgerName?: string;
   name?: string; // for compatibility
