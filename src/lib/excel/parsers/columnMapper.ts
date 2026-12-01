@@ -17,6 +17,7 @@ export const KNOWN_HEADERS: Record<keyof ColumnMapping, string[]> = {
   returnPeriod: ['month', 'period', 'return period', 'original period', 'return period (month)'],
   filingStatus: ['gstr-1 status', 'gstr1 status', 'filing status', 'return filing status'],
   filingDate: ['filing date', 'gstr-1 filing date', 'return filing date', 'date of filing'],
+  noteType: ['note type', 'credit/debit', 'dr/cr', 'cr/dr', 'nature of note', 'note nature'],
 };
 
 export function detectColumnMapping(headers: string[]): Partial<ColumnMapping> {

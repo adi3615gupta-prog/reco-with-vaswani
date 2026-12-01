@@ -114,9 +114,9 @@ describe('snapshot files to reco Books roles', () => {
     expect(booksRoleFor('Credit Note.xlsx', 'output')).toBe('credit_note');
   });
 
-  it('loads Journal in both modes', () => {
+  it('loads Journal only in Input mode (journals are never output-side)', () => {
     expect(booksRoleFor('Journal.xlsx', 'input')).toBe('journal');
-    expect(booksRoleFor('Journal.xlsx', 'output')).toBe('journal');
+    expect(booksRoleFor('Journal.xlsx', 'output')).toBeNull();
   });
 
   it('skips files that do not belong to the mode', () => {

@@ -69,7 +69,7 @@ export default function Reconciliation(props: any) {
     prCnMapping, setPrCnMapping,
     twoBDnFile, setTwoBDnFile,
     twoBDnHeaders, setTwoBDnHeaders,
-    twoBDnMapping, setTwoBDnMapping,
+    twoBDnMapping, setTwoBDnMapping, flipCdnrNotes, setFlipCdnrNotes,
     portalMappings, setPortalMappings,
     portalQueue, setPortalQueue,
     booksQueue, setBooksQueue,
@@ -97,6 +97,7 @@ export default function Reconciliation(props: any) {
     handlePortalDragOver,
     handlePortalDragLeave,
     handlePortalDrop,
+    addPortalFiles,
     twoBFile
   } = props;
 
@@ -289,7 +290,7 @@ export default function Reconciliation(props: any) {
     key: 'twobdn',
     label: `${modeTerms.govtShort} Adjustments`,
     sub: `${twoBDnHeaders?.length ?? 0} columns`,
-    ready: isMappingComplete(twoBDnMapping, false),
+    ready: isMappingComplete(twoBDnMapping, false) && !!twoBDnMapping.noteType,
   });
   if (mode === 'output') {
     Object.entries((portalMappings || {}) as Record<string, { docType?: string; mapping: unknown }>).forEach(([id, pMap]) => {
@@ -569,12 +570,7 @@ export default function Reconciliation(props: any) {
                       <span className="text-xs font-bold text-slate-700 group-hover:text-indigo-700 transition-colors">Drop multiple files or click to browse</span>
                       <input type="file" multiple accept=".csv,.xlsx,.xls,.json" className="hidden" onChange={(e) => {
                         if (e.target.files) {
-                          const newFiles = Array.from(e.target.files).map((f, i) => ({
-                            id: Math.random().toString(36).substring(2),
-                            file: f,
-                            docType: (i === 0 && portalQueue.length === 0) ? (mode === 'output' ? 'b2b' : 'primary') : ''
-                          }));
-                          setPortalQueue(prev => [...prev, ...newFiles]);
+                          addPortalFiles(Array.from(e.target.files) as File[]);
                           e.target.value = '';
                         }
                       }} />
@@ -834,12 +830,22 @@ export default function Reconciliation(props: any) {
                   <div className={cn("bg-white border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden", !showMapper('twobdn') && 'hidden')}>
                     <div className="bg-slate-50/80 border-b border-slate-200 px-4 py-2.5 flex items-center justify-between"><span className="text-[10px] font-bold text-slate-300 uppercase tracking-widest">{modeTerms.govtShort} Adjustments</span></div>
                     <div className="p-2">
+                      <label className="mx-2 mb-2 flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-900 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={!!flipCdnrNotes}
+                          onChange={e => setFlipCdnrNotes(e.target.checked)}
+                          className="h-4 w-4 accent-indigo-600"
+                        />
+                        Flip Credit/Debit: sheet Credit = Debit (minus), sheet Debit = Credit (plus)
+                      </label>
                       <ColumnMapper
                         title={`${modeTerms.govtShort} Adjustments`}
                         headers={twoBDnHeaders}
                         mapping={twoBDnMapping}
                         onChange={setTwoBDnMapping}
                         requireTaxable={false}
+                        requiredFields={['noteType']}
                         onSaveDefault={() => {
                           safeSetItem('np_twobdn_mapping_template', JSON.stringify(twoBDnMapping));
                           toast.success(`${modeTerms.govtShort} Adjustments layout saved as default!`);
@@ -960,7 +966,7 @@ export default function Reconciliation(props: any) {
                     type="button"
                     onClick={() => {
                       const prValid = isMappingComplete(prMapping, false);
-                      const twoBValid = mode === 'input' ? isMappingComplete(twoBMapping, false) : true;
+                      const twoBValid = mode === 'input' ? isMappingComplete(twoBMapping, false) && (!twoBDnFile || !!twoBDnMapping.noteType) : true;
                       const portalValid = mode === 'output'
                         ? (portalMappings && Object.keys(portalMappings).length > 0 && Object.entries(portalMappings as Record<string, any>).every(([_, pMap]) => isMappingComplete(pMap.mapping, false, pMap.docType)))
                         : true;

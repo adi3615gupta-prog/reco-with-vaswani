@@ -14,6 +14,8 @@ export interface ColumnMapping {
   returnPeriod?: string;
   filingStatus?: string;
   filingDate?: string;
+  // Credit / Debit note type column (GSTR-2B CDNR adjustments only)
+  noteType?: string;
 }
 
 export interface MonthlyComparisonRow {

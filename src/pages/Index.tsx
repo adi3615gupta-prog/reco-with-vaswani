@@ -26,6 +26,8 @@ import { ModeSwitcher } from '@/components/ModeSwitcher';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { parseGSTR3BFile, type GSTR3BDataBlock } from '@/lib/gstr3bParser';
 import { TERMS, getTerms, normalizeMode, type ReconciliationMode } from '@/lib/mode';
+import { splitPortalWorkbook, GSTR2B_INPUT_SHEET_ROLES } from '@/lib/workbookSplit';
+import { noteSign, applyNoteSign } from '@/lib/debitNoteSign';
 import {
   parseFile, detectColumnMapping, mapToRecords,
   type ColumnMapping, type DebitNoteRecord,
@@ -431,6 +433,9 @@ export default function Index() {
   const [prDnMapping, setPrDnMapping] = useState<Partial<ColumnMapping>>({});
   const [prCnMapping, setPrCnMapping] = useState<Partial<ColumnMapping>>({});
   const [twoBDnMapping, setTwoBDnMapping] = useState<Partial<ColumnMapping>>({});
+  // CDNR sign rule: ON by default (sheet Credit = Debit minus, sheet Debit = Credit plus).
+  const [flipCdnrNotes, setFlipCdnrNotesState] = useState<boolean>(() => localStorage.getItem('np_flip_cdnr') !== 'false');
+  const setFlipCdnrNotes = (v: boolean) => { setFlipCdnrNotesState(v); localStorage.setItem('np_flip_cdnr', String(v)); };
   const [parsedDebitNotes, setParsedDebitNotes] = useState<{ pr: DebitNoteRecord[]; twoB: DebitNoteRecord[] }>(() => {
     try { return JSON.parse(safeGetItem('np_parsed_dn') || '{"pr":[],"twoB":[]}'); } catch { return { pr: [], twoB: [] }; }
   });
@@ -894,7 +899,8 @@ export default function Index() {
       for (const j of journals) {
         const jParsed = await parseFileAsync(j.file);
         const jRecs = mapToRecords(jParsed.rows, j.mapping as ColumnMapping, 'PR', mode === 'input' ? 'Journal' : 'Sales Book');
-        prRecs.push(...jRecs);
+        // Journal rows with no GST (e.g. expense-only entries) are not ITC and are ignored by the Input engine.
+        prRecs.push(...jRecs.filter(r => Math.abs(r.igst ?? 0) + Math.abs(r.cgst ?? 0) + Math.abs(r.sgst ?? 0) > 0));
       }
       setProgressValue(60);
       await new Promise((r) => setTimeout(r, 50));
@@ -939,18 +945,25 @@ export default function Index() {
           const parsed = await parseFileAsync(twoBDnFile, { findHeader: true, docType: 'cn' });
           const effectiveTwoBDnMapping = { ...detectColumnMapping(parsed.headers), ...(twoBDnMapping && Object.keys(twoBDnMapping).length > 0 ? twoBDnMapping : {}) } as ColumnMapping;
           const recs = mapToRecords(parsed.rows, effectiveTwoBDnMapping, '2B', 'cn');
-          parsedTwoBDn.push(...recs.map((r, idx) => ({
-            invoiceDate: r.invoiceDate,
-            cgst: r.cgst,
-            sgst: r.sgst,
-            igst: r.igst,
-            gstin: r.gstin || '',
-            supplierName: r.supplierName || '',
-            invoiceNo: r.invoiceNo || '',
-            taxableValue: r.taxableValue,
-            invoiceValue: r.invoiceValue,
-            raw: parsed.rows[idx] || (r as any).raw || r
-          })));
+          const noteCol = effectiveTwoBDnMapping.noteType;
+          parsedTwoBDn.push(...recs.map((r, idx) => {
+            // Each CDNR row gets its own sign from the sheet's Credit/Debit column.
+            const sheetNote = noteCol ? (parsed.rows[idx] as Record<string, unknown>)?.[noteCol] : '';
+            const sign = noteSign(String(sheetNote ?? ''), flipCdnrNotes);
+            const signed = applyNoteSign({ taxableValue: r.taxableValue, invoiceValue: r.invoiceValue, igst: r.igst, cgst: r.cgst, sgst: r.sgst }, sign);
+            return {
+              invoiceDate: r.invoiceDate,
+              cgst: signed.cgst,
+              sgst: signed.sgst,
+              igst: signed.igst,
+              gstin: r.gstin || '',
+              supplierName: r.supplierName || '',
+              invoiceNo: r.invoiceNo || '',
+              taxableValue: signed.taxableValue,
+              invoiceValue: signed.invoiceValue,
+              raw: parsed.rows[idx] || (r as any).raw || r
+            };
+          }));
         } catch (e) {
           console.warn('Failed to parse Portal Debit Note file:', e);
         }
@@ -1535,16 +1548,34 @@ export default function Index() {
   };
   const handlePortalDragOver = (e: any) => { e.preventDefault(); setPortalDrag(true); };
   const handlePortalDragLeave = () => setPortalDrag(false);
+  // Adds portal files. In Input mode a GSTR-2B workbook is split into its B2B and CDNR sheets.
+  const addPortalFiles = async (files: File[]) => {
+    const newId = () => Math.random().toString(36).substring(2);
+    const items: { id: string; file: File; docType: string; sheet?: string }[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      if (normalizeMode(mode) === 'input') {
+        const split = await splitPortalWorkbook(f, GSTR2B_INPUT_SHEET_ROLES, newId);
+        if (split) {
+          items.push(...split.items);
+          toast.success(`Split ${f.name} into ${split.items.map(s => s.sheet).join(' + ')}`, {
+            description: split.skipped.length ? `Not used in Input reco: ${split.skipped.join(', ')}` : undefined,
+          });
+          continue;
+        }
+      }
+      items.push({
+        id: newId(),
+        file: f,
+        docType: (i === 0 && portalQueue.length === 0) ? (mode === 'output' ? 'b2b' : 'primary') : '',
+      });
+    }
+    setPortalQueue(prev => [...prev, ...items]);
+  };
+
   const handlePortalDrop = (e: any) => {
     e.preventDefault(); setPortalDrag(false);
-    if (e.dataTransfer.files) {
-      const newFiles = Array.from(e.dataTransfer.files).map((f: any, i: number) => ({
-        id: Math.random().toString(36).substring(2),
-        file: f as File,
-        docType: (i === 0 && portalQueue.length === 0) ? (mode === 'output' ? 'b2b' : 'primary') : ''
-      }));
-      setPortalQueue(prev => [...prev, ...newFiles]);
-    }
+    if (e.dataTransfer.files) addPortalFiles(Array.from(e.dataTransfer.files) as File[]);
   };
 
   // --- 9. CENTRAL RENDER MATCH ROTATION INTERFACE ---
@@ -2554,6 +2585,7 @@ export default function Index() {
             twoBDnFile={twoBDnFile} setTwoBDnFile={setTwoBDnFile}
             twoBDnHeaders={twoBDnHeaders} setTwoBDnHeaders={setTwoBDnHeaders}
             twoBDnMapping={twoBDnMapping} setTwoBDnMapping={setTwoBDnMapping}
+            flipCdnrNotes={flipCdnrNotes} setFlipCdnrNotes={setFlipCdnrNotes}
             portalMappings={portalMappings} setPortalMappings={setPortalMappings}
             portalQueue={portalQueue} setPortalQueue={setPortalQueue}
             booksQueue={booksQueue} setBooksQueue={setBooksQueue}
@@ -2581,6 +2613,7 @@ export default function Index() {
             handlePortalDragOver={handlePortalDragOver}
             handlePortalDragLeave={handlePortalDragLeave}
             handlePortalDrop={handlePortalDrop}
+            addPortalFiles={addPortalFiles}
             twoBFile={twoBFile}
           />}
 

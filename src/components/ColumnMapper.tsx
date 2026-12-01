@@ -13,6 +13,8 @@ interface ColumnMapperProps {
   labelOverrides?: Partial<Record<keyof ColumnMapping, string>>;
   requireTaxable?: boolean;
   visibleFields?: (keyof ColumnMapping)[];
+  /** Fields that must be mapped (shown with a * and counted for readiness). */
+  requiredFields?: (keyof ColumnMapping)[];
   onSaveDefault?: () => void;
 }
 
@@ -31,6 +33,7 @@ const FIELD_LABELS: Record<keyof ColumnMapping, string> = {
   returnPeriod: 'Return Period (Month)',
   filingStatus: 'GSTR-1 Status (optional)',
   filingDate: 'Filing Date (optional)',
+  noteType: 'Note Type (Credit / Debit)',
 };
 
 type ChannelDef = {
@@ -70,19 +73,21 @@ const CHANNELS: ChannelDef[] = [
 
 const isSet = (v: unknown) => v !== undefined && v !== null && v !== '' && v !== '__none__';
 
-export function ColumnMapper({ title, headers, mapping, onChange, labelOverrides, requireTaxable, visibleFields, onSaveDefault }: ColumnMapperProps) {
+export function ColumnMapper({ title, headers, mapping, onChange, labelOverrides, requireTaxable, visibleFields, requiredFields, onSaveDefault }: ColumnMapperProps) {
   const [metaOpen, setMetaOpen] = useState(true);
 
-  const required: (keyof ColumnMapping)[] = requireTaxable
-    ? ['gstin', 'invoiceNo', 'taxableValue']
-    : ['gstin', 'invoiceNo'];
+  const required: (keyof ColumnMapping)[] = [
+    ...(requireTaxable ? ['gstin', 'invoiceNo', 'taxableValue'] : ['gstin', 'invoiceNo']) as (keyof ColumnMapping)[],
+    ...(requiredFields ?? []),
+  ];
   const baseLabel = (f: keyof ColumnMapping) => {
     if (f === 'taxableValue' && !requireTaxable) return 'Taxable Value (optional)';
     return FIELD_LABELS[f];
   };
   const labelFor = (f: keyof ColumnMapping) => labelOverrides?.[f] ?? baseLabel(f);
 
-  const fields = (Object.keys(FIELD_LABELS) as (keyof ColumnMapping)[]);
+  // noteType only appears where it is required (CDNR adjustments); other mappers do not show it.
+  const fields = (Object.keys(FIELD_LABELS) as (keyof ColumnMapping)[]).filter(f => f !== 'noteType' || requiredFields?.includes('noteType'));
   const filteredFields = visibleFields ? fields.filter(f => visibleFields.includes(f)) : fields;
 
   // Assign visible fields to channels; anything not in a channel goes to the last (metadata) channel.
