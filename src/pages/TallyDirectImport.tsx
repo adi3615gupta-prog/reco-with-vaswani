@@ -14,12 +14,14 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ImportProgress, type FetchItem } from '@/components/TallyImportProgress';
+import { classifyTaxLedgersLocally, isLocalAiRunning, LOCAL_AI_MODEL, type AiLedgerSuggestion } from '@/lib/localAi';
+import { clearLabelMemory, forgetLabel, loadLabelMemory, memoryExamples, normalizeLedgerName, rememberLabel, splitByMemory } from '@/lib/aiMemory';
 import {
   ArrowLeft, Server, Wifi, WifiOff, RefreshCw, Download,
   CheckCircle2, AlertTriangle, Loader2, FileSpreadsheet, Building2,
   ChevronRight, ChevronDown, Zap, Database, ArrowRight, Settings2, Lightbulb, Search,
   Clock, Layers, ShoppingCart, BookOpen, FileMinus, FilePlus, CreditCard, Receipt, ShieldCheck,
-  type LucideIcon
+  type LucideIcon, Bot
 } from 'lucide-react';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx-js-style';
@@ -109,6 +111,10 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
   const [strictMode, setStrictMode] = useState<boolean>(() => localStorage.getItem('tallyStrictMode') !== 'false');
   const [scannedTaxLedgers, setScannedTaxLedgers] = useState<TdsMasterLedger[]>([]);
   const [isScanningTax, setIsScanningTax] = useState(false);
+  // Local AI suggestions keyed by upper-case ledger name. Nothing is applied until the user clicks Apply.
+  const [aiSuggestions, setAiSuggestions] = useState<Record<string, AiLedgerSuggestion>>({});
+  const [isRunningAi, setIsRunningAi] = useState(false);
+  const [aiStatus, setAiStatus] = useState('');
   const [scannedVoucherNames, setScannedVoucherNames] = useState<string[]>([]);
   const [isScanningVouchers, setIsScanningVouchers] = useState(false);
   // Groups start collapsed; each one toggles on its own header click.
@@ -179,6 +185,78 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
     });
   };
 
+  const handleAiClassify = async () => {
+    setIsRunningAi(true);
+    setAiStatus('Checking local AI...');
+    let timer = 0;
+    try {
+      if (!(await isLocalAiRunning())) {
+        toast.error('Local AI is not running', { description: `Start Ollama on this PC, then run: ollama pull ${LOCAL_AI_MODEL}` });
+        return;
+      }
+      const memory = loadLabelMemory(companyName);
+      const input = scannedTaxLedgers.map(l => ({ name: l.ledgerName, group: l.parentGroup }));
+      const { remembered, unknown } = splitByMemory(input, memory);
+      // Show what is happening and how long it has taken, so a slow local model never looks frozen.
+      let phase = 'Loading local AI model. The first run can take a minute';
+      const startedAt = Date.now();
+      timer = window.setInterval(() => setAiStatus(`${phase} (${Math.round((Date.now() - startedAt) / 1000)}s)`), 1000);
+      const learned = unknown.length
+        ? await classifyTaxLedgersLocally(
+            unknown,
+            (done, total) => {
+              phase = done < total ? `AI checking batch ${done + 1} of ${total}` : 'Finishing up';
+            },
+            memoryExamples(memory)
+          )
+        : [];
+      const all: AiLedgerSuggestion[] = [
+        ...remembered.map(({ ledger, label }) => ({ name: ledger.name, isGst: true, category: label.category, type: label.type, source: 'memory' as const })),
+        ...learned.map(r => ({ ...r, source: 'model' as const })),
+      ];
+      setAiSuggestions(Object.fromEntries(all.map(r => [normalizeLedgerName(r.name), r])));
+      const gstCount = all.filter(r => r.isGst).length;
+      toast.success(`AI suggested ${gstCount} GST ledgers`, {
+        description: remembered.length
+          ? `${remembered.length} came from your earlier choices. Click Apply AI picks to use them.`
+          : 'Check the suggestions, then click Apply AI picks.',
+      });
+    } catch (err) {
+      const timedOut = err instanceof Error && err.name === 'TimeoutError';
+      toast.error('AI check failed', {
+        description: timedOut
+          ? 'Local AI took more than 5 minutes. Close other heavy apps and try again.'
+          : err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      window.clearInterval(timer);
+      setIsRunningAi(false);
+      setAiStatus('');
+    }
+  };
+
+  const applyAiSuggestions = () => {
+    const picks = Object.values(aiSuggestions).filter(s => s.isGst);
+    if (picks.length === 0) return;
+    const updated = customTaxLedgers.map(l => {
+      const pick = aiSuggestions[normalizeLedgerName(l.name)];
+      return pick?.isGst ? { ...l, category: pick.category, type: pick.type } : l;
+    });
+    const existing = new Set(customTaxLedgers.map(l => normalizeLedgerName(l.name)));
+    const added = picks
+      .filter(p => !existing.has(normalizeLedgerName(p.name)))
+      .map(p => ({ id: `${Date.now()}-${normalizeLedgerName(p.name)}`, name: p.name, category: p.category, type: p.type }));
+    picks.forEach(p => learn(p.name, groupOf(p.name), p.category, p.type));
+    saveTaxLedgers([...updated, ...added]);
+    toast.success(`Applied ${picks.length} AI picks`);
+  };
+
+  const clearAiMemory = () => {
+    clearLabelMemory(companyName);
+    setAiSuggestions({});
+    toast.success('AI memory cleared');
+  };
+
   const toggleGroup = (group: string) => {
     setExpandedGroups(prev => {
       const next = new Set(prev);
@@ -194,6 +272,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
       clearTallyMetadataCache();
       const ledgers = await fetchTaxLedgerMaster({ host: 'localhost', port: tallyPort });
       setScannedTaxLedgers(ledgers);
+      setAiSuggestions({});
       setExpandedGroups(new Set());
       if (ledgers.length === 0) toast.info('No ledgers found under Duties & Taxes');
       else toast.success(`${ledgers.length} ledgers found under Duties & Taxes`);
@@ -213,25 +292,47 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
     return { id: `${Date.now()}-${upper}`, name: ledger.ledgerName, category, type };
   };
 
+  // Learn from the user's confirmed labels (per company, on this PC only).
+  const learn = (name: string, group: string, category: CustomTaxLedger['category'], type: CustomTaxLedger['type']) =>
+    rememberLabel(companyName, { name, group, category, type });
+
   const toggleScannedTaxLedger = (ledger: TdsMasterLedger, on: boolean) => {
     if (!on) {
+      forgetLabel(companyName, ledger.ledgerName);
       saveTaxLedgers(customTaxLedgers.filter(l => !sameLedger(l.name, ledger.ledgerName)));
       return;
     }
-    saveTaxLedgers([...customTaxLedgers, buildTaxLedger(ledger)]);
+    const entry = buildTaxLedger(ledger);
+    learn(ledger.ledgerName, ledger.parentGroup, entry.category, entry.type);
+    saveTaxLedgers([...customTaxLedgers, entry]);
   };
 
   // Ticks every ledger in a group that is not ticked yet, or unticks all of them.
   const setGroupTicked = (ledgers: TdsMasterLedger[], on: boolean) => {
     if (!on) {
+      ledgers.forEach(l => forgetLabel(companyName, l.ledgerName));
       saveTaxLedgers(customTaxLedgers.filter(c => !ledgers.some(l => sameLedger(c.name, l.ledgerName))));
       return;
     }
     const missing = ledgers.filter(l => !customTaxLedgers.some(c => sameLedger(c.name, l.ledgerName)));
-    saveTaxLedgers([...customTaxLedgers, ...missing.map(buildTaxLedger)]);
+    const added = missing.map(l => {
+      const entry = buildTaxLedger(l);
+      learn(l.ledgerName, l.parentGroup, entry.category, entry.type);
+      return entry;
+    });
+    saveTaxLedgers([...customTaxLedgers, ...added]);
   };
 
   const updateScannedTaxLedger = (ledgerName: string, field: 'category' | 'type', value: string) => {
+    const current = customTaxLedgers.find(l => sameLedger(l.name, ledgerName));
+    if (current) {
+      learn(
+        ledgerName,
+        groupOf(ledgerName),
+        field === 'category' ? (value as CustomTaxLedger['category']) : current.category,
+        field === 'type' ? (value as CustomTaxLedger['type']) : current.type
+      );
+    }
     saveTaxLedgers(customTaxLedgers.map(l => sameLedger(l.name, ledgerName) ? { ...l, [field]: value } : l));
   };
 
@@ -269,6 +370,15 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
             className="h-4 w-4 accent-emerald-600"
           />
           {l.ledgerName}
+          {(() => {
+            const ai = aiSuggestions[normalizeLedgerName(l.ledgerName)];
+            if (!ai) return null;
+            return (
+              <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${ai.isGst ? 'bg-teal-100 text-teal-800' : 'bg-slate-200 text-slate-700'}`}>
+                AI: {ai.isGst ? `${ai.type} · ${ai.category}` : 'Not GST'}{ai.source === 'memory' ? ' (remembered)' : ''}
+              </span>
+            );
+          })()}
         </label>
         {entry && (
           <div className="flex items-center gap-2">
@@ -964,6 +1074,10 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
     error: 'Connection Failed',
   };
 
+  const companyName = companyInfo?.name ?? '';
+  const learnedCount = Object.keys(loadLabelMemory(companyName)).length;
+  const groupOf = (name: string) => scannedTaxLedgers.find(l => sameLedger(l.ledgerName, name))?.parentGroup ?? '';
+
   const canNext = currentStep === 1 ? connectionStatus === 'connected' : currentStep < 5;
 
   return (
@@ -1386,15 +1500,48 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                   <p className="text-xs font-bold text-slate-900">Scan Duties &amp; Taxes from Tally</p>
                   <p className="text-xs text-slate-600 mt-0.5">Tick the GST ledgers and mark each one Input, Output or RCM.</p>
                 </div>
-                <button
-                  onClick={handleScanTaxLedgers}
-                  disabled={isScanningTax}
-                  className="h-9 px-4 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50 transition-colors flex items-center gap-2"
-                >
-                  {isScanningTax ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                  {isScanningTax ? 'Scanning...' : 'Scan Tally'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleAiClassify}
+                    disabled={isRunningAi || scannedTaxLedgers.length === 0}
+                    className="h-9 px-4 rounded-lg border border-teal-600 bg-white text-teal-700 text-xs font-bold hover:bg-teal-50 disabled:opacity-50 transition-colors flex items-center gap-2"
+                  >
+                    {isRunningAi ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bot className="w-4 h-4" />}
+                    {isRunningAi ? 'AI running...' : 'AI suggest (local)'}
+                  </button>
+                  <button
+                    onClick={handleScanTaxLedgers}
+                    disabled={isScanningTax}
+                    className="h-9 px-4 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50 transition-colors flex items-center gap-2"
+                  >
+                    {isScanningTax ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                    {isScanningTax ? 'Scanning...' : 'Scan Tally'}
+                  </button>
+                </div>
               </div>
+              {aiStatus && <p className="mb-2 text-[11px] text-slate-600">{aiStatus}</p>}
+              {learnedCount > 0 && (
+                <div className="mb-2 flex items-center justify-between text-[11px] text-slate-600">
+                  <span>AI learned {learnedCount} ledger{learnedCount > 1 ? 's' : ''} from your choices on this PC.</span>
+                  <button onClick={clearAiMemory} className="font-bold text-teal-700 hover:underline">Clear AI memory</button>
+                </div>
+              )}
+              {Object.keys(aiSuggestions).length > 0 && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2">
+                  <p className="text-xs text-teal-900">
+                    Local AI: <strong>{Object.values(aiSuggestions).filter(s => s.isGst).length}</strong> GST ledgers suggested,{' '}
+                    {Object.values(aiSuggestions).filter(s => !s.isGst).length} not GST. Suggestions are not applied until you click Apply.
+                  </p>
+                  <div className="flex gap-2">
+                    <button onClick={applyAiSuggestions} className="h-8 px-3 rounded-md bg-teal-700 text-white text-[11px] font-bold hover:bg-teal-800 transition-colors">
+                      Apply AI picks
+                    </button>
+                    <button onClick={() => setAiSuggestions({})} className="h-8 px-3 rounded-md border border-teal-300 bg-white text-teal-800 text-[11px] font-bold hover:bg-teal-50 transition-colors">
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {scannedTaxLedgers.length === 0 ? (
                 <p className="text-xs text-slate-600">Not scanned yet. Click Scan Tally to load the ledgers under Duties &amp; Taxes.</p>

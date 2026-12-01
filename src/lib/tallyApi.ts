@@ -418,6 +418,7 @@ export const DEFAULT_CONFIG: TallyConnectionConfig = {
 };
 
 import { getApiBase, getToken, safeApiFetch } from '@/lib/api';
+import { resolveInvoiceNumbers } from '@/lib/tallyInvoiceNo';
 
 export async function sendTallyRequest(
   xml: string,
@@ -1567,7 +1568,7 @@ export async function parseTallyVouchers(
     } // End vouchers loop
   } // End xml loop
 
-  return results;
+  return resolveInvoiceNumbers(results);
 }
 
 export interface TallyTdsTransaction {
