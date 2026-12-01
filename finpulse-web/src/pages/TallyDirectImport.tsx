@@ -14,6 +14,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ImportProgress, type FetchItem } from '@/components/TallyImportProgress';
+import { IS_WEB_BUILD } from '@/lib/webBuild';
 import { classifyTaxLedgersLocally, isLocalAiRunning, LOCAL_AI_MODEL, type AiLedgerSuggestion } from '@/lib/localAi';
 import { clearLabelMemory, forgetLabel, loadLabelMemory, memoryExamples, normalizeLedgerName, rememberLabel, splitByMemory } from '@/lib/aiMemory';
 import {
@@ -1502,6 +1503,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                   <p className="text-xs text-slate-600 mt-0.5">Tick the GST ledgers and mark each one Input, Output or RCM.</p>
                 </div>
                 <div className="flex items-center gap-2">
+                  {!IS_WEB_BUILD && (
                   <button
                     onClick={handleAiClassify}
                     disabled={isRunningAi || scannedTaxLedgers.length === 0}
@@ -1510,6 +1512,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                     {isRunningAi ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bot className="w-4 h-4" />}
                     {isRunningAi ? 'AI running...' : 'AI suggest (local)'}
                   </button>
+                  )}
                   <button
                     onClick={handleScanTaxLedgers}
                     disabled={isScanningTax}
@@ -1520,14 +1523,14 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
                   </button>
                 </div>
               </div>
-              {aiStatus && <p className="mb-2 text-[11px] text-slate-600">{aiStatus}</p>}
-              {learnedCount > 0 && (
+              {!IS_WEB_BUILD && aiStatus && <p className="mb-2 text-[11px] text-slate-600">{aiStatus}</p>}
+              {!IS_WEB_BUILD && learnedCount > 0 && (
                 <div className="mb-2 flex items-center justify-between text-[11px] text-slate-600">
                   <span>AI learned {learnedCount} ledger{learnedCount > 1 ? 's' : ''} from your choices on this PC.</span>
                   <button onClick={clearAiMemory} className="font-bold text-teal-700 hover:underline">Clear AI memory</button>
                 </div>
               )}
-              {Object.keys(aiSuggestions).length > 0 && (
+              {!IS_WEB_BUILD && Object.keys(aiSuggestions).length > 0 && (
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2">
                   <p className="text-xs text-teal-900">
                     Local AI: <strong>{Object.values(aiSuggestions).filter(s => s.isGst).length}</strong> GST ledgers suggested,{' '}
