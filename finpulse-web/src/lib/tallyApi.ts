@@ -418,6 +418,7 @@ export const DEFAULT_CONFIG: TallyConnectionConfig = {
 };
 
 import { getApiBase, getToken, safeApiFetch } from '@/lib/api';
+import { resolveInvoiceNumbers } from '@/lib/tallyInvoiceNo';
 import { IS_WEB_BUILD } from '@/lib/webBuild';
 
 /** Toast text when Tally does not answer: on the website the usual cause is the missing extension. */
@@ -1596,7 +1597,7 @@ export async function parseTallyVouchers(
     } // End vouchers loop
   } // End xml loop
 
-  return results;
+  return resolveInvoiceNumbers(results);
 }
 
 export interface TallyTdsTransaction {
