@@ -16,6 +16,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { ImportProgress, type FetchItem } from '@/components/TallyImportProgress';
 import { classifyTaxLedgersLocally, isLocalAiRunning, LOCAL_AI_MODEL, type AiLedgerSuggestion } from '@/lib/localAi';
 import { clearLabelMemory, forgetLabel, loadLabelMemory, memoryExamples, normalizeLedgerName, rememberLabel, splitByMemory } from '@/lib/aiMemory';
+import { buildSnapshotFiles, makeSnapshotStamp } from '@/lib/tallySnapshot';
+import { safeApiFetch } from '@/lib/api';
 import {
   ArrowLeft, Server, Wifi, WifiOff, RefreshCw, Download,
   CheckCircle2, AlertTriangle, Loader2, FileSpreadsheet, Building2,
@@ -117,6 +119,7 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
   const [aiStatus, setAiStatus] = useState('');
   const [scannedVoucherNames, setScannedVoucherNames] = useState<string[]>([]);
   const [isScanningVouchers, setIsScanningVouchers] = useState(false);
+  const [isSavingSnapshot, setIsSavingSnapshot] = useState(false);
   // Groups start collapsed; each one toggles on its own header click.
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
 
@@ -156,6 +159,30 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
   };
 
   const sameLedger = (a: string, b: string) => a.replace(/\s+/g, ' ').trim().toUpperCase() === b.replace(/\s+/g, ' ').trim().toUpperCase();
+
+  // Saves the fetched vouchers as <reco history>/<company>/<date-time>/<Type>.xlsx (desktop server).
+  const handleSaveSnapshot = async () => {
+    if (fetchedData.length === 0 || !companyInfo) return;
+    setIsSavingSnapshot(true);
+    try {
+      const res = await safeApiFetch('/api/tally-snapshots/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          company: companyInfo.name,
+          stamp: makeSnapshotStamp(new Date()),
+          files: buildSnapshotFiles(fetchedData),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Save failed');
+      toast.success(`Saved ${data.files.length} files`, { description: data.folder });
+    } catch (err) {
+      toast.error('Snapshot save failed', { description: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setIsSavingSnapshot(false);
+    }
+  };
 
   const handleScanVoucherTypes = async () => {
     setIsScanningVouchers(true);
@@ -1703,6 +1730,20 @@ const TallyDirectImport: React.FC<TallyDirectImportProps> = ({ onBack }) => {
 
             {(isFetching || fetchItems.length > 0) && (
               <ImportProgress items={fetchItems.map(it => ({ ...it, icon: VOUCHER_ICONS[it.type] }))} isFetching={isFetching} />
+            )}
+            {fetchedData.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+                <p className="text-xs text-emerald-900">
+                  {fetchedData.length} vouchers ready. Save them as one snapshot folder for the GST reco.
+                </p>
+                <button
+                  onClick={handleSaveSnapshot}
+                  disabled={isSavingSnapshot}
+                  className="h-9 px-4 rounded-lg bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+                >
+                  {isSavingSnapshot ? 'Saving...' : 'Save snapshot'}
+                </button>
+              </div>
             )}
         </div>
 
