@@ -88,3 +88,26 @@ export function buildSnapshotFiles(vouchers: TallyFlatVoucher[]): SnapshotFile[]
   }
   return files;
 }
+
+export type ReconMode = 'input' | 'output';
+export type BooksRole = 'primary' | 'journal' | 'debit_note' | 'credit_note';
+
+/**
+ * Which Books role a snapshot file gets in the GST reco.
+ * Input (purchase): Purchase -> primary, Debit Note -> debit_note, Journal -> journal.
+ * Output (sales): Sales -> primary, Credit Note -> credit_note, Journal -> journal.
+ * Journal is loaded in both modes; the engine uses only its GST side (phase 3).
+ * Returns null for files that do not belong to the mode (skipped and reported).
+ */
+export function booksRoleFor(fileName: string, mode: ReconMode): BooksRole | null {
+  const type = fileName.replace(/\.xlsx$/i, '').trim().toLowerCase();
+  if (type === 'journal') return 'journal';
+  if (mode === 'input') {
+    if (type === 'purchase') return 'primary';
+    if (type === 'debit note') return 'debit_note';
+    return null;
+  }
+  if (type === 'sales') return 'primary';
+  if (type === 'credit note') return 'credit_note';
+  return null;
+}

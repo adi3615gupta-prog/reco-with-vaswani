@@ -82,3 +82,64 @@ export function setupTallySnapshotRoutes(app, db, defaultUserDataPath = '.', aut
     }
   });
 }
+
+/** Adds the read side: list companies, snapshot folders (newest first) and read a file. */
+export function setupTallySnapshotReadRoutes(app, db, defaultUserDataPath = '.', authenticateToken = null) {
+  const guard = authenticateToken ? [authenticateToken] : [];
+  const fail = (res, code, error) => res.status(code).json({ success: false, error });
+  const inside = (root, target) => {
+    const rel = path.relative(root, target);
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  };
+
+  app.get('/api/tally-snapshots/companies', ...guard, async (req, res) => {
+    try {
+      const root = await resolveRecoHistoryRoot(db, defaultUserDataPath);
+      if (!fs.existsSync(root)) return res.json({ success: true, root, companies: [] });
+      const companies = fs.readdirSync(root, { withFileTypes: true })
+        .filter(d => d.isDirectory() && sanitizeCompanyName(d.name) === d.name)
+        .map(d => d.name)
+        .sort((a, b) => a.localeCompare(b));
+      return res.json({ success: true, root, companies });
+    } catch (err) {
+      return fail(res, 500, err?.message || 'Could not list companies');
+    }
+  });
+
+  app.get('/api/tally-snapshots/folders', ...guard, async (req, res) => {
+    try {
+      const company = String(req.query.company ?? '');
+      if (sanitizeCompanyName(company) !== company || !company) return fail(res, 400, 'Invalid company');
+      const root = await resolveRecoHistoryRoot(db, defaultUserDataPath);
+      const companyDir = path.resolve(root, company);
+      if (!inside(root, companyDir) || !fs.existsSync(companyDir)) return res.json({ success: true, folders: [] });
+      const folders = fs.readdirSync(companyDir, { withFileTypes: true })
+        .filter(d => d.isDirectory() && isValidStamp(d.name))
+        .map(d => ({
+          stamp: d.name,
+          files: fs.readdirSync(path.join(companyDir, d.name)).filter(isValidFileName).sort(),
+        }))
+        .sort((a, b) => (a.stamp < b.stamp ? 1 : a.stamp > b.stamp ? -1 : 0));
+      return res.json({ success: true, folders });
+    } catch (err) {
+      return fail(res, 500, err?.message || 'Could not list folders');
+    }
+  });
+
+  app.get('/api/tally-snapshots/file', ...guard, async (req, res) => {
+    try {
+      const company = String(req.query.company ?? '');
+      const stamp = String(req.query.stamp ?? '');
+      const name = String(req.query.name ?? '');
+      if (!company || sanitizeCompanyName(company) !== company) return fail(res, 400, 'Invalid company');
+      if (!isValidStamp(stamp)) return fail(res, 400, 'Invalid stamp');
+      if (!isValidFileName(name)) return fail(res, 400, 'Invalid file name');
+      const root = await resolveRecoHistoryRoot(db, defaultUserDataPath);
+      const target = path.resolve(root, company, stamp, name);
+      if (!inside(root, target) || !fs.existsSync(target)) return fail(res, 404, 'File not found');
+      return res.json({ success: true, name, base64: fs.readFileSync(target).toString('base64') });
+    } catch (err) {
+      return fail(res, 500, err?.message || 'Could not read file');
+    }
+  });
+}

@@ -83,7 +83,7 @@ import setupImsRoutes from './ims_routes.js';
 import setupGstr2bRoutes from './gstr2b_routes.js';
 import setupGstr1Routes from './gstr1_routes.js';
 import setupReturnsStorageRoutes from './returns_storage_routes.js';
-import { setupTallySnapshotRoutes } from './tally_snapshot_routes.js';
+import { setupTallySnapshotRoutes, setupTallySnapshotReadRoutes } from './tally_snapshot_routes.js';
 import setupAuditTrailRoutes from './audit_trail_routes.js';
 import setupNoticesRoutes from './notices_routes.js';
 import setupMonthlyAuditRoutes from './monthly_audit_routes.js';
@@ -567,6 +567,7 @@ setupGstr1Routes(app, db, authenticateToken);
 app.post('/api/returns/send-client-mail', authenticateToken, mailRateLimiter);
 setupReturnsStorageRoutes(app, db, userDataPath, authenticateToken);
 setupTallySnapshotRoutes(app, db, userDataPath, authenticateToken);
+setupTallySnapshotReadRoutes(app, db, userDataPath, authenticateToken);
 
 // 10. Initialize Reconciliation Override Audit Trail Routes (Statutory AUDIT-01)
 setupAuditTrailRoutes(app, db, userDataPath, authenticateToken);

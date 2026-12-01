@@ -26,6 +26,7 @@ import { cn, safeSetItem, safeRemoveItem } from '../lib/utils';
 import { safeApiFetch } from '../lib/api';
 import { toast } from 'sonner';
 import { TERMS, getTerms, normalizeMode } from '../lib/mode';
+import { SnapshotPicker } from '../components/SnapshotPicker';
 import { motion } from 'framer-motion';
 
 type Step = 'upload' | 'map' | 'review' | 'results';
@@ -511,6 +512,11 @@ export default function Reconciliation(props: any) {
                         }
                       }} />
                     </label>
+
+                    <SnapshotPicker
+                      mode={normalizeMode(mode)}
+                      onLoad={(items) => setBooksQueue(prev => [...prev, ...items.map(i => ({ id: Math.random().toString(36).substring(2), file: i.file, docType: i.docType }))])}
+                    />
 
                     {/* File Queue */}
                     <div className="space-y-2 mt-2 max-h-48 overflow-y-auto pr-2 custom-scrollbar">

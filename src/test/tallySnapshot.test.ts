@@ -103,3 +103,25 @@ describe('snapshot workbook formatting', () => {
     expect(ws['!cols'][5].wch).toBe(30);
   });
 });
+
+import { booksRoleFor } from '@/lib/tallySnapshot';
+
+describe('snapshot files to reco Books roles', () => {
+  it('maps purchase side for input and sales side for output', () => {
+    expect(booksRoleFor('Purchase.xlsx', 'input')).toBe('primary');
+    expect(booksRoleFor('Debit Note.xlsx', 'input')).toBe('debit_note');
+    expect(booksRoleFor('Sales.xlsx', 'output')).toBe('primary');
+    expect(booksRoleFor('Credit Note.xlsx', 'output')).toBe('credit_note');
+  });
+
+  it('loads Journal in both modes', () => {
+    expect(booksRoleFor('Journal.xlsx', 'input')).toBe('journal');
+    expect(booksRoleFor('Journal.xlsx', 'output')).toBe('journal');
+  });
+
+  it('skips files that do not belong to the mode', () => {
+    expect(booksRoleFor('Sales.xlsx', 'input')).toBeNull();
+    expect(booksRoleFor('Purchase.xlsx', 'output')).toBeNull();
+    expect(booksRoleFor('Payment.xlsx', 'input')).toBeNull();
+  });
+});
