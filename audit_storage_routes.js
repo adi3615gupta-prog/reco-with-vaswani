@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 import sqlite3 from 'sqlite3';
 
@@ -282,6 +283,18 @@ export function setupAuditStorageRoutes(app, db, defaultUserDataPath = '.', auth
     });
 
     // ─── 2b. SUITE 05: DEBTORS & CREDITORS SNAPSHOT (saved on Save click) ────
+    // Master data folder for debtors & creditors, same root as returns and 2B:
+    // <master>/Debtors and Creditors/<Company - GSTIN>/<FY>/ (latest files + history copy)
+    const resolveMasterRoot = () => new Promise((resolve) => {
+        activeDb.get("SELECT value FROM app_config WHERE key = 'master_data_path'", [], (err, row) => {
+            if (!err && row && row.value) {
+                const candidate = path.resolve(String(row.value).trim().replace(/^["']|["']$/g, ''));
+                if (fs.existsSync(candidate)) return resolve(candidate);
+            }
+            resolve(path.resolve(defaultUserDataPath));
+        });
+    });
+
     app.post('/api/audit-storage/debtors/save', (req, res) => {
         const b = req.body || {};
         const client_gstin = String(b.client_gstin || '').trim().toUpperCase();
@@ -291,17 +304,31 @@ export function setupAuditStorageRoutes(app, db, defaultUserDataPath = '.', auth
         }
         const sql = `INSERT INTO audit_debtors_snapshots (client_gstin, fy, company_name, debtors_json, creditors_json, metadata, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`;
-        const params = [
-            client_gstin,
-            fy,
-            String(b.company_name || ''),
-            JSON.stringify(Array.isArray(b.debtors) ? b.debtors : []),
-            JSON.stringify(Array.isArray(b.creditors) ? b.creditors : []),
-            JSON.stringify(b.metadata || {})
-        ];
-        activeDb.run(sql, params, function (err) {
+        const debtors = Array.isArray(b.debtors) ? b.debtors : [];
+        const creditors = Array.isArray(b.creditors) ? b.creditors : [];
+        const metadata = b.metadata || {};
+        const params = [client_gstin, fy, String(b.company_name || ''), JSON.stringify(debtors), JSON.stringify(creditors), JSON.stringify(metadata)];
+        activeDb.run(sql, params, async function (err) {
             if (err) return res.status(500).json({ success: false, error: err.message });
-            res.json({ success: true, id: this.lastID, updated_at: new Date().toISOString() });
+            const savedAt = new Date().toISOString();
+            let folder = null;
+            let folderError = null;
+            try {
+                const root = await resolveMasterRoot();
+                const name = `${String(b.company_name || client_gstin).trim()} - ${client_gstin}`.replace(/[<>:"/\\|?*]/g, '_');
+                folder = path.join(root, 'Debtors and Creditors', name, fy);
+                const histDir = path.join(folder, 'history');
+                fs.mkdirSync(histDir, { recursive: true });
+                const bundle = { client_gstin, fy, company_name: String(b.company_name || ''), saved_at: savedAt, debtors, creditors, metadata };
+                fs.writeFileSync(path.join(folder, 'debtors.json'), JSON.stringify(debtors, null, 2));
+                fs.writeFileSync(path.join(folder, 'creditors.json'), JSON.stringify(creditors, null, 2));
+                fs.writeFileSync(path.join(folder, 'adjustments.json'), JSON.stringify(metadata.adjustments || {}, null, 2));
+                fs.writeFileSync(path.join(folder, 'saved.json'), JSON.stringify(bundle, null, 2));
+                fs.writeFileSync(path.join(histDir, savedAt.replace(/[:.]/g, '-') + '.json'), JSON.stringify(bundle, null, 2));
+            } catch (fe) {
+                folderError = fe.message;
+            }
+            res.json({ success: true, id: this.lastID, updated_at: savedAt, folder, folderError });
         });
     });
 
