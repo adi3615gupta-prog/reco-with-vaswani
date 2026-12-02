@@ -164,17 +164,9 @@ export function toExcelDateCell(value: any): Date | string {
   return s;
 }
 
-/**
- * Tax rate for a row, derived from the invoice's tax amounts (IGST+CGST+SGST) over the taxable value,
- * snapped to the nearest GST slab. The stored data has no per-invoice rate, so this is an estimate;
- * a mixed-rate invoice gives an average slab.
- */
-export function deriveTaxRate(inv: Gstr2bExportInvoice): number {
-  const txval = Number(inv.txval) || 0;
-  const tax = (Number(inv.igst) || 0) + (Number(inv.cgst) || 0) + (Number(inv.sgst) || 0);
-  if (txval <= 0 || tax <= 0) return 0;
-  const pct = (tax / txval) * 100;
-  return GST_SLABS.reduce((best, s) => (Math.abs(s - pct) < Math.abs(best - pct) ? s : best), 0);
+/** Tax rate column: 0 on every row, as in the TaxPower reports (the stored data has no per-invoice rate). */
+export function deriveTaxRate(_inv: Gstr2bExportInvoice): number {
+  return 0;
 }
 
 export { removeAllMergesFromWorkbook } from './excel/styles/zeroMergeGuard';
@@ -218,6 +210,8 @@ export interface WorkbookLayoutOptions {
   periodSeparator?: string;
   /** Filing period as MMYYYY (e.g. 082026) instead of "August,2026". */
   filingPeriodNumeric?: boolean;
+  /** Keep only these sheets, in this order (TaxPower reports list fewer tabs than the full workbook). */
+  sheets?: string[];
 }
 
 /** Filing period as MMYYYY: "Aug'26" or "August,2026" -> "082026". */
@@ -374,7 +368,8 @@ export function generateGstr2bFullYearWorkbook({
   const cdnrHeaders = [
     'Period', 'Trade/Legal name', 'GSTIN of supplier', 'POS', 'Invoice Type', 'Reverse Charge',
     'Note Type', 'Note No', 'Note Date', 'Invoice Value', 'Taxable Value', 'Tax Rate', 'IGST', 'CGST', 'SGST', 'Cess',
-    'GSTR-1/5 Filling Period', 'GSTR-1/5 Filling Date', 'ITC Availibility', 'Reason', 'Source Type', 'E-Invoice Applicable'
+    'GSTR-1/5 Filling Period', 'GSTR-1/5 Filling Date', 'ITC Availibility', 'Reason', 'Source Type', 'E-Invoice Applicable',
+    'IRN', 'IRN Generated Date', 'ITC Claim Status', 'ITC Claim Period'
   ];
   const cdnrData: any[][] = titleRows('GSTR-2B - CDNR Invoices');
   cdnrData.push(cdnrHeaders);
@@ -387,7 +382,7 @@ export function generateGstr2bFullYearWorkbook({
       toExcelDateCell(inv.idt),
       ...taxFields(inv),
       ...filingFields(inv),
-      inv.source_type || '', ''
+      inv.source_type || '', '', inv.irn || '', inv.irn_date || '', '', ''
     ]);
   }
   const cdnrWs = XLSX.utils.aoa_to_sheet(cdnrData, cellOpts);
@@ -424,7 +419,8 @@ export function generateGstr2bFullYearWorkbook({
       ['Dealer Name:', null, dealerName],
       ['GSTIN:', null, gstin],
       ['FinYear:', null, finYear],
-      [],
+      // TaxPower writes a "Period:" line on ISD, IMPG and IMPGSEZ only
+      name === 'ISD' || name === 'IMPG' || name === 'IMPGSEZ' ? ['Period: '] : [],
       [`GENERATED DATE & TIME :- ${timestampStr}`],
       [],
       headers
@@ -488,6 +484,14 @@ export function generateGstr2bFullYearWorkbook({
     'IRN Generated Date', 'ITC Claim Status', 'ITC Claim Period'
   ]);
 
+  // TaxPower also has these tabs; empty when the client has no such invoices
+  addStandardSheet('ECOA', 'GSTR-2B - ECOA Invoices', [], [
+    'Period', 'Trade/Legal name', 'GSTIN of supplier', 'POS', 'Invoice Type', 'Original Invoice No', 'Original Invoice Date',
+    'Revised Invoice No', 'Revised Invoice Date', 'Invoice Value', 'Taxable Value', 'Tax Rate', 'IGST', 'CGST', 'SGST', 'Cess',
+    'GSTR-1/5 Filling Period', 'GSTR-1/5 Filling Date', 'ITC Availibility', 'Reason', 'E-Invoice Applicable',
+    'ITC Claim Status', 'ITC Claim Period'
+  ]);
+
   addStandardSheet('ISD', 'GSTR-2B - ISD Invoices', isdInvoices, [
     'Period', 'Trade/Legal name', 'GSTIN of ISD', 'ISD Document type', 'ISD Document number', 'ISD Document date',
     'Original Invoice Number', 'Original Invoice date', 'IGST', 'CGST', 'SGST', 'Cess', 'ISD GSTR-6 Period',
@@ -511,6 +515,13 @@ export function generateGstr2bFullYearWorkbook({
     'E-Invoice Applicable', 'IRN', 'IRN Generated Date'
   ]);
 
+  addStandardSheet('B2BA(Rejected)', 'GSTR-2B - B2BA Invoices (Rejected)', [], [
+    'Period', 'Trade/Legal name', 'GSTIN of supplier', 'POS', 'Invoice Type', 'Reverse Charge', 'Original Invoice No',
+    'Original Invoice Date', 'Revised Invoice No', 'Revised Invoice Date', 'Invoice Value', 'Taxable Value', 'Tax Rate',
+    'IGST', 'CGST', 'SGST', 'Cess', 'GSTR-1/5 Filling Period', 'GSTR-1/5 Filling Date', 'ITC Availibility', 'Reason',
+    'E-Invoice Applicable'
+  ]);
+
   addStandardSheet('CDNR(Rejected)', 'GSTR-2B - CDNR Invoices (Rejected)', cdnrRejected, [
     'Period', 'Trade/Legal name', 'GSTIN of supplier', 'POS', 'Invoice Type', 'Reverse Charge',
     'Note Type', 'Note No', 'Note Date', 'Invoice Value', 'Taxable Value', 'Tax Rate', 'IGST', 'CGST', 'SGST', 'Cess',
@@ -518,11 +529,24 @@ export function generateGstr2bFullYearWorkbook({
     'E-Invoice Applicable', 'IRN', 'IRN Generated Date'
   ]);
 
+  addStandardSheet('CDNRA(Rejected)', 'GSTR-2B - CDNRA Invoices (Rejected)', [], [
+    'Period', 'Trade/Legal name', 'GSTIN of supplier', 'POS', 'Invoice Type', 'Reverse Charge', 'Note Type',
+    'Original Note No', 'Original Note Date', 'Revised Note No', 'Revised Note Date', 'Invoice Value', 'Taxable Value',
+    'Tax Rate', 'IGST', 'CGST', 'SGST', 'Cess', 'GSTR-1/5 Filling Period', 'GSTR-1/5 Filling Date', 'ITC Availibility',
+    'Reason', 'E-Invoice Applicable'
+  ]);
+
   // Zero merges in every sheet, title rows included (CLAUDE.md rule 1)
   for (const name of wb.SheetNames) {
     wb.Sheets[name]['!merges'] = [];
   }
 
+  if (layout.sheets) {
+    const keep = layout.sheets.filter(n => wb.Sheets[n]);
+    const out = XLSX.utils.book_new();
+    for (const n of keep) XLSX.utils.book_append_sheet(out, wb.Sheets[n], n);
+    return out;
+  }
   return wb;
 }
 

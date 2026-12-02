@@ -514,7 +514,8 @@ describe('GSTR-2B Comprehensive Scrutiny & Invariant Test Suite', () => {
 
       // Frontend export follows the TaxPower layout: B2BA and CDNRA sheets are split out
       expect(frontendWb.SheetNames).toEqual([
-        'B2B', 'B2BA', 'CDNR', 'CDNRA', 'ECO', 'ISD', 'IMPG', 'IMPGSEZ', 'B2B(Rejected)', 'CDNR(Rejected)'
+        'B2B', 'B2BA', 'CDNR', 'CDNRA', 'ECO', 'ECOA', 'ISD', 'IMPG', 'IMPGSEZ', 'B2B(Rejected)', 'B2BA(Rejected)',
+        'CDNR(Rejected)', 'CDNRA(Rejected)'
       ]);
       for (const sheetName of frontendWb.SheetNames) {
         const ws = frontendWb.Sheets[sheetName];

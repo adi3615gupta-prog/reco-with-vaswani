@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Calendar, CheckCircle2, Clock, Download, ExternalLink,
   FileSpreadsheet, FileText, Filter, MessageSquare, RefreshCw,
-  Search, Send, Sparkles, UploadCloud, X,
+  Search, Send, Save, Sparkles, UploadCloud, X,
   Check, AlertTriangle, ArrowUpDown, Eye, ArrowRight, Smartphone,
   Globe, CheckCheck, FileJson, Key, EyeOff,
   Zap, Play, Pause, SkipForward, Square, FolderSearch, Loader2,
@@ -19,12 +19,26 @@ import {
   TAXPOWER_REPORTS,
   type TaxPowerReportKey
 } from '@/lib/gstr2bReportExports';
+import { buildStyledXlsxBytes } from '@/lib/gstr2bReportFormatting';
 import {
   startAndSubscribeGstr2bJob,
   cancelGstr2bJob,
   downloadGstr2bFullYearExcelAuthenticated
 } from '@/lib/gstr2bAutopilotClient';
 import * as XLSX from 'xlsx';
+
+// GSTR-2B for return month M is generated on the portal on the 14th of M+1. Before that the month is "Not yet".
+const MONTH_NUMBERS_2B: Record<string, number> = {
+  january: 0, february: 1, march: 2, april: 3, may: 4, june: 5,
+  july: 6, august: 7, september: 8, october: 9, november: 10, december: 11
+};
+const gstr2bAvailableFrom = (period: string): Date | null => {
+  const [m, y] = String(period || '').trim().split(/\s+/);
+  const idx = MONTH_NUMBERS_2B[(m || '').toLowerCase()];
+  const yr = parseInt(y || '', 10);
+  if (idx === undefined || !Number.isFinite(yr)) return null;
+  return new Date(yr, idx + 1, 14);
+};
 
 const parseSafeJson = async (res: Response): Promise<any> => {
   const text = await res.text();
@@ -231,6 +245,8 @@ export default function Gstr2bMasterDownloader({
 
   // Single Autopilot Active Modal
   const [activeAutopilotClient, setActiveAutopilotClient] = useState<Gstr2bClientBatch | null>(null);
+  // Live progress of the running job (from the job snapshot): which month is syncing now
+  const [livePeriod, setLivePeriod] = useState<{ period: string; index: number; total: number } | null>(null);
   const autopilotAbortRef = useRef<AbortController | null>(null);
   const activeJobIdRef = useRef<string | null>(null);
 
@@ -379,6 +395,13 @@ export default function Gstr2bMasterDownloader({
         signal: controller.signal,
         onSnapshot: (snap) => {
           activeJobIdRef.current = snap.jobId;
+          if (snap.currentPeriod) {
+            setLivePeriod({
+              period: snap.currentPeriod,
+              index: Number(snap.currentMonthIndex || 0),
+              total: Number(snap.totalTargetMonths || 0)
+            });
+          }
         },
         onEvent: (evt) => {
           if (evt.level === 'error') {
@@ -412,6 +435,7 @@ export default function Gstr2bMasterDownloader({
       }
     } finally {
       setActiveAutopilotClient(null);
+      setLivePeriod(null);
       activeJobIdRef.current = null;
       autopilotAbortRef.current = null;
     }
@@ -678,7 +702,7 @@ export default function Gstr2bMasterDownloader({
     try {
       // Always load the client's invoices for the FY, so this works from the cockpit as well as the detail panel
       const invoices = await fetchFyInvoices(target.gstin, financialYear);
-      const nextFyInvoices = key === 'originalWithNextFy'
+      const nextFyInvoices = key === 'currentYearInv' || key === 'shownNextPeriod'
         ? await fetchFyInvoices(target.gstin, nextFyLabel(financialYear))
         : [];
       const result = buildTaxPowerReport(key, {
@@ -699,6 +723,73 @@ export default function Gstr2bMasterDownloader({
       toast.error('Report export failed', { description: e.message });
     } finally {
       setReportBusy(null);
+    }
+  };
+
+  // Save: writes every FY export of this client (12-month workbook + tax-power reports) into
+  // <storage>/Inward 2B Autopilot/<client>/<date time>/
+  const [saveBusy, setSaveBusy] = useState(false);
+  const handleSaveExports = async () => {
+    const client: any = activeCockpitClient;
+    if (!client?.gstin) return toast.error('Select a client first');
+    setSaveBusy(true);
+    try {
+      const toBase64 = (bytes: Uint8Array) => {
+        let bin = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+        }
+        return btoa(bin);
+      };
+      const files: { name: string; data: string }[] = [];
+
+      // 1. 12-month consolidated workbook (the same file as "Download 2B (8 Sheets)")
+      const fullRes = await safeApiFetch(`/api/gstr2b/export-full-year/${encodeURIComponent(client.gstin)}?financialYear=${encodeURIComponent(financialYear)}`);
+      if (!fullRes.ok) throw new Error('12-month consolidated workbook could not be created');
+      files.push({
+        name: '6_Full_Year_Summary_8_Sheets.xlsx',
+        data: toBase64(new Uint8Array(await fullRes.arrayBuffer()))
+      });
+
+      // 1b. Amendment-layout section summary (flat tables, same sheets as the reference file, no merges)
+      const amdRes = await safeApiFetch(`/api/gstr2b/export-amendment/${encodeURIComponent(client.gstin)}?financialYear=${encodeURIComponent(financialYear)}`);
+      if (!amdRes.ok) throw new Error('Amendment-layout workbook could not be created');
+      files.push({
+        name: '7_Amendment_Summary.xlsx',
+        data: toBase64(new Uint8Array(await amdRes.arrayBuffer()))
+      });
+
+      // 2. Tax-power reports (the Reports strip)
+      const fyInvoices = await fetchFyInvoices(client.gstin, financialYear);
+      const nextFyInvoices = await fetchFyInvoices(client.gstin, nextFyLabel(financialYear));
+      for (const r of TAXPOWER_REPORTS) {
+        const result = buildTaxPowerReport(r.key, {
+          clientInfo: { trade_name: client.trade_name, legal_name: client.legal_name, gstin: client.gstin },
+          financialYear,
+          invoices: fyInvoices,
+          nextFyInvoices: r.key === 'currentYearInv' || r.key === 'shownNextPeriod' ? nextFyInvoices : []
+        });
+        files.push({ name: result.fileName, data: toBase64(await buildStyledXlsxBytes(result.wb)) });
+      }
+
+      const saveRes = await safeApiFetch('/api/gstr2b/save-exports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          gstin: client.gstin,
+          clientName: client.trade_name || client.legal_name || client.gstin,
+          financialYear,
+          files
+        })
+      });
+      const data = await parseSafeJson(saveRes);
+      if (!data.success) throw new Error(data.error || 'Save failed');
+      toast.success(`Saved ${data.count} files`, { description: data.folder });
+    } catch (e: any) {
+      toast.error('Could not save the reports', { description: e.message });
+    } finally {
+      setSaveBusy(false);
     }
   };
 
@@ -841,6 +932,35 @@ export default function Gstr2bMasterDownloader({
     { short: 'Feb', full: 'February' },
     { short: 'Mar', full: 'March' }
   ];
+
+  // Year-exact status of one FY month. Matching is by "Month YYYY" so Nov 2025 never marks Nov 2026.
+  const monthStatusFor = (full: string) => {
+    const mYear = ['January', 'February', 'March'].includes(full) ? endYear : startYear;
+    const canon = `${full} ${mYear}`;
+    const detail = activeCockpitClient?.monthDetails?.[canon];
+    const isLive = Boolean(activeAutopilotClient && livePeriod && livePeriod.period === canon);
+    const isNil = Boolean(activeCockpitClient?.nilMonths?.includes(canon) || detail?.status === 'NIL_SYNCED');
+    const isSynced = Boolean(
+      activeCockpitClient?.syncedMonths?.includes(canon) ||
+      detail?.status === 'SYNCED' || detail?.status === 'PUSHED_TO_3B'
+    );
+    const available = !gstr2bAvailableFrom(canon) || new Date() >= (gstr2bAvailableFrom(canon) as Date);
+    const status = isLive ? 'SYNCING'
+      : isSynced ? 'SYNCED'
+      : isNil ? 'NIL'
+      : !available ? 'NOT_YET'
+      : 'QUEUED';
+    return {
+      canon,
+      status,
+      invCount: detail?.totalInvoices ?? 0,
+      availableFrom: gstr2bAvailableFrom(canon)
+    };
+  };
+  const fyStatuses = monthKeys.map((m) => monthStatusFor(m.full));
+  const syncedFyCount = fyStatuses.filter((s) => s.status === 'SYNCED').length;
+  const nilFyCount = fyStatuses.filter((s) => s.status === 'NIL').length;
+  const queuedFyCount = fyStatuses.filter((s) => s.status === 'QUEUED').length;
 
   // ─── SECTION 4B: INLINE MONTH INVOICE VIEWER STATE & METHODS ───────────────
   const [monthInvoices, setMonthInvoices] = useState<Gstr2bInvoiceItem[]>([]);
@@ -1012,8 +1132,19 @@ export default function Gstr2bMasterDownloader({
               ))}
             </select>
           </div>
-        </div>
 
+          {/* Save: writes this client's FY reports into a dated folder */}
+          <button
+            type="button"
+            onClick={handleSaveExports}
+            disabled={saveBusy || !activeCockpitClient?.gstin}
+            className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white px-3 py-1.5 rounded-lg text-xs font-semibold shadow-2xs transition-all cursor-pointer"
+            title="Save all reports of this client into Inward 2B Autopilot / client / date-time folder"
+          >
+            {saveBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5 text-emerald-400" />}
+            <span>{saveBusy ? 'Saving…' : 'Save'}</span>
+          </button>
+        </div>
       </div>
 
       {clientCockpitMode === 'COCKPIT' && viewMode === 'FULL_YEAR' && activeCockpitClient?.gstin && (
@@ -1050,6 +1181,14 @@ export default function Gstr2bMasterDownloader({
                   <Play className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
                   <span>{viewMode === 'FULL_YEAR' ? 'Launch 12-Month Autopilot' : `Launch ${currentSelectedMonth} Autopilot`}</span>
                 </button>
+
+                {/* Live: which month the running job is on */}
+                {activeAutopilotClient && livePeriod && (
+                  <span className="px-2 py-1 h-8 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold flex items-center gap-1.5">
+                    <RefreshCw className="w-3 h-3 animate-spin text-amber-600" />
+                    Running: {livePeriod.period}{livePeriod.total > 0 ? ` · ${livePeriod.index + 1}/${livePeriod.total}` : ''}
+                  </span>
+                )}
 
                 {/* Cancel: only while a run is active */}
                 {activeAutopilotClient && (
@@ -1110,10 +1249,10 @@ export default function Gstr2bMasterDownloader({
                 </span>
                 <div className="text-right">
                   <div className="font-mono text-xs font-bold text-slate-900 leading-tight">
-                    {((activeCockpitClient.syncedMonths && activeCockpitClient.syncedMonths.length > 0) ? activeCockpitClient.syncedMonths.length : ((activeCockpitClient.status === 'SYNCED' || activeCockpitClient.status === 'PUSHED_TO_3B') ? 1 : 0))} / {viewMode === 'FULL_YEAR' ? '12' : '1'} Months Synced
+                    {syncedFyCount} / {viewMode === 'FULL_YEAR' ? '12' : '1'} Months Synced
                   </div>
                   <div className="text-[9.5px] text-slate-400 font-mono leading-tight">
-                    {viewMode === 'FULL_YEAR' ? `${Math.round((((activeCockpitClient.syncedMonths && activeCockpitClient.syncedMonths.length > 0) ? activeCockpitClient.syncedMonths.length : ((activeCockpitClient.status === 'SYNCED' || activeCockpitClient.status === 'PUSHED_TO_3B') ? 1 : 0)) / 12) * 100)}% Complete` : ((activeCockpitClient.status === 'SYNCED' || activeCockpitClient.status === 'PUSHED_TO_3B') ? '100% Synced' : 'Ready')}
+                    {viewMode === 'FULL_YEAR' ? `${Math.round((syncedFyCount / 12) * 100)}% Complete` : ((activeCockpitClient.status === 'SYNCED' || activeCockpitClient.status === 'PUSHED_TO_3B') ? '100% Synced' : 'Ready')}
                   </div>
                 </div>
               </div>
@@ -1132,16 +1271,16 @@ export default function Gstr2bMasterDownloader({
               </div>
               <div className="flex items-center gap-1.5 text-[10.5px] font-semibold flex-wrap">
                 <span className="flex items-center gap-1 text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/60">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> {((activeCockpitClient.syncedMonths && activeCockpitClient.syncedMonths.length > 0) ? activeCockpitClient.syncedMonths.length : ((activeCockpitClient.status === 'SYNCED' || activeCockpitClient.status === 'PUSHED_TO_3B') ? 1 : 0))} Synced
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> {syncedFyCount} Synced
                 </span>
                 <span className="flex items-center gap-1 text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200/60">
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span> {((activeCockpitClient.nilMonths && activeCockpitClient.nilMonths.length > 0) ? activeCockpitClient.nilMonths.length : (activeCockpitClient.status === 'NIL_SYNCED' ? 1 : 0))} NIL Return
+                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span> {nilFyCount} NIL Return
                 </span>
                 <span className="flex items-center gap-1 text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200/60">
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span> {activeAutopilotClient ? 1 : 0} In Flight
                 </span>
                 <span className="flex items-center gap-1 text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
-                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span> {Math.max(0, 12 - ((activeCockpitClient.syncedMonths && activeCockpitClient.syncedMonths.length > 0) ? activeCockpitClient.syncedMonths.length : ((activeCockpitClient.status === 'SYNCED' || activeCockpitClient.status === 'PUSHED_TO_3B') ? 1 : 0)) - ((activeCockpitClient.nilMonths && activeCockpitClient.nilMonths.length > 0) ? activeCockpitClient.nilMonths.length : (activeCockpitClient.status === 'NIL_SYNCED' ? 1 : 0)))} Queued
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span> {Math.max(0, 12 - syncedFyCount - nilFyCount)} Queued
                 </span>
               </div>
             </div>
@@ -1149,33 +1288,10 @@ export default function Gstr2bMasterDownloader({
             {/* 12 Compact Clickable Month Pills (Single Row on Large Screens) */}
             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-12 gap-1.5">
               {monthKeys.map((item, idx) => {
+                const { canon: canonMonthKey, status, invCount, availableFrom } = monthStatusFor(item.full);
                 const mYear = ['January', 'February', 'March'].includes(item.full) ? endYear : startYear;
-                const canonMonthKey = `${item.full} ${mYear}`;
-                const monthDetail = activeCockpitClient.monthDetails?.[canonMonthKey] || activeCockpitClient.monthDetails?.[item.full];
-
-                const isSynced = Boolean(
-                  activeCockpitClient.syncedMonths?.some(m => m.toLowerCase().startsWith(item.full.toLowerCase().slice(0, 3))) ||
-                  monthDetail?.status === 'SYNCED' ||
-                  monthDetail?.status === 'PUSHED_TO_3B' ||
-                  (activeCockpitClient.period?.toLowerCase().startsWith(item.full.toLowerCase().slice(0, 3)) && (activeCockpitClient.status === 'SYNCED' || activeCockpitClient.status === 'PUSHED_TO_3B'))
-                );
-
-                const isNil = Boolean(
-                  activeCockpitClient.nilMonths?.some(m => m.toLowerCase().startsWith(item.full.toLowerCase().slice(0, 3))) ||
-                  monthDetail?.status === 'NIL_SYNCED' ||
-                  (activeCockpitClient.period?.toLowerCase().startsWith(item.full.toLowerCase().slice(0, 3)) && activeCockpitClient.status === 'NIL_SYNCED')
-                );
-
-                const isSyncing = Boolean(activeAutopilotClient && activeAutopilotClient.gstin === activeCockpitClient.gstin && idx === (activeCockpitClient.syncedCount || 0));
                 const isSelected = currentSelectedMonth === item.full;
-                
-                const status = isSyncing ? 'SYNCING' : isNil ? 'NIL' : isSynced ? 'SYNCED' : 'QUEUED';
-                const invCount = monthDetail?.totalInvoices !== undefined 
-                  ? monthDetail.totalInvoices 
-                  : (isSynced && activeCockpitClient.period?.toLowerCase().startsWith(item.full.toLowerCase().slice(0, 3)) 
-                      ? (activeCockpitClient.stats?.totalInvoices || 0) 
-                      : 0);
-                
+
                 return (
                   <div
                     key={item.short}
@@ -1191,7 +1307,9 @@ export default function Gstr2bMasterDownloader({
                         ? 'bg-amber-50/70 border-2 border-amber-500/80 shadow-2xs'
                         : 'bg-slate-50/50 hover:bg-slate-100/70 border-slate-200/50 opacity-75'
                     }`}
-                    title={`Click to view ${item.full} (${mYear}) invoices`}
+                    title={status === 'NOT_YET'
+                      ? `${item.full} (${mYear}) GSTR-2B is generated on the portal from ${availableFrom?.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`
+                      : `Click to view ${item.full} (${mYear}) invoices`}
                   >
                     <div className="flex items-center justify-between text-[11px] font-bold text-slate-900 leading-tight">
                       <span>{item.short}</span>
@@ -1207,7 +1325,7 @@ export default function Gstr2bMasterDownloader({
                     </div>
                     <div className="flex items-center justify-between text-[9px] mt-0.5 font-medium leading-none">
                       <span className={status === 'SYNCED' ? 'text-emerald-700 font-semibold' : status === 'NIL' ? 'text-blue-700 font-semibold' : status === 'SYNCING' ? 'text-amber-800 font-semibold' : 'text-slate-400'}>
-                        {status === 'SYNCED' ? 'Synced' : status === 'NIL' ? 'NIL' : status === 'SYNCING' ? 'Sync' : 'Queued'}
+                        {status === 'SYNCED' ? 'Synced' : status === 'NIL' ? 'NIL' : status === 'SYNCING' ? 'Syncing' : status === 'NOT_YET' ? 'Not yet' : 'Queued'}
                       </span>
                       {status === 'SYNCED' && (
                         <span className="font-mono text-slate-600 text-[8.5px] font-bold">

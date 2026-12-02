@@ -75,10 +75,9 @@ describe('GSTR-2B export: TaxPower layout helpers', () => {
     expect(d.getDate()).toBe(31);
   });
 
-  it('derives the tax rate from tax over taxable value, snapped to a GST slab', () => {
-    expect(deriveTaxRate(base({ txval: 7000, cgst: 175, sgst: 175 }))).toBe(5);
-    expect(deriveTaxRate(base({ txval: 2012.5, cgst: 181.13, sgst: 181.13 }))).toBe(18);
-    expect(deriveTaxRate(base({ txval: 0, cgst: 0, sgst: 0, igst: 0 }))).toBe(0);
+  it('tax rate column is 0 on every row (TaxPower)', () => {
+    expect(deriveTaxRate(base({ txval: 7000, cgst: 175, sgst: 175 }))).toBe(0);
+    expect(deriveTaxRate(base({ txval: 2012.5, cgst: 181.13, sgst: 181.13 }))).toBe(0);
   });
 });
 
@@ -116,7 +115,7 @@ describe('GSTR-2B export: workbook output', () => {
     expect(ws['E9'].v).toBe('Regular');
     expect(ws['G9'].v).toBe('ABSH/APR18/2627');
     expect(ws['H9'].t).toBe('d');
-    expect(ws['K9'].v).toBe(5);
+    expect(ws['K9'].v).toBe(0);
   });
 
   it('puts B2BA invoices on their own sheet, not in B2B', () => {
@@ -170,7 +169,7 @@ describe('GSTR-2B report formatting', () => {
     expect(ws['A8'].s.font.bold).toBe(true);           // header row 8
     expect(ws['I9'].z).toBe('#,##0.00');                // Invoice Value
     expect(ws['K9'].z).toBe('0.00');                    // Tax Rate
-    expect(ws['H9'].z).toBe('dd-mm-yyyy');              // Invoice Date
+    expect(ws['H9'].z).toBe('dd/mm/yyyy');              // Invoice Date
     expect(ws['!freezeRow']).toBe(8);
     expect(ws['!autofilter'].ref).toMatch(/^A8:/);
     expect(ws['!merges'] || []).toHaveLength(0);

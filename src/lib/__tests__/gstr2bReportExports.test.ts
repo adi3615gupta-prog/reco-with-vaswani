@@ -145,7 +145,7 @@ describe('buildTaxPowerReport', () => {
 
   it('names the file like TaxPower with the report key, GSTIN and FY', () => {
     const r = buildTaxPowerReport('currentYearInv', { clientInfo: CLIENT, financialYear: '2026-27', invoices });
-    expect(r.fileName).toMatch(/^GSTR2B_CurrentYearInv_27AAGCD4105L1ZO_202627_\d{6}\.xlsx$/);
+    expect(r.fileName).toBe('1_Current_Year_Invoices.xlsx');
     expect(r.wb.SheetNames[0]).toBe('B2B');
   });
 
@@ -158,10 +158,17 @@ describe('buildTaxPowerReport', () => {
     expect(r.rowCount).toBe(1);
   });
 
-  it('original-with-next-FY report needs the next FY data to include next-FY invoices', () => {
+  it('original report ignores next-FY data (TaxPower count)', () => {
     const next = [inv({ inum: 'REP', idt: '20-03-2027', return_period: 'April 2027' })];
     const without = buildTaxPowerReport('originalWithNextFy', { clientInfo: CLIENT, financialYear: '2026-27', invoices });
     const withNext = buildTaxPowerReport('originalWithNextFy', { clientInfo: CLIENT, financialYear: '2026-27', invoices, nextFyInvoices: next });
+    expect(withNext.rowCount).toBe(without.rowCount);
+  });
+
+  it('current-year report takes invoices dated in the FY from next-FY reported data', () => {
+    const next = [inv({ inum: 'LATE', idt: '15-02-2026', return_period: 'April 2026' })];
+    const without = buildTaxPowerReport('currentYearInv', { clientInfo: CLIENT, financialYear: '2025-26', invoices });
+    const withNext = buildTaxPowerReport('currentYearInv', { clientInfo: CLIENT, financialYear: '2025-26', invoices, nextFyInvoices: next });
     expect(withNext.rowCount).toBe(without.rowCount + 1);
   });
 

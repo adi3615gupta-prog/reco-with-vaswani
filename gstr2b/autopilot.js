@@ -547,7 +547,7 @@ export async function runGstr2bAutopilot({
                 console.log('[GSTR-2B Autopilot] Browser window was closed by user.');
                 if (browser) await browser.close().catch(() => {});
                 if (browserState) browserState.current = null;
-                return res.json({
+                return sendOutcome(200, {
                     success: false,
                     cancelled: true,
                     error: 'GST Portal browser window was closed before login was completed.'
@@ -820,6 +820,19 @@ export async function runGstr2bAutopilot({
                 console.log(`[GSTR-2B Autopilot] Select not immediately ready, retrying search screen navigation...`);
                 await ensureReturnsSearchScreen();
                 await page.waitForSelector('select', { timeout: 12000 });
+            }
+            // The <select> can exist before the portal fills it with years. Wait for real options,
+            // and reload the search screen once if they never arrive (the April stall in the logs).
+            const dropdownsFilled = () => page.waitForFunction(() =>
+                Array.from(document.querySelectorAll('select')).some(s =>
+                    Array.from(s.options).some(o => /\d{4}-\d{2}/.test(o.text || ''))
+                ), null, { timeout: 15000 });
+            try {
+                await dropdownsFilled();
+            } catch (e) {
+                console.log('[GSTR-2B Autopilot] Dropdowns still empty; reloading search screen once...');
+                await ensureReturnsSearchScreen();
+                await dropdownsFilled();
             }
             await page.waitForTimeout(300);
 
@@ -1615,6 +1628,12 @@ export async function runGstr2bAutopilot({
                 if (page.isClosed()) break;
                 const mInfo = fyMonths[i];
                 console.log(`\n--- [GSTR-2B Full Year] Syncing Month ${i + 1}/12: ${mInfo.period} ---`);
+                emit('SYNCING_MONTH', {
+                    period: mInfo.period,
+                    currentMonthIndex: i,
+                    totalTargetMonths: lastAvailableIdx + 1,
+                    message: `Month ${i + 1}/${lastAvailableIdx + 1}: ${mInfo.period}`
+                });
                 await updateBanner(`[Full Year 2B] Month ${i + 1}/12: Searching ${mInfo.period}...`, '#3b82f6');
 
                 try {
@@ -1711,7 +1730,7 @@ export async function runGstr2bAutopilot({
             await browser.close().catch(() => {});
             if (browserState) browserState.current = null;
 
-            return res.json({
+            return sendOutcome(200, {
                 success: true,
                 message: `${syncedCount}/${attemptedCount} available months synced for ${gstinUpper}! Total ${allInvs.length} invoices.`,
                 isFullYear: true,
@@ -1724,6 +1743,7 @@ export async function runGstr2bAutopilot({
             });
         } else {
             // Single Month Execution (Fast direct GSTR-2B search and download)
+            emit('SYNCING_MONTH', { period: returnPeriod, currentMonthIndex: 0, totalTargetMonths: 1, message: `Syncing ${returnPeriod}` });
             await updateBanner(`Locating GSTR-2B for ${returnPeriod}...`, '#10b981');
             await selectPeriodAndSearch(targetMonth, targetFy, 'Single Month');
             await page.waitForTimeout(300);
@@ -1746,7 +1766,7 @@ export async function runGstr2bAutopilot({
                 await browser.close().catch(() => {});
                 if (browserState) browserState.current = null;
 
-                return res.json({
+                return sendOutcome(200, {
                     success: true,
                     message: `Successfully downloaded and parsed ${dlRes.count} GSTR-2B invoices for ${gstinUpper}!`,
                     gstin: gstinUpper,
@@ -1764,7 +1784,7 @@ export async function runGstr2bAutopilot({
                 await browser.close().catch(() => {});
                 if (browserState) browserState.current = null;
 
-                return res.json({
+                return sendOutcome(200, {
                     success: true,
                     message: `Confirmed Nil Return (0 invoices) recorded for ${gstinUpper} (${returnPeriod}).`,
                     gstin: gstinUpper,
@@ -1781,7 +1801,7 @@ export async function runGstr2bAutopilot({
                 await browser.close().catch(() => {});
                 if (browserState) browserState.current = null;
 
-                return res.json({
+                return sendOutcome(200, {
                     success: true,
                     message: `Excel generation requested on GST Portal for ${gstinUpper} (${returnPeriod}). Portal requires ~20 minutes to compile.`,
                     gstin: gstinUpper,
@@ -1797,7 +1817,7 @@ export async function runGstr2bAutopilot({
                 await browser.close().catch(() => {});
                 if (browserState) browserState.current = null;
 
-                return res.json({
+                return sendOutcome(200, {
                     success: true,
                     message: 'Download request dispatched to GST Portal. Once portal finishes compiling, click "Scan Downloads" or run download again.',
                     gstin: gstinUpper,
@@ -1816,7 +1836,7 @@ export async function runGstr2bAutopilot({
         }
         if (browser) await browser.close().catch(() => {});
         if (browserState) browserState.current = null;
-        return res.status(isClosedByUser ? 200 : 500).json({
+        return sendOutcome(isClosedByUser ? 200 : 500, {
             success: false,
             cancelled: isClosedByUser,
             error: isClosedByUser ? 'GST Portal browser window was closed.' : err.message

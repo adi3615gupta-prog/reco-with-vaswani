@@ -236,7 +236,11 @@ export function createAndRunAutopilotJob({
     }
 
     const jobId = randomUUID();
-    const canonicalPeriod = returnPeriod ? (normalizeReturnPeriod(returnPeriod) || returnPeriod) : `April ${(financialYear || '2026-27').match(/\d{4}/)?.[0] || '2026'}`;
+    // Full-year runs always start from April (the loop ignores the selected month), so show April first.
+    const fyStartYear = (financialYear || '2026-27').match(/\d{4}/)?.[0] || '2026';
+    const canonicalPeriod = (!isFullYear && returnPeriod)
+        ? (normalizeReturnPeriod(returnPeriod) || returnPeriod)
+        : `April ${fyStartYear}`;
     const now = Date.now();
 
     const job = {

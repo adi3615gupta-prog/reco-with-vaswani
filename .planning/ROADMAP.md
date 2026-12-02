@@ -12,7 +12,7 @@
   - GST Reconciliation and Income Tax calculator run in the browser. Server save and 26AS/AIS steps hidden. Income Tax Excel merged cells removed.
   - TDS moved to Phase 45 (its mapping runs on the server DB).
 
-- [ ] **Phase 44: Website & Download Page** (WEB-08, WEB-09) — landing BUILT 2026-11-29 in working tree (plan: `phases/44-website-landing-page/44-PLAN.md`); desktop download link pending
+- [ ] **Phase 44: Website & Download Page** (WEB-08, WEB-09) — landing BUILT and committed (06a7314; tsc, landing tests 6/6, web build green 2026-12-01); open: owner content (prices, office hours, testimonials, proof numbers, Resend key in Cloudflare), 375/768/1440 browser check, desktop download link (plan: `phases/44-website-landing-page/44-PLAN.md`)
   - Landing page and download page for the desktop `.exe`, plain business language.
   - Success: both pages render; download link resolves to the latest release.
 

@@ -457,7 +457,7 @@ export const parseGstr2bJsonHelper = (jsonData, fallbackGstin = '', fallbackPeri
                     sgst,
                     cess,
                     total_val: cleanNum(inv.val) || (txval + igst + cgst + sgst + cess),
-                    filing_date: inv.supfildt || '',
+                    filing_date: inv.supfildt || item.supfildt || '', // portal puts the date on the supplier block
                     // Amended rows (B2BA) carry the original invoice number/date
                     orig_inum: isAmendment ? cleanStr(inv.oinum) : '',
                     orig_idt: isAmendment ? cleanStr(inv.oidt) : '',
@@ -501,7 +501,7 @@ export const parseGstr2bJsonHelper = (jsonData, fallbackGstin = '', fallbackPeri
                     sgst,
                     cess,
                     total_val: cleanNum(nt.val) || (txval + igst + cgst + sgst + cess),
-                    filing_date: nt.supfildt || '',
+                    filing_date: nt.supfildt || item.supfildt || '',
                     // Amended notes (CDNRA) carry the original note number/date
                     orig_inum: isAmendment ? cleanStr(nt.ont_num || nt.ontnum) : '',
                     orig_idt: isAmendment ? cleanStr(nt.ont_dt) : '',

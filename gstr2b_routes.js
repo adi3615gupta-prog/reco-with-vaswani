@@ -33,6 +33,7 @@ import {
 } from './gstr2b/jobs.js';
 import { generateGstr2bFullYearWorkbook } from './gstr2b/fullYearExcel.js';
 import { sheetJsWorkbookToStyledBuffer } from './gstr2b/styledExcel.js';
+import { generateAmendmentSectionWorkbook, filterToFy } from './gstr2b/amendmentExcel.js';
 import { ensureStorageTables, logPortalDownload, saveRawPayload } from './gstr2b/storage.js';
 import { runGstr3bDownload, pickPortalPage } from './gstr3b/downloader.js';
 import { generateItcAllocationWorkbook } from './gstr2b/itcAuditExcel.js';
@@ -551,6 +552,75 @@ export function setupGstr2bRoutes(app, db, authenticateToken = (req, res, next) 
                 res.setHeader('Content-Length', buf.length);
                 res.end(buf);
             });
+        });
+    });
+
+    // ─── AMENDMENT-LAYOUT SECTION WISE SUMMARY (reference "GSTR2B_SectionWiseSummary_Amendment" format) ───
+    app.get('/api/gstr2b/export-amendment/:gstin', (req, res) => {
+        const gstin = String(req.params.gstin || '').trim().toUpperCase();
+        const fy = req.query.financialYear || '2026-27';
+        const startYear = parseInt(fy.match(/\d{4}/)?.[0] || '2026', 10);
+        db.get(`SELECT trade_name, legal_name, gstin FROM clients WHERE UPPER(TRIM(gstin)) = ?`, [gstin], (cErr, client) => {
+            const clientInfo = client || { trade_name: gstin, gstin };
+            // Reference rule: pick invoices by INVOICE DATE inside the FY, whichever return period they were reported in
+            db.all(`SELECT * FROM gstr2b_invoices WHERE UPPER(TRIM(client_gstin)) = ?`,
+                [gstin], (err, allRows) => {
+                    if (err) return res.status(500).json({ success: false, error: err.message });
+                    const rows = filterToFy(allRows || [], startYear);
+                    if (rows.length === 0) {
+                        return res.status(404).json({ success: false, error: `No GSTR-2B invoices dated inside FY ${fy} for ${gstin}` });
+                    }
+                    const normRows = rows.map(r => ({ ...r, return_period: normalizeReturnPeriod(r.return_period, r.idt) || r.return_period }));
+                    const { wb } = generateAmendmentSectionWorkbook({ clientInfo, financialYear: fy, invoices: normRows });
+                    sheetJsWorkbookToStyledBuffer(wb)
+                        .then((buf) => {
+                            res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+                            res.end(buf);
+                        })
+                        .catch((e) => res.status(500).json({ success: false, error: `Could not format the report: ${e.message}` }));
+                });
+        });
+    });
+
+    // ─── SAVE EXPORTS: write this client's report files into a dated folder ───
+    // <storage path>/Inward 2B Autopilot/<client name>/<YYYY-MM-DD HH-mm-ss>/<files>
+    app.post('/api/gstr2b/save-exports', (req, res) => {
+        const { gstin, clientName, files, financialYear } = req.body || {};
+        const gstinUpper = String(gstin || '').trim().toUpperCase();
+        if (!gstinUpper || !Array.isArray(files) || files.length === 0) {
+            return res.status(400).json({ success: false, error: 'gstin and at least one file are required' });
+        }
+        const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120);
+
+        db.get("SELECT value FROM app_config WHERE key = 'returns_data_path' OR key = 'master_data_path' ORDER BY CASE WHEN key = 'returns_data_path' THEN 1 ELSE 2 END LIMIT 1", [], (cfgErr, cfgRow) => {
+            try {
+                let base = cfgRow && cfgRow.value ? String(cfgRow.value).trim().replace(/^["']|["']$/g, '') : '';
+                // Same default as the rest of the app: the data path from Settings, else the server's data folder
+                if (!base || !fs.existsSync(base)) base = path.resolve(process.env.USER_DATA_PATH || '.');
+
+                const now = new Date();
+                const pad = (n) => String(n).padStart(2, '0');
+                const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+                const clientFolder = safeName(clientName) || gstinUpper;
+                // Financial year folder, e.g. "FY 2025-26"
+                const startYr = String(financialYear || '').match(/\d{4}/)?.[0];
+                const fyFolder = startYr ? `FY ${startYr}-${String(Number(startYr) + 1).slice(-2)}` : 'FY unknown';
+                const folder = path.join(base, 'Inward 2B Autopilot', clientFolder, fyFolder, stamp);
+                fs.mkdirSync(folder, { recursive: true });
+
+                let count = 0;
+                for (const f of files) {
+                    const name = safeName(path.basename(String(f.name || '')));
+                    if (!name || !f.data) continue;
+                    fs.writeFileSync(path.join(folder, name), Buffer.from(String(f.data), 'base64'));
+                    count++;
+                }
+                console.log(`[GSTR-2B Save] Saved ${count} file(s) for ${gstinUpper} to ${folder}`);
+                res.json({ success: true, count, folder });
+            } catch (err) {
+                console.error('[GSTR-2B Save] Failed:', err);
+                res.status(500).json({ success: false, error: err.message });
+            }
         });
     });
 

@@ -38,7 +38,7 @@ export const TAXPOWER_REPORTS: { key: TaxPowerReportKey; label: string; file: st
 /** Per-report layout, matching each TaxPower file's own cell style. */
 const LAYOUT_BY_KEY: Record<TaxPowerReportKey, WorkbookLayoutOptions> = {
   currentYearInv: { periodSeparator: ', ', filingPeriodNumeric: true },
-  prevYearInCurrentYear: { periodSeparator: ',', filingPeriodNumeric: false },
+  prevYearInCurrentYear: { periodSeparator: ',', filingPeriodNumeric: false, sheets: ['B2B', 'CDNR', 'ISD', 'IMPG', 'IMPGSEZ'] },
   shownNextPeriod: { periodSeparator: ', ' },
   originalWithNextFy: { periodSeparator: ',', filingPeriodNumeric: false },
   amendedSummary: { periodSeparator: ', ' }
@@ -161,21 +161,21 @@ export function combineOriginalWithNextFy(
 
 // ---- Single-sheet reports ----------------------------------------------------
 
-function titleBlock(title: string, dealerName: string, gstin: string, finYear: string): any[][] {
+function titleBlock(title: string, dealerName: string, gstin: string, finYear: string, periodLine?: string): any[][] {
   return [
     [title],
     ['Dealer Name:', null, dealerName],
     ['GSTIN:', null, gstin],
     ['FinYear:', null, finYear],
-    [],
+    periodLine ? [periodLine] : [],
     [`GENERATED DATE & TIME :- ${formatGeneratedTimestamp()}`],
     []
   ];
 }
 
-function singleSheetWorkbook(sheetName: string, title: string, dealerName: string, gstin: string, finYear: string, headers: string[], rows: any[][]): XLSX.WorkBook {
+function singleSheetWorkbook(sheetName: string, title: string, dealerName: string, gstin: string, finYear: string, headers: string[], rows: any[][], periodLine?: string): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
-  const data: any[][] = titleBlock(title, dealerName, gstin, finYear);
+  const data: any[][] = titleBlock(title, dealerName, gstin, finYear, periodLine);
   data.push(headers);
   data.push(...rows);
   const ws = XLSX.utils.aoa_to_sheet(data, { cellDates: true });
@@ -303,12 +303,17 @@ export interface TaxPowerReportResult {
   note?: string;
 }
 
-function fileNameFor(key: TaxPowerReportKey, gstin: string, fy: string): string {
-  const meta = TAXPOWER_REPORTS.find(r => r.key === key);
-  const now = new Date();
-  const hhmmss = [now.getHours(), now.getMinutes(), now.getSeconds()].map(n => String(n).padStart(2, '0')).join('');
-  const fyNoDash = fy.replace(/[^0-9]/g, '');
-  return `GSTR2B_${meta ? meta.file : key}_${gstin || 'CLIENT'}_${fyNoDash}_${hhmmss}.xlsx`;
+// Simple file names for the saved reports (the save folder already holds client and FY)
+const EASY_FILE_NAMES: Partial<Record<TaxPowerReportKey, string>> = {
+  currentYearInv: '1_Current_Year_Invoices',
+  prevYearInCurrentYear: '2_Previous_Year_Invoices_In_This_Year',
+  shownNextPeriod: '3_Invoices_Shown_In_Next_Period',
+  originalWithNextFy: '4_All_Invoices_Original',
+  amendedSummary: '5_Amended_Invoices_Summary'
+};
+
+function fileNameFor(key: TaxPowerReportKey): string {
+  return `${EASY_FILE_NAMES[key] ?? key}.xlsx`;
 }
 
 /** Build one TaxPower-style report workbook. Nothing is saved here. */
@@ -317,25 +322,29 @@ function buildRawTaxPowerReport(key: TaxPowerReportKey, args: TaxPowerReportArgs
   const gstin = (clientInfo.gstin || '').toUpperCase();
   const dealerName = clientInfo.trade_name || clientInfo.legal_name || 'DEALER';
   const finYear = formatFinYearLabel(financialYear);
-  const fileName = fileNameFor(key, gstin, financialYear);
+  const fileName = fileNameFor(key);
 
   if (key === 'currentYearInv' || key === 'prevYearInCurrentYear' || key === 'originalWithNextFy') {
+    // Current year = invoices DATED in the FY, whichever return period reported them (TaxPower rule).
+    // Original = this FY's own 2B only; next-FY-reported invoices belong to the current-year report.
     const subset =
-      key === 'currentYearInv' ? filterCurrentYearInv(invoices, financialYear)
+      key === 'currentYearInv' ? filterCurrentYearInv([...invoices, ...nextFyInvoices], financialYear)
       : key === 'prevYearInCurrentYear' ? filterPrevYearInCurrentYear(invoices, financialYear)
-      : combineOriginalWithNextFy(invoices, nextFyInvoices, financialYear);
+      : invoices;
     const wb = generateGstr2bFullYearWorkbook({ clientInfo, financialYear, invoices: subset, layout: LAYOUT_BY_KEY[key] });
     return { wb, fileName, rowCount: subset.length };
   }
 
   if (key === 'shownNextPeriod') {
-    const rows = buildShownNextPeriodRows(invoices, financialYear);
+    // Invoices dated in the FY can be reported in next-FY periods, so this report needs that data too
+    const rows = buildShownNextPeriodRows([...invoices, ...nextFyInvoices], financialYear);
     const wb = singleSheetWorkbook(
       'B2B_CDNR', 'GSTR-2B Invoices Shown in Next Period', dealerName, gstin, finYear,
       ['Section', 'Original Period', 'Shown in Period', 'Supplier Name', 'GSTIN', 'Place of Supply',
         'Invoice No', 'Invoice Date', 'Note No', 'Note Date', 'Invoice Type', 'Reverse Charge',
         'Invoice Value', 'Taxable Value', 'IGST', 'CGST', 'SGST', 'Cess', 'ITC Avaibility'],
-      rows
+      rows,
+      'Period: '
     );
     return { wb, fileName, rowCount: rows.length };
   }

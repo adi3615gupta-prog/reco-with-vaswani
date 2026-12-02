@@ -21,7 +21,7 @@ const BODY_STYLE = { font: { sz: 10 }, border: BORDER };
 
 const MONEY_FMT = '#,##0.00';
 const RATE_FMT = '0.00';
-const DATE_FMT = 'dd-mm-yyyy';
+const DATE_FMT = 'dd/mm/yyyy';
 
 const HEADER_KEYS = ['Period', 'Section', 'Sr.No'];
 const MONEY_HEADER = /(value|taxable|igst|cgst|sgst|cess|amount)/i;
@@ -81,7 +81,7 @@ function formatSheet(ws: any): void {
     for (let r = headerRow + 1; r <= Math.min(range.e.r, headerRow + 400); r++) {
       const cell = ws[XLSX.utils.encode_cell({ r, c })];
       if (!cell || cell.v === null || cell.v === undefined) continue;
-      const text = cell.t === 'd' ? 'dd-mm-yyyy' : String(cell.v);
+      const text = cell.t === 'd' ? 'dd/mm/yyyy' : String(cell.v);
       w = Math.max(w, Math.min(45, text.length + 2));
     }
     cols[c] = { wch: w };
