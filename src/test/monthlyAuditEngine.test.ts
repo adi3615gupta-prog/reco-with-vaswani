@@ -81,7 +81,10 @@ describe('Monthly Audit Engine Verification Algorithms (Suite 08)', () => {
     });
 
     it('TDS Working Matrix: calculates Booking Pending, Net TDS Payable, and Section 40(a)(ia) disallowance', () => {
-        const matrix = createDefaultTdsSectionMatrix();
+        // The blank template has no amounts, so set the 194J example explicitly
+        const matrix = createDefaultTdsSectionMatrix().map(r => r.section === '194J'
+            ? { ...r, booksTaxable: 620000, booksTds: 62000, actualTaxable: 750000, actualTds: 75000, returnTaxable: 620000, returnTds: 62000 }
+            : r);
         expect(matrix.length).toBeGreaterThanOrEqual(7);
 
         const totals = calculateTdsMatrixTotals(matrix);

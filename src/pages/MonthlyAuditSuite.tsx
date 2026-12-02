@@ -137,6 +137,8 @@ import {
     type MonthlyAuditExportBundle
 } from '@/lib/monthlyAuditExcel';
 import { runMonthlyCashScan, observationsForMonth, summarizeCashObservations, type CashScanSnapshot } from '@/lib/cashScan';
+import { salesRowsFromRunSummaries, fillSalesMatrixFromRows, salesTotalsFromMatrix, formatRunDate, runRecordCount, type SavedRecoRun } from '@/lib/salesRecoSource';
+import { tdsRowWarnings, tdsAggregatesFromRecoResults, fillTdsMatrixFromAggregates, autoActualTds } from '@/lib/tdsWorking';
 import {
     exportMonthlyAuditToPdf,
     generateMonthlyAuditPdf
@@ -435,6 +437,11 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     const cashCancelRef = useRef<boolean>(false);
     const cashKeyRef = useRef<string>('');
     const unsavedCashScansRef = useRef(new Map<string, CashScanSnapshot>());
+    const [salesRecoRuns, setSalesRecoRuns] = useState<SavedRecoRun[]>([]);
+    const [selectedSalesRunId, setSelectedSalesRunId] = useState<string>('');
+    const [salesRecoOverwrite, setSalesRecoOverwrite] = useState<boolean>(false);
+    const [isLoadingSalesReco, setIsLoadingSalesReco] = useState<boolean>(false);
+    const [salesRecoSource, setSalesRecoSource] = useState<string>('');
     const [tallyCompanyName, setTallyCompanyName] = useState<string>('');
     const [tallyGstin, setTallyGstin] = useState<string>('');
     const [tallyBooksFrom, setTallyBooksFrom] = useState<string>('');
@@ -1224,6 +1231,48 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             toast.error('Cash scan save failed', { description: String(err) });
         } finally {
             setIsCashSaving(false);
+        }
+    };
+
+    // ─── 3.1 Sales: load the saved reco report for this client + FY ──────────────
+    useEffect(() => {
+        setSalesRecoSource('');
+        if (!selectedClientGstin || !selectedFy) { setSalesRecoRuns([]); setSelectedSalesRunId(''); return; }
+        let cancelled = false;
+        safeApiFetch(`/api/audit-storage/reco-runs/${encodeURIComponent(selectedClientGstin)}/${encodeURIComponent(selectedFy)}`)
+            .then(res => (res.ok ? res.json() : null))
+            .then(data => {
+                if (cancelled) return;
+                const runs: SavedRecoRun[] = Array.isArray(data?.runs) ? data.runs : [];
+                setSalesRecoRuns(runs);
+                setSelectedSalesRunId(runs[0]?.run_id ?? '');
+            })
+            .catch(() => { if (!cancelled) { setSalesRecoRuns([]); setSelectedSalesRunId(''); } });
+        return () => { cancelled = true; };
+    }, [selectedClientGstin, selectedFy]);
+
+    const handleLoadSalesRecoRun = async () => {
+        const run = salesRecoRuns.find(r => r.run_id === selectedSalesRunId);
+        if (!run) { toast.warning('Pick a saved reco report first'); return; }
+        setIsLoadingSalesReco(true);
+        try {
+            const res = await safeApiFetch(`/api/audit-storage/reco-runs/detail/${encodeURIComponent(run.run_id)}`);
+            if (!res.ok) throw new Error(`Server returned ${res.status}`);
+            const data = await res.json();
+            const monthly = data?.data?.metadata?.outputResults?.monthlySummaries;
+            if (!Array.isArray(monthly) || monthly.length === 0) {
+                toast.error('This saved reco report has no sales (R1 vs Books) data');
+                return;
+            }
+            const base = verification?.sales?.monthlyMatrix?.length === 12 ? verification.sales.monthlyMatrix : createInitialSales3WayMatrix();
+            const result = fillSalesMatrixFromRows(base, salesRowsFromRunSummaries(monthly), { overwrite: salesRecoOverwrite });
+            setVerification(prev => ({ ...prev, sales: { ...prev.sales, ...salesTotalsFromMatrix(result.matrix, prev.sales) } }));
+            setSalesRecoSource(`reco report ${formatRunDate(run.run_date)}`);
+            toast.success(`Loaded ${result.filled} value(s)${result.kept ? `, kept ${result.kept} existing` : ''}`);
+        } catch (err) {
+            toast.error('Could not load the saved reco report', { description: String(err) });
+        } finally {
+            setIsLoadingSalesReco(false);
         }
     };
 
@@ -2776,6 +2825,58 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         return calculateTdsMatrixTotals(tdsSectionMatrixData);
     }, [tdsSectionMatrixData]);
 
+    // ─── 3.3 TDS: load a saved Statutory TDS reconciliation for this FY ─────────
+    const [tdsRecoRuns, setTdsRecoRuns] = useState<any[]>([]);
+    const [selectedTdsRunId, setSelectedTdsRunId] = useState<string>('');
+    const [tdsRecoOverwrite, setTdsRecoOverwrite] = useState<boolean>(false);
+    const [isLoadingTdsReco, setIsLoadingTdsReco] = useState<boolean>(false);
+    const [tdsRecoSource, setTdsRecoSource] = useState<string>('');
+
+    useEffect(() => {
+        setTdsRecoSource('');
+        let cancelled = false;
+        safeApiFetch('/api/tds/local-snapshots')
+            .then(res => (res.ok ? res.json() : []))
+            .then(list => {
+                if (cancelled) return;
+                const runs = (Array.isArray(list) ? list : [])
+                    .filter((r: any) => r.moduleType === 'tds-reco' && r.financialYear === selectedFy)
+                    .sort((a: any, b: any) => String(b.createdTime || b.createdAt || '').localeCompare(String(a.createdTime || a.createdAt || '')));
+                setTdsRecoRuns(runs);
+                const legal = (activeClient?.legalName || '').trim().toLowerCase();
+                const tally = (activeClient?.tallyCompanyName || '').trim().toLowerCase();
+                const match = runs.find((r: any) => {
+                    const c = String(r.companyName || '').trim().toLowerCase();
+                    return c !== '' && (c === legal || c === tally);
+                });
+                setSelectedTdsRunId((match || runs[0])?.id ?? '');
+            })
+            .catch(() => { if (!cancelled) { setTdsRecoRuns([]); setSelectedTdsRunId(''); } });
+        return () => { cancelled = true; };
+    }, [selectedFy, activeClient?.legalName, activeClient?.tallyCompanyName]);
+
+    const handleLoadTdsReco = async () => {
+        const run = tdsRecoRuns.find((r: any) => r.id === selectedTdsRunId);
+        if (!run) { toast.warning('Pick a saved TDS reco first'); return; }
+        setIsLoadingTdsReco(true);
+        try {
+            const res = await safeApiFetch(`/api/tds/local-snapshots/${encodeURIComponent(run.id)}`);
+            if (!res.ok) throw new Error(`Server returned ${res.status}`);
+            const payload = await res.json();
+            const results = Array.isArray(payload?.results) ? payload.results : [];
+            if (results.length === 0) { toast.error('This saved TDS reco has no results'); return; }
+            const result = fillTdsMatrixFromAggregates(tdsSectionMatrixData, tdsAggregatesFromRecoResults(results), { overwrite: tdsRecoOverwrite });
+            setVerification(prev => ({ ...prev, journal: { ...(prev.journal as any), tdsSectionMatrix: result.matrix } }));
+            const when = payload?.timestamp ? new Date(payload.timestamp).toLocaleString('en-IN') : '';
+            setTdsRecoSource(`TDS reco ${run.companyName || ''} ${when}`.trim());
+            toast.success(`Loaded ${result.filled} value(s)` + (result.added ? `, added ${result.added} section(s)` : '') + (result.kept ? `, kept ${result.kept} existing` : ''));
+        } catch (err) {
+            toast.error('Could not load the saved TDS reco', { description: String(err) });
+        } finally {
+            setIsLoadingTdsReco(false);
+        }
+    };
+
     const handleUpdateTdsSectionRow = (id: string, field: keyof TdsSectionWorkingRow, value: any) => {
         setVerification(prev => {
             const list = prev.journal?.tdsSectionMatrix && prev.journal.tdsSectionMatrix.length > 0
@@ -2795,9 +2896,9 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 [field]: parsedVal
             };
 
-            // Auto-compute suggested actualTds if actualTaxable was modified and rate is positive
+            // Suggested actualTds follows the taxable amount only while it is still the auto value (typed TDS is kept)
             if (field === 'actualTaxable' && updatedRow.rate > 0) {
-                updatedRow.actualTds = Math.round((Number(parsedVal) * updatedRow.rate) / 100);
+                updatedRow.actualTds = autoActualTds(list[idx], Number(parsedVal));
             }
 
             list[idx] = updatedRow;
@@ -7346,6 +7447,47 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                         </div>
                                     </div>
 
+                                    {/* Saved reco report -> 3.1 sales matrix */}
+                                    <div className="flex items-center justify-between flex-wrap gap-2 text-xs bg-indigo-50/40 p-3 rounded-xl border border-indigo-100">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <label htmlFor="sales-reco-run" className="font-semibold text-slate-700">Saved reco report:</label>
+                                            <select
+                                                id="sales-reco-run"
+                                                value={selectedSalesRunId}
+                                                onChange={e => setSelectedSalesRunId(e.target.value)}
+                                                disabled={salesRecoRuns.length === 0}
+                                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 font-medium disabled:opacity-50 max-w-[320px]"
+                                            >
+                                                {salesRecoRuns.length === 0 && <option value="">No saved reco reports for this client and FY</option>}
+                                                {salesRecoRuns.map((r, i) => (
+                                                    <option key={r.run_id} value={r.run_id}>
+                                                        {formatRunDate(r.run_date)} · {runRecordCount(r)} records{i === 0 ? ' (latest)' : ''}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div className="flex items-center gap-3 flex-wrap">
+                                            <label className="flex items-center gap-1.5 text-slate-700 font-semibold cursor-pointer">
+                                                <input type="checkbox" checked={salesRecoOverwrite} onChange={e => setSalesRecoOverwrite(e.target.checked)} className="accent-indigo-600" />
+                                                <span>Overwrite existing values</span>
+                                            </label>
+                                            <button
+                                                type="button"
+                                                onClick={handleLoadSalesRecoRun}
+                                                disabled={!selectedSalesRunId || isLoadingSalesReco}
+                                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold transition cursor-pointer shadow-xs"
+                                            >
+                                                <Download className="w-3.5 h-3.5" />
+                                                <span>{isLoadingSalesReco ? 'Loading...' : 'Load from saved reco report'}</span>
+                                            </button>
+                                        </div>
+                                        {salesRecoSource && (
+                                            <p className="w-full text-[11px] text-slate-500">
+                                                Source: {salesRecoSource}. Books and GSTR-1 blocks only; GSTR-3B is entered manually. Click Save to keep it.
+                                            </p>
+                                        )}
+                                    </div>
+
                                     {/* Quick Actions & Seed Bar */}
                                     <div className="flex items-center justify-between flex-wrap gap-2 text-xs bg-slate-50/80 p-3 rounded-xl border border-slate-200">
                                         <div className="flex items-center gap-2 text-slate-600">
@@ -9080,6 +9222,47 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     </div>
                                 )}
 
+                                {/* Saved TDS reco -> section matrix */}
+                                <div className="flex items-center justify-between flex-wrap gap-2 text-[11px] bg-purple-50/50 p-2.5 rounded-lg border border-purple-100">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <label htmlFor="tds-reco-run" className="font-semibold text-slate-700">Saved TDS reco:</label>
+                                        <select
+                                            id="tds-reco-run"
+                                            value={selectedTdsRunId}
+                                            onChange={e => setSelectedTdsRunId(e.target.value)}
+                                            disabled={tdsRecoRuns.length === 0}
+                                            className="px-2 py-1 rounded-md border border-slate-300 bg-white text-slate-800 font-medium disabled:opacity-50 max-w-[360px]"
+                                        >
+                                            {tdsRecoRuns.length === 0 && <option value="">No saved TDS reco for this FY</option>}
+                                            {tdsRecoRuns.map((r: any, i: number) => (
+                                                <option key={r.id} value={r.id}>
+                                                    {r.companyName || 'Company'} · {r.createdTime ? new Date(r.createdTime).toLocaleString('en-IN') : r.name}{i === 0 ? ' (latest)' : ''}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <div className="flex items-center gap-3 flex-wrap">
+                                        <label className="flex items-center gap-1.5 text-slate-700 font-semibold cursor-pointer">
+                                            <input type="checkbox" checked={tdsRecoOverwrite} onChange={e => setTdsRecoOverwrite(e.target.checked)} className="accent-purple-600" />
+                                            <span>Overwrite existing values</span>
+                                        </label>
+                                        <button
+                                            type="button"
+                                            onClick={handleLoadTdsReco}
+                                            disabled={!selectedTdsRunId || isLoadingTdsReco}
+                                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-purple-600 hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold transition cursor-pointer shadow-xs"
+                                        >
+                                            <Download className="w-3.5 h-3.5" />
+                                            <span>{isLoadingTdsReco ? 'Loading...' : 'Load from saved TDS reco'}</span>
+                                        </button>
+                                    </div>
+                                    {tdsRecoSource && (
+                                        <p className="w-full text-[10px] text-slate-500">
+                                            Source: {tdsRecoSource}. Books = TDS deducted in books; Actual = TDS as per rate; Return = Form 26Q. Click Save to keep it.
+                                        </p>
+                                    )}
+                                </div>
+
                                 {/* Filter Navigation Pills & Quick Add */}
                                 <div className="flex items-center justify-between flex-wrap gap-1.5 py-0.5">
                                     <div className="flex items-center gap-1">
@@ -9351,6 +9534,9 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                                     onChange={e => handleUpdateTdsSectionRow(row.id, 'remarks', e.target.value)}
                                                                     className="w-full text-[10.5px] text-slate-700 placeholder:text-slate-300 bg-transparent border border-transparent hover:border-slate-200 focus:border-purple-400 focus:bg-white rounded px-1 py-0.5 focus:outline-hidden"
                                                                 />
+                                                                {tdsRowWarnings(row).map((w, wi) => (
+                                                                    <p key={wi} className="text-[10px] text-amber-700 mt-0.5">⚠ {w}</p>
+                                                                ))}
                                                             </div>
                                                         </td>
 
@@ -9451,7 +9637,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             <p className="text-[10px] text-slate-500">Without valid PAN subject to 20% TDS u/s 206AA.</p>
                                         </div>
                                         <span className="text-xs font-bold font-mono text-rose-700 px-2 py-0.5 bg-white border border-rose-200 rounded-md shrink-0">
-                                            {verification?.journal?.tds194C_MissingPanCount ?? 0} Vouchers
+                                            {verification?.journal?.tds194C_MissingPanCount ?? 0} Vouchers (keyword scan)
                                         </span>
                                     </div>
                                     <div className="bg-slate-50/80 border border-slate-200 rounded-lg p-2 flex items-center justify-between">
@@ -9460,7 +9646,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             <p className="text-[10px] text-slate-500">Aggregate goods purchase &gt; ₹50L subject to 0.1% TDS.</p>
                                         </div>
                                         <span className="text-xs font-bold font-mono text-blue-700 px-2 py-0.5 bg-white border border-blue-200 rounded-md shrink-0">
-                                            {verification?.journal?.tds194Q_HighVolumeCount ?? 0} Vendors
+                                            {verification?.journal?.tds194Q_HighVolumeCount ?? 0} Journals (keyword scan)
                                         </span>
                                     </div>
                                 </div>

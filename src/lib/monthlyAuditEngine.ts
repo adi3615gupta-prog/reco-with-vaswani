@@ -303,99 +303,29 @@ export interface TdsSectionWorkingRow {
     remarks?: string;
 }
 
+/** Blank section rows for a new audit. No sample amounts or pre-written conclusions. */
 export function createDefaultTdsSectionMatrix(): TdsSectionWorkingRow[] {
+    const row = (section: string, natureOfPayment: string, rate: number): TdsSectionWorkingRow => ({
+        id: `tds_${section.toLowerCase()}`,
+        section,
+        natureOfPayment,
+        rate,
+        booksTaxable: 0,
+        booksTds: 0,
+        actualTaxable: 0,
+        actualTds: 0,
+        returnTaxable: 0,
+        returnTds: 0,
+        remarks: ''
+    });
     return [
-        {
-            id: 'tds_194c',
-            section: '194C',
-            natureOfPayment: 'Payment to Contractors / Transporters',
-            rate: 2,
-            booksTaxable: 1850000,
-            booksTds: 37000,
-            actualTaxable: 1850000,
-            actualTds: 37000,
-            returnTaxable: 1850000,
-            returnTds: 37000,
-            remarks: 'All contractor bills matched with Form 26Q'
-        },
-        {
-            id: 'tds_194j',
-            section: '194J',
-            natureOfPayment: 'Fees for Professional / Technical Services',
-            rate: 10,
-            booksTaxable: 620000,
-            booksTds: 62000,
-            actualTaxable: 750000,
-            actualTds: 75000,
-            returnTaxable: 620000,
-            returnTds: 62000,
-            remarks: '₹1,30,000 legal consultancy bill pending booking in books (₹13,000 TDS payable)'
-        },
-        {
-            id: 'tds_194i',
-            section: '194I',
-            natureOfPayment: 'Rent for Land, Building & Furniture',
-            rate: 10,
-            booksTaxable: 480000,
-            booksTds: 48000,
-            actualTaxable: 480000,
-            actualTds: 48000,
-            returnTaxable: 480000,
-            returnTds: 48000,
-            remarks: 'Office rent agreement verified u/s 194I(b)'
-        },
-        {
-            id: 'tds_194h',
-            section: '194H',
-            natureOfPayment: 'Commission or Brokerage',
-            rate: 2,
-            booksTaxable: 150000,
-            booksTds: 3000,
-            actualTaxable: 150000,
-            actualTds: 3000,
-            returnTaxable: 150000,
-            returnTds: 3000,
-            remarks: 'Commission agreements and PAN cards verified'
-        },
-        {
-            id: 'tds_194q',
-            section: '194Q',
-            natureOfPayment: 'Purchase of Goods exceeding ₹50 Lakhs',
-            rate: 0.1,
-            booksTaxable: 8500000,
-            booksTds: 8500,
-            actualTaxable: 8500000,
-            actualTds: 8500,
-            returnTaxable: 8500000,
-            returnTds: 8500,
-            remarks: 'Purchase turnover > ₹50L verified against GSTR-2B vendors'
-        },
-        {
-            id: 'tds_194a',
-            section: '194A',
-            natureOfPayment: 'Interest other than Interest on Securities',
-            rate: 10,
-            booksTaxable: 240000,
-            booksTds: 24000,
-            actualTaxable: 240000,
-            actualTds: 24000,
-            returnTaxable: 240000,
-            returnTds: 24000,
-            remarks: 'Unsecured loan interest certificates verified'
-        },
-        {
-            id: 'tds_192',
-            section: '192',
-            natureOfPayment: 'Salaries (Form 24Q)',
-            rate: 0,
-            booksTaxable: 2400000,
-            booksTds: 96000,
-            actualTaxable: 2400000,
-            actualTds: 96000,
-            returnTaxable: 2400000,
-            returnTds: 96000,
-            remarks: 'Gross salary reconciled with Form 24Q Annexure II'
-        }
+        row('194C', 'Payment to Contractors / Transporters', 2),
+        row('194J', 'Fees for Professional / Technical Services', 10),
+        row('194I', 'Rent for Land, Building & Furniture', 10),
+        row('194H', 'Commission or Brokerage', 2),
+        row('194Q', 'Purchase of Goods exceeding ₹50 Lakhs', 0.1),
+        row('194A', 'Interest other than Interest on Securities', 10),
+        row('192', 'Salaries (Form 24Q)', 0)
     ];
 }
 
@@ -451,7 +381,10 @@ export function calculateTdsMatrixTotals(matrix: TdsSectionWorkingRow[]): TdsMat
         if (tdsPayable > 0) {
             payableCount++;
             const unbookedOrUnderdepositedExpense = Math.max(bookingPending, (r.actualTaxable || 0) - (r.returnTaxable || 0));
-            sec40aDisallowance += unbookedOrUnderdepositedExpense > 0 ? (unbookedOrUnderdepositedExpense * 0.3) : ((r.actualTaxable || 0) * 0.3);
+            // Salary (192) is left out of the Sec 40(a)(ia) estimate; CA to confirm the position.
+            if (r.section !== '192') {
+                sec40aDisallowance += unbookedOrUnderdepositedExpense > 0 ? (unbookedOrUnderdepositedExpense * 0.3) : ((r.actualTaxable || 0) * 0.3);
+            }
         }
         if (bookingPending > 0) {
             bookingPendingCount++;
@@ -491,8 +424,7 @@ export interface JournalAndTdsVerification {
     yearEndProvisionsAmount?: number;
     tds194C_MissingPanCount: number;
     tds194Q_HighVolumeCount: number; // Purchases > 50 Lakhs
-    tds194J_RateMismatchCount?: number; // 10% vs 2% technical services
-    tds194J_TechnicalCount?: number;
+    tds194J_TechnicalCount?: number; // keyword scan: journals mentioning technical/professional/legal
     tds194I_RentCount?: number;
     form24Q_GrossSalaryBooks: number;
     form24Q_DeclaredSalary?: number;
@@ -1146,7 +1078,7 @@ export function verifyJournalAndTds(
         rectificationEntriesCount: rectificationCount,
         tds194C_MissingPanCount: transporterMissingPan,
         tds194Q_HighVolumeCount: tds194QCount,
-        tds194J_RateMismatchCount: tds194JCount,
+        tds194J_TechnicalCount: tds194JCount,
         tds194I_RentCount: tds194ICount,
         form24Q_GrossSalaryBooks: salaryInBooks,
         form24Q_DeclaredSalary: salaryIn24Q,

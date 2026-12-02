@@ -381,7 +381,10 @@ describe('Suite 08: Monthly Audit Executive Client PDF Generator', () => {
 
     it('TDS Section 3.3: verifies Section Matrix, working paper attachment evidence & Sec 40(a)(ia) disallowance in PDF', async () => {
         const { createDefaultTdsSectionMatrix, calculateTdsMatrixTotals } = await import('../lib/monthlyAuditEngine');
-        const matrix = createDefaultTdsSectionMatrix();
+        // The blank template has no amounts, so set the 194J example explicitly
+        const matrix = createDefaultTdsSectionMatrix().map(r => r.section === '194J'
+            ? { ...r, booksTaxable: 620000, booksTds: 62000, actualTaxable: 750000, actualTds: 75000, returnTaxable: 620000, returnTds: 62000 }
+            : r);
         const totals = calculateTdsMatrixTotals(matrix);
 
         expect(matrix.length).toBe(7);
