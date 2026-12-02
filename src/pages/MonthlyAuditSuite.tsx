@@ -282,10 +282,9 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             const jwtRole = String(claims.role || '').toLowerCase();
             const jwtDesig = String(claims.designation || '').toLowerCase();
-            const jwtUsername = String(claims.username || '').toLowerCase();
             const isAdmin = jwtRole === 'admin';
 
-            const combined = `${jwtRole} ${jwtDesig} ${jwtUsername}`;
+            const combined = `${jwtRole} ${jwtDesig}`;
 
             // Senior / Partner / Admin / Manager authority check
             return isAdmin ||
@@ -671,6 +670,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             }, ...prev]);
         }
 
+        if (!isSeniorUser) { toast.error('Only a Senior CA Partner can sign off this audit.'); return; }
         const toastId = toast.loading(`Accepting & signing off ${targetClientName} (${targetMonth} ${targetFy})...`);
         setSeniorQueueModalOpen(false);
 
@@ -678,7 +678,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             const auditId = item.id || `audit_${targetGstin}_${targetFy}_${targetMonth}`.replace(/[^a-zA-Z0-9_-]/g, '_');
 
             // 1. Update SQLite backend with multiple lookup keys for guaranteed match
-            await safeApiFetch(`/api/monthly-audits/${auditId}/senior-review`, {
+            await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditId)}/senior-review`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -689,7 +689,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     fy: targetFy,
                     month: targetMonth
                 })
-            }).catch(() => {});
+            }), 'Senior review');
 
             // 2. Sync to Firebase Cloud with a 3.5s timeout guarantee so slow networks never hang
             const firebasePromise = approveAuditInFirebase({
@@ -3157,6 +3157,47 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     };
 
     // ─── Save Working Paper (SQLite & Direct Client Directory Auto-Save) ────────
+    useEffect(() => {
+        if (!isSeniorUser && currentRole === 'senior') setCurrentRole('junior');
+    }, [isSeniorUser, currentRole]);
+
+    // Escape closes the top-most open modal
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            if (isTallyModalOpen) setIsTallyModalOpen(false);
+            else if (isAddClientModalOpen) setIsAddClientModalOpen(false);
+            else if (resolveModalOpen) setResolveModalOpen(false);
+            else if (releaseModalOpen) setReleaseModalOpen(false);
+            else if (seniorQueueModalOpen) setSeniorQueueModalOpen(false);
+            else if (revisionModalOpen) setRevisionModalOpen(false);
+            else if (submitReviewModalOpen) setSubmitReviewModalOpen(false);
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [isTallyModalOpen, isAddClientModalOpen, resolveModalOpen, releaseModalOpen, seniorQueueModalOpen, revisionModalOpen, submitReviewModalOpen]);
+
+
+    // A failed request must stop the flow and show why, instead of reporting success
+    const requireOk = async (res: Response, label: string): Promise<Response> => {
+        if (res.ok) return res;
+        const data: any = await res.json().catch(() => ({}));
+        throw new Error(`${label} failed (${res.status})${data?.error ? `: ${data.error}` : ''}`);
+    };
+
+    // Client and GSTIN for a release or PDF export. No fallback to another client; returns null (and tells the user) when missing.
+    const releaseParties = (): { clientName: string; gstin: string; partner: string } | null => {
+        const isRealName = (n?: string) => !!n && !['Selected Client', 'No Client Selected', 'Client Entity', 'admin'].includes(n.trim());
+        const clientName = isRealName(activeClient?.legalName) ? activeClient!.legalName : (isRealName(auditHeader.clientName) ? auditHeader.clientName : '');
+        const gstin = (activeClient?.gstin || auditHeader.clientGstin || '').trim();
+        if (!clientName || !gstin) {
+            toast.error('Select a client with a GSTIN before releasing or exporting this report.');
+            return null;
+        }
+        const partner = isRealName(auditHeader.reviewedBy) ? auditHeader.reviewedBy! : (isRealName(auditHeader.auditorName) ? auditHeader.auditorName! : 'Engagement Partner');
+        return { clientName, gstin, partner };
+    };
+
     const handleSaveAudit = async (showNotification = true, statusOverride?: AuditWorkflowStatus) => {
         setIsSaving(true);
         try {
@@ -3229,11 +3270,11 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 }
             };
 
-            await safeApiFetch('/api/monthly-audits', {
+            await requireOk(await safeApiFetch('/api/monthly-audits', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(headerPayload)
-            });
+            }), 'Working paper save');
 
             if (checklists.length > 0) {
                 const normalizedChecklists = checklists.map(c => ({
@@ -3251,15 +3292,15 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     amount_involved: c.amountInvolved || 0,
                     amountInvolved: c.amountInvolved || 0
                 }));
-                await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/checklists/batch`, {
+                await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/checklists/batch`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ items: normalizedChecklists })
-                });
+                }), 'Checklist save');
             }
 
             if (voucherSamples.length > 0) {
-                await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/samples/batch`, {
+                await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/samples/batch`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -3282,10 +3323,10 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             verified_at: s.verifiedAt
                         }))
                     })
-                });
+                }), 'Voucher samples save');
             }
 
-            await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/save-verification-data`, {
+            await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/save-verification-data`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -3304,7 +3345,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     labor: verification.labor,
                     statutory_compliance_data: verification.labor
                 })
-            });
+            }), 'Verification data save');
 
             const exportBundle: MonthlyAuditExportBundle = {
                 header: auditHeader,
@@ -3317,11 +3358,11 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             };
 
             const base64Payload = generateMonthlyAuditBase64(exportBundle);
-            const dirRes = await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/save-directory`, {
+            const dirRes = await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/save-directory`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(base64Payload)
-            });
+            }), 'Client folder save');
 
             if (dirRes.ok && showNotification) {
                 const dirData = await dirRes.json();
@@ -3409,7 +3450,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             const juniorName = auditHeader.preparedBy || 'Junior Article';
 
             // 1. Update Local Backend (SQLite)
-            const res = await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/submit-review`, {
+            const res = await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/submit-review`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -3418,7 +3459,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     notes: submissionNotes,
                     priority: reviewPriority
                 })
-            });
+            }), 'Submit for review');
 
             // 2. Broadcast to Firebase Cloud Firestore for Remote Senior Notification
             await submitAuditForSeniorReviewInFirebase({
@@ -3455,6 +3496,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     };
 
     const handleApprove = async () => {
+        if (!isSeniorUser) { toast.error('Only a Senior CA Partner can sign off this audit.'); return; }
         const toastId = toast.loading('Accepting & signing off audit...');
         try {
             const apiBase = getApiBase();
@@ -3470,8 +3512,8 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 return;
             }
 
-            // 1. Update Local SQLite Backend with fallback identifiers
-            await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/senior-review`, {
+            // 1. Update Local SQLite Backend (must succeed before the audit is marked approved)
+            await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/senior-review`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -3482,7 +3524,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     fy: targetFy,
                     month: targetMonth
                 })
-            }).catch(() => {});
+            }), 'Senior review');
 
             // 2. Sync Approval to Firebase Cloud with a 3.5s timeout guarantee
             const fbPromise = approveAuditInFirebase({
@@ -3519,7 +3561,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     };
 
     const handleRequestRevision = async () => {
-        if (!isSeniorUser && currentRole !== 'senior') {
+        if (!isSeniorUser) {
             toast.error('Permission Denied: Only designated Senior CA Partners can request revisions.');
             return;
         }
@@ -3529,7 +3571,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             const finalNotes = `[${revisionSeverity.toUpperCase()}] [${revisionSection}]\n${revisionNotes.trim()}`;
 
             // 1. Update Local SQLite Backend
-            const res = await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/senior-review`, {
+            const res = await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/senior-review`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -3540,7 +3582,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     seniorReviewNotes: finalNotes,
                     senior_review_notes: finalNotes
                 })
-            });
+            }), 'Revision request');
 
             // 2. Sync Revision Request to Firebase Cloud
             await requestRevisionInFirebase({
@@ -3568,17 +3610,14 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     };
 
     const handleReleaseToClient = async () => {
+        if (!isSeniorUser) { toast.error('Only a Senior CA Partner can release this report.'); return; }
         try {
             const apiBase = getApiBase();
-            const resolvedClientName = activeClient?.legalName && activeClient.legalName !== 'Selected Client' && activeClient.legalName !== 'No Client Selected'
-                ? activeClient.legalName
-                : (auditHeader.clientName && auditHeader.clientName !== 'Client Entity' ? auditHeader.clientName : (activeClient?.gstin ? `Client (${activeClient.gstin})` : 'DYP INFRAPROJECTS PRIVATE LIMITED'));
-            const resolvedGstin = activeClient?.gstin || auditHeader.clientGstin || '27AAGCD4105L1ZO';
-            const resolvedPartner = (auditHeader.reviewedBy && auditHeader.reviewedBy !== 'admin' && !auditHeader.reviewedBy.includes('Vaswani'))
-                ? auditHeader.reviewedBy
-                : (auditHeader.auditorName && auditHeader.auditorName !== 'admin' && !auditHeader.auditorName.includes('Vaswani')
-                    ? auditHeader.auditorName 
-                    : 'Engagement Article (Audit Lead)');
+            const parties = releaseParties();
+            if (!parties) return;
+            const resolvedClientName = parties.clientName;
+            const resolvedGstin = parties.gstin;
+            const resolvedPartner = parties.partner;
 
             const exportBundle: MonthlyAuditExportBundle = {
                 header: {
@@ -3598,7 +3637,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             const base64Data = generateMonthlyAuditBase64(exportBundle);
             const pdfData = generateMonthlyAuditPdf(exportBundle, { autoDownload: false });
 
-            const res = await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/release-client`, {
+            const res = await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/release-client`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -3616,7 +3655,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     fy: selectedFy,
                     month: selectedMonth
                 })
-            });
+            }), 'Release to client');
 
             // Sync to Firebase Cloud
             await releaseAuditInFirebase({
@@ -3845,15 +3884,11 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
     // ─── Professional Corporate PDF Export ─────────────────────────────────────
     const handleDownloadPdf = () => {
-        const resolvedClientName = activeClient?.legalName && activeClient.legalName !== 'Selected Client' && activeClient.legalName !== 'No Client Selected'
-            ? activeClient.legalName
-            : (auditHeader.clientName && auditHeader.clientName !== 'Client Entity' ? auditHeader.clientName : (activeClient?.gstin ? `Client (${activeClient.gstin})` : 'DYP INFRAPROJECTS PRIVATE LIMITED'));
-        const resolvedGstin = activeClient?.gstin || auditHeader.clientGstin || '27AAGCD4105L1ZO';
-        const resolvedPartner = (auditHeader.reviewedBy && auditHeader.reviewedBy !== 'admin' && !auditHeader.reviewedBy.includes('Vaswani'))
-            ? auditHeader.reviewedBy
-            : (auditHeader.auditorName && auditHeader.auditorName !== 'admin' && !auditHeader.auditorName.includes('Vaswani')
-                ? auditHeader.auditorName 
-                : 'Engagement Article (Audit Lead)');
+        const parties = releaseParties();
+        if (!parties) return;
+        const resolvedClientName = parties.clientName;
+        const resolvedGstin = parties.gstin;
+        const resolvedPartner = parties.partner;
 
         const bundle: MonthlyAuditExportBundle = {
             header: {
@@ -4251,7 +4286,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                         updated[idx].vouched = e.target.value.includes('100%') ? 'Yes' : 'Partial';
                                                         setRegisters(updated);
                                                     }}
-                                                    className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 font-semibold focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition cursor-pointer max-w-[280px]"
+                                                    className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 font-semibold focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition cursor-pointer max-w-full sm:w-[280px]"
                                                 >
                                                     <option value="Random Selection (Simple Random Sampling)">
                                                         Random Selection (Simple Random Sampling)
@@ -4581,7 +4616,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                 className="bg-white rounded-xl border border-slate-200/90 shadow-2xs p-3 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:border-indigo-300 transition"
                                             >
                                                 {/* Voucher Metadata */}
-                                                <div className="space-y-1 min-w-[220px] flex-1">
+                                                <div className="space-y-1 min-w-0 sm:min-w-[220px] flex-1">
                                                     <div className="flex items-center gap-2 flex-wrap">
                                                         <span className="font-mono text-[11px] font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                                                             {sample.voucherNumber}
@@ -4609,7 +4644,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                 </div>
 
                                                 {/* Inputs: Remarks & Doc Ref */}
-                                                <div className="flex-1 space-y-1.5 min-w-[200px]">
+                                                <div className="flex-1 space-y-1.5 min-w-0 sm:min-w-[200px]">
                                                     <input
                                                         type="text"
                                                         placeholder="Auditor scrutiny remarks / findings..."
@@ -4796,7 +4831,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                             {/* Toolbar: Search, Status Filter & Bulk Actions */}
                             <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-white shrink-0">
-                                <div className="flex items-center gap-2 flex-1 min-w-[260px]">
+                                <div className="flex items-center gap-2 flex-1 min-w-0 sm:min-w-[260px]">
                                     <div className="relative flex-1">
                                         <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
                                         <input
@@ -4879,7 +4914,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             className="bg-white rounded-xl border border-slate-200/90 shadow-2xs p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:border-indigo-300 transition"
                                         >
                                             {/* Voucher Metadata */}
-                                            <div className="space-y-1 min-w-[240px] flex-1">
+                                            <div className="space-y-1 min-w-0 sm:min-w-[240px] flex-1">
                                                 <div className="flex items-center gap-2 flex-wrap">
                                                     <span className="font-mono text-[11px] font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                                                         {sample.voucherNumber}
@@ -4907,7 +4942,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             </div>
 
                                             {/* Inputs: Auditor Remarks & Supporting Doc */}
-                                            <div className="flex-1 space-y-1.5 min-w-[220px]">
+                                            <div className="flex-1 space-y-1.5 min-w-0 sm:min-w-[220px]">
                                                 <input
                                                     type="text"
                                                     placeholder="Auditor scrutiny remarks / findings..."
@@ -5258,7 +5293,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             <span className="hidden sm:inline">Tally Port 9000:</span>
                             <span className="font-bold">{isTallyOnline ? 'Online' : 'Offline'}</span>
                             {isTallyOnline && tallyCompanyName && (
-                                <span className="hidden md:inline-block max-w-[130px] truncate text-[11px] font-mono font-bold bg-emerald-200/70 text-emerald-950 px-1.5 py-0.5 rounded">
+                                <span className="hidden md:inline-block max-w-full sm:w-[130px] truncate text-[11px] font-mono font-bold bg-emerald-200/70 text-emerald-950 px-1.5 py-0.5 rounded">
                                     {tallyCompanyName}
                                 </span>
                             )}
@@ -5563,7 +5598,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 <User className="w-3 h-3 text-blue-600" />
                                 <span>Junior Article</span>
                             </button>
-                            <button
+                            {isSeniorUser && (<button
                                 type="button"
                                 onClick={() => setCurrentRole('senior')}
                                 className={`px-3 py-1 rounded-lg font-semibold transition flex items-center gap-1.5 cursor-pointer ${
@@ -5574,7 +5609,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             >
                                 <UserCheck className="w-3 h-3 text-indigo-600" />
                                 <span>Senior CA Partner</span>
-                            </button>
+                            </button>)}
                         </div>
 
                         {/* Audit Verification Sections Dropdown Menu (Beside Junior Article / Senior CA Partner) */}
@@ -6029,7 +6064,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             setSelectedSenior(val);
                                             setAuditHeader(prev => ({ ...prev, reviewedBy: val }));
                                         }}
-                                        className="bg-white border-2 border-indigo-300 text-slate-900 font-bold text-xs rounded-xl px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer shadow-2xs min-w-[260px] disabled:cursor-not-allowed"
+                                        className="bg-white border-2 border-indigo-300 text-slate-900 font-bold text-xs rounded-xl px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer shadow-2xs min-w-0 sm:min-w-[260px] disabled:cursor-not-allowed"
                                         title="Select which Senior CA Partner will review and sign-off on this monthly audit"
                                     >
                                         {availableSeniorOptions.length > 0 ? (
@@ -6053,7 +6088,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                 setAuditHeader(prev => ({ ...prev, reviewedBy: val }));
                                             }}
                                             placeholder="Enter Senior Partner Name..."
-                                            className="bg-white border border-indigo-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 min-w-[200px]"
+                                            className="bg-white border border-indigo-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 min-w-0 sm:min-w-[200px]"
                                         />
                                     )}
                                 </div>
@@ -7831,7 +7866,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                         <table className="w-full text-left border-collapse text-xs">
                                             <thead>
                                                 <tr className="bg-slate-100 text-slate-800 font-bold uppercase tracking-wider text-[11px] border-b border-slate-300 divide-x divide-slate-200">
-                                                    <th className="p-3 text-left min-w-[240px]">
+                                                    <th className="p-3 text-left min-w-0 sm:min-w-[240px]">
                                                         Source / Return ({isFullFy ? 'Full FY Total' : activeMonthName})
                                                     </th>
                                                     <th className="p-3 text-right min-w-[125px]">Taxable</th>
@@ -8696,7 +8731,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                         <table className="w-full text-left border-collapse text-xs">
                                             <thead>
                                                 <tr className="bg-slate-100 text-slate-800 font-bold uppercase tracking-wider text-[11px] border-b border-slate-300 divide-x divide-slate-200">
-                                                    <th className="p-3 text-left min-w-[240px]">
+                                                    <th className="p-3 text-left min-w-0 sm:min-w-[240px]">
                                                         Source / Return ({isFullFy ? 'Full FY Total' : activeMonthName})
                                                     </th>
                                                     <th className="p-3 text-right min-w-[115px]">CGST</th>
@@ -9352,7 +9387,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             {/* Sub-Header Column Titles */}
                                             <tr className="bg-slate-50 text-slate-600 font-bold text-[10px] uppercase border-b border-slate-200">
                                                 <th className="py-1 px-1.5 w-14">Section</th>
-                                                <th className="py-1 px-1.5 min-w-[130px]">Nature of Payment</th>
+                                                <th className="py-1 px-1.5 min-w-full sm:w-[130px]">Nature of Payment</th>
                                                 <th className="py-1 px-1 w-11 text-right border-r border-slate-200">Rate%</th>
 
                                                 <th className="py-1 px-1.5 min-w-[85px] text-right bg-slate-100/40">Taxable (₹)</th>
@@ -9955,7 +9990,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                                             handleUpdateBankFacility(item.id, 'comment', e.target.value);
                                                                         }
                                                                     }}
-                                                                    className="text-xs px-2 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100 font-semibold focus:outline-none cursor-pointer max-w-[130px]"
+                                                                    className="text-xs px-2 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100 font-semibold focus:outline-none cursor-pointer max-w-full sm:w-[130px]"
                                                                     title="Quick-Select Predefined Audit Comment"
                                                                 >
                                                                     <option value="" disabled>⚡ Presets...</option>
@@ -11021,7 +11056,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 0: Submit for Senior Review Modal (Junior -> Senior Selection with Firebase Cloud Sync) ─── */}
             {submitReviewModalOpen && (
-                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-2xl">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2.5">
@@ -11088,7 +11123,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             </div>
 
                             {/* Junior Name & Priority */}
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-slate-700 font-semibold mb-1">Prepared By (Junior Article):</label>
                                     <input
@@ -11189,7 +11224,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 1: Request Revision Modal (Senior) ──────────────────────── */}
             {revisionModalOpen && (
-                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-2xl">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2.5">
@@ -11212,7 +11247,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                         <div className="space-y-3.5 text-xs">
                             {/* Target Section & Severity Controls */}
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-slate-700 font-bold mb-1">Target Section:</label>
                                     <select
@@ -11312,7 +11347,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 1.5: Senior Review Requests Hub (Pending Queue Inbox) ───── */}
             {seniorQueueModalOpen && (
-                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-3xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
                         {/* Header */}
                         <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
@@ -11556,7 +11591,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 2: Release to Client Modal ──────────────────────────────── */}
             {releaseModalOpen && (
-                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -11573,7 +11608,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                         <div className="space-y-2 text-xs">
                             <label className="block text-slate-700 font-semibold">Release Channel:</label>
-                            <div className="grid grid-cols-3 gap-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                 {(['Directory', 'WhatsApp', 'Email'] as const).map(c => (
                                     <button
                                         key={c}
@@ -11613,7 +11648,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 4: Resolve Pending Point Modal ──────────────────────────── */}
             {resolveModalOpen && selectedPendingPoint && (
-                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -11677,7 +11712,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal: Add New Client Master ─────────────────────────────────── */}
             {isAddClientModalOpen && (
-                <div className="fixed inset-0 bg-slate-50/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl animate-pop-in">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2">
@@ -11751,7 +11786,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 />
                             </div>
 
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-slate-700 font-semibold mb-1">
                                         Client GSTIN: <span className="text-slate-500 text-[10px] font-normal">(Optional)</span>
@@ -11780,7 +11815,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-slate-700 font-semibold mb-1">Contact Email:</label>
                                     <input
@@ -11847,7 +11882,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* Tally Prime Gateway & Client Sync Modal */}
             {isTallyModalOpen && (
-                <div className="fixed inset-0 bg-slate-50/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl animate-pop-in">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2">

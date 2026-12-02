@@ -211,15 +211,15 @@ export function initMonthlyAuditDatabase(db) {
 export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '.', authenticateToken = null) {
     const hasAuth = typeof authenticateToken === 'function';
     const auth = hasAuth ? authenticateToken : ((req, res, next) => next());
-    const requireSeniorRole = (req, res, next) => {
-        if (!hasAuth) return next();
+    const isSeniorRequest = (req) => {
+        if (!hasAuth) return true;
         const role = String(req.user?.role || '').toLowerCase();
         const designation = String(req.user?.designation || '').toLowerCase();
-        const isSenior = role === 'admin' || role.includes('senior') || role.includes('partner') || role.includes('manager') ||
+        return role === 'admin' || role.includes('senior') || role.includes('partner') || role.includes('manager') ||
             designation.includes('senior') || designation.includes('partner') || designation.includes('manager');
-        if (!isSenior) {
-            return res.status(403).json({ success: false, error: 'Senior Auditor or Admin role required' });
-        }
+    };
+    const requireSeniorRole = (req, res, next) => {
+        if (!isSeniorRequest(req)) return res.status(403).json({ success: false, error: 'Senior Auditor or Admin role required' });
         next();
     };
     app.use('/api/monthly-audits', auth);
@@ -619,7 +619,31 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
     });
 
     // ─── 3. UPSERT MONTHLY AUDIT HEADER ────────────────────────────────────
+    // Sign-off states can be entered or left only by a senior; the guard runs before the upsert
+    const SENIOR_ONLY_STATUSES = ['APPROVED', 'RELEASED', 'REVISION_REQUESTED'];
     app.post('/api/monthly-audits', (req, res) => {
+        const gb = req.body || {};
+        const gGstin = gb.client_gstin || gb.clientGstin;
+        const gFy = gb.fy;
+        const gMonth = gb.month;
+        const gStatus = String(gb.audit_status || gb.auditStatus || 'DRAFT');
+        if (!gGstin || !gFy || !gMonth) return saveAuditHeader(req, res);
+        db.get(
+            `SELECT audit_status FROM monthly_audits WHERE client_gstin = ? AND fy = ? AND month = ?`,
+            [gGstin, gFy, gMonth],
+            (gErr, existing) => {
+                if (gErr) return res.status(500).json({ success: false, error: gErr.message });
+                const before = existing ? String(existing.audit_status || '') : '';
+                const touchesSignOff = gStatus !== before && (SENIOR_ONLY_STATUSES.includes(gStatus) || SENIOR_ONLY_STATUSES.includes(before));
+                if (touchesSignOff && !isSeniorRequest(req)) {
+                    return res.status(403).json({ success: false, error: 'Only a Senior CA Partner can change the sign-off status' });
+                }
+                return saveAuditHeader(req, res);
+            }
+        );
+    });
+
+    const saveAuditHeader = (req, res) => {
         const b = req.body || {};
         const client_gstin = b.client_gstin || b.clientGstin;
         const client_name = b.client_name || b.clientName || 'Client';
@@ -717,7 +741,7 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
             if (err) return res.status(500).json({ success: false, error: err.message });
             res.json({ success: true, id: auditId, message: 'Monthly audit saved successfully' });
         });
-    });
+    };
 
     // ─── 4. SUBMIT DRAFT FOR SENIOR REVIEW (JUNIOR ACTION WITH SENIOR SELECTION) ───
     app.post('/api/monthly-audits/:id/submit-review', (req, res) => {
