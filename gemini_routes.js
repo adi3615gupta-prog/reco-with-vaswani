@@ -807,6 +807,93 @@ export default function setupGeminiRoutes(app, db, firestore = null, authenticat
   });
 
   // POST /api/gemini/find-duplicate-parties — AI detection of duplicate vendor ledgers (Trade vs Legal name, abbreviations, typos)
+  // Local AI bill matching through Ollama (no cloud key, data stays on this PC)
+  app.post('/api/local-ai/match-bills', authMiddleware, async (req, res) => {
+    const { party, bills, payments } = req.body || {};
+    if (!Array.isArray(bills) || !Array.isArray(payments) || bills.length === 0 || payments.length === 0) {
+      return res.json({ matches: [] });
+    }
+
+    const OLLAMA = process.env.OLLAMA_URL || 'http://localhost:11434';
+    const MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:3b';
+
+    const billList = bills.slice(0, 150).map((b) => ({
+      i: Number(b.i),
+      ref: String(b.ref || '').slice(0, 60),
+      date: String(b.date || ''),
+      amount: Number(b.amount || 0),
+    }));
+    const payList = payments.slice(0, 150).map((p) => ({
+      i: Number(p.i),
+      ref: String(p.ref || '').slice(0, 60),
+      date: String(p.date || ''),
+      amount: Number(p.amount || 0),
+    }));
+
+    const system = `You match open bills with receipts or payments for one party in an Indian statutory audit.
+Rules:
+- A match is a set of bill indexes and a set of payment indexes whose amounts add up to the same total (one bill to one payment, many bills to one payment, or one bill to many payments).
+- Use references, dates (a payment should be on or after its bill) and amounts together.
+- Only use the index values given. Never invent an index.
+- Skip anything uncertain. Give confidence 0-100 and return only matches with confidence 70 or more.
+- Return ONLY JSON: {"matches":[{"bills":[0],"payments":[2],"confidence":90,"reason":"short reason"}]}`;
+    const user = `Party: ${String(party || '').slice(0, 120)}\nOpen bills: ${JSON.stringify(billList)}\nPayments: ${JSON.stringify(payList)}`;
+
+    let content = '';
+    try {
+      const r = await fetch(`${OLLAMA}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: MODEL,
+          stream: false,
+          format: 'json',
+          options: { temperature: 0.1 },
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: user },
+          ],
+        }),
+        signal: AbortSignal.timeout(120000),
+      });
+      if (!r.ok) {
+        return res.status(502).json({ error: `Local AI (${MODEL}) returned ${r.status}. Check Ollama.` });
+      }
+      content = (await r.json())?.message?.content || '';
+    } catch (err) {
+      return res.status(503).json({
+        error: `Local AI is not running. Start Ollama (ollama serve) with model ${MODEL}, or match manually.`,
+        unconfigured: true,
+      });
+    }
+
+    let raw = [];
+    try {
+      raw = JSON.parse(content).matches || [];
+    } catch {
+      return res.status(502).json({ error: 'Local AI returned an unreadable answer. Try again.' });
+    }
+
+    // The model is not trusted: keep only real indexes whose totals agree
+    const billAmt = new Map(billList.map((b) => [b.i, b.amount]));
+    const payAmt = new Map(payList.map((p) => [p.i, p.amount]));
+    const matches = raw
+      .map((m) => ({
+        bills: (Array.isArray(m.bills) ? m.bills : []).map(Number).filter((i) => billAmt.has(i)),
+        payments: (Array.isArray(m.payments) ? m.payments : []).map(Number).filter((i) => payAmt.has(i)),
+        confidence: Math.max(0, Math.min(100, Number(m.confidence) || 0)),
+        reason: String(m.reason || '').slice(0, 200),
+      }))
+      .filter((m) => m.bills.length && m.payments.length && m.confidence >= 70)
+      .filter((m) => {
+        const b = m.bills.reduce((s, i) => s + billAmt.get(i), 0);
+        const p = m.payments.reduce((s, i) => s + payAmt.get(i), 0);
+        return Math.abs(b - p) < 1;
+      });
+
+    res.json({ matches });
+  });
+
   app.post('/api/gemini/find-duplicate-parties', authMiddleware, async (req, res) => {
     const { parties } = req.body || {};
     if (!Array.isArray(parties) || parties.length < 2) {
