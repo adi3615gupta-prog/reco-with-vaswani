@@ -10360,6 +10360,12 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                         <td className="px-3 py-2.5">
                                                             <div className="font-medium text-slate-900">{obs.partyName}</div>
                                                             <div className="mt-0.5 font-mono text-[11px] text-slate-500">{obs.voucherNumber}</div>
+                                                            {obs.voucherRefs && obs.voucherRefs.length > 1 && (
+                                                              <details className="mt-1 text-[11px] text-slate-600">
+                                                                <summary className="cursor-pointer font-semibold text-indigo-700">Show {obs.voucherRefs.length} vouchers</summary>
+                                                                <div className="mt-1 max-h-40 overflow-y-auto font-mono leading-relaxed">{obs.voucherRefs.join(', ')}</div>
+                                                              </details>
+                                                            )}
                                                         </td>
                                                         <td className="max-w-md px-3 py-2.5">
                                                             <div className="leading-relaxed text-slate-700">{obs.description}</div>

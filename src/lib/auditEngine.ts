@@ -57,6 +57,8 @@ export interface CashAuditObservation {
   description: string;
   recommendation: string;
   runningBalance?: number;
+  /** Individual vouchers behind a grouped row, e.g. "Receipt #2". Shown on expand. */
+  voucherRefs?: string[];
 }
 
 export interface ForensicObservation {
@@ -235,6 +237,9 @@ export function getMockAuditData(isDebtor: boolean): AuditParty[] {
 
 // ─── Cash Audit Engine ─────────────────────────────────────────────
 
+/** Readable voucher reference, e.g. "Receipt #2". Tally numbers repeat across voucher types, so the type is kept. */
+const voucherRef = (v: TallyVoucherEntry) => `${v.voucherType || 'Voucher'} #${v.voucherNumber || '?'}`;
+
 export function runCashComplianceAudit(
   cashVouchers: TallyVoucherEntry[],
   loanParties: { partyName: string; parentGroup: string }[],
@@ -260,12 +265,13 @@ export function runCashComplianceAudit(
 
   dailyCashMap.forEach(group => {
     if (group.total > 10000) {
-      const vNos = group.vouchers.map(v => v.voucherNumber).filter(Boolean).join(', ');
+      const refs = group.vouchers.map(voucherRef);
       observations.push({
         date: group.date,
         partyName: group.partyName,
         voucherType: group.vouchers[0].voucherType,
-        voucherNumber: vNos || group.vouchers[0].voucherNumber,
+        voucherNumber: refs.length > 1 ? `${refs.length} vouchers` : refs[0],
+        voucherRefs: refs,
         amount: group.total,
         type: 'Disallowed Payment (40A(3))',
         severity: 'High',
@@ -296,7 +302,7 @@ export function runCashComplianceAudit(
         date: v.date,
         partyName: party,
         voucherType: v.voucherType,
-        voucherNumber: v.voucherNumber,
+        voucherNumber: voucherRef(v),
         amount: v.amount,
         type: 'Loan Violation (269SS/T)',
         severity: 'High',
@@ -313,7 +319,8 @@ export function runCashComplianceAudit(
       date: group.date,
       partyName: group.partyName,
       voucherType: group.vouchers[0].voucherType,
-      voucherNumber: group.vouchers.map(v => v.voucherNumber).filter(Boolean).join(', '),
+      voucherNumber: group.vouchers.length > 1 ? `${group.vouchers.length} vouchers` : voucherRef(group.vouchers[0]),
+      voucherRefs: group.vouchers.map(voucherRef),
       amount: group.total,
       type: 'Loan Violation (269SS/T)',
       severity: 'High',
@@ -346,7 +353,7 @@ export function runCashComplianceAudit(
           date: v.date,
           partyName: 'Internal Books',
           voucherType: v.voucherType,
-          voucherNumber: v.voucherNumber,
+          voucherNumber: voucherRef(v),
           amount: v.amount,
           type: 'Negative Cash Balance',
           severity: 'High',
@@ -838,7 +845,7 @@ export function exportCashComplianceToExcel(
   ];
 
   cashObservations.filter(o => o.type === 'Disallowed Payment (40A(3))').forEach(o => {
-    sec40A3Rows.push([o.date, o.partyName, o.voucherType, o.voucherNumber, o.amount, o.severity, o.description, o.recommendation]);
+    sec40A3Rows.push([o.date, o.partyName, o.voucherType, o.voucherRefs?.join(', ') || o.voucherNumber, o.amount, o.severity, o.description, o.recommendation]);
   });
 
   const ws40A3 = XLSX.utils.aoa_to_sheet(sec40A3Rows);
@@ -858,7 +865,7 @@ export function exportCashComplianceToExcel(
   ];
 
   cashObservations.filter(o => o.type === 'Loan Violation (269SS/T)').forEach(o => {
-    sec269Rows.push([o.date, o.partyName, o.voucherType, o.voucherNumber, o.amount, o.severity, o.description, o.recommendation]);
+    sec269Rows.push([o.date, o.partyName, o.voucherType, o.voucherRefs?.join(', ') || o.voucherNumber, o.amount, o.severity, o.description, o.recommendation]);
   });
 
   const ws269 = XLSX.utils.aoa_to_sheet(sec269Rows);

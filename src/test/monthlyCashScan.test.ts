@@ -7,7 +7,7 @@ import {
   buildCashObservations,
   isCashLedger
 } from '../lib/cashScan';
-import type { CashAuditObservation } from '../lib/auditEngine';
+import { runCashComplianceAudit, type CashAuditObservation } from '../lib/auditEngine';
 
 const obs = (over: Partial<CashAuditObservation>): CashAuditObservation => ({
   date: '2026-11-05',
@@ -99,5 +99,21 @@ describe('shared cash scan helpers', () => {
     expect(out.cashVoucherCount).toBe(1);
     const sec40a = out.observations.find(o => o.type === 'Disallowed Payment (40A(3))');
     expect(sec40a?.partyName).toBe('Acme Supplies');
+  });
+
+  it('shows a count for grouped vouchers and keeps each voucher type with its number', () => {
+    const cashVouchers = [
+      { date: '2026-04-01', voucherType: 'Payment', voucherNumber: '1', amount: 6000, isDebit: false, partyName: 'Satish' },
+      { date: '2026-04-01', voucherType: 'Receipt', voucherNumber: '1', amount: 6000, isDebit: false, partyName: 'Satish' }
+    ];
+    const out = buildCashObservations({
+      accounts: [], cashMap: new Map(), entries: [], maps: {},
+      fromDate: '2026-04-01', evaluationDate: '2026-04-30'
+    });
+    expect(out.observations).toEqual([]); // empty input: nothing to group
+    const grouped = runCashComplianceAudit(cashVouchers, [], 100000, '2026-04-30');
+    const row = grouped.find((o: CashAuditObservation) => o.type === 'Disallowed Payment (40A(3))');
+    expect(row?.voucherNumber).toBe('2 vouchers');
+    expect(row?.voucherRefs).toEqual(['Payment #1', 'Receipt #1']);
   });
 });
