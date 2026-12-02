@@ -70,10 +70,20 @@ function App() {
       setModules(Array.isArray(data.modules) ? data.modules : []);
       setKeys(Array.isArray(data.keys) ? data.keys : []);
       setNetworkUsers(Array.isArray(data.networkUsers) ? data.networkUsers : []);
+    } catch (err) {
+      console.error('Failed to load office data:', err);
+    }
+  }, [isAuthenticated, activeOffice, callSuperAdmin]);
+
+  // Logs are large and grow daily, so they load separately and less often than the main data.
+  const refreshOfficeLogs = useCallback(async () => {
+    if (!isAuthenticated || !activeOffice) return;
+    try {
+      const data = await callSuperAdmin('getOfficeLogs', { officeId: activeOffice });
       setActivityLogs(Array.isArray(data.activityLogs) ? data.activityLogs : []);
       setRecoHistory(Array.isArray(data.recoHistory) ? data.recoHistory : []);
     } catch (err) {
-      console.error('Failed to load office data:', err);
+      console.error('Failed to load office logs:', err);
     }
   }, [isAuthenticated, activeOffice, callSuperAdmin]);
 
@@ -81,7 +91,7 @@ function App() {
   useEffect(() => {
     if (!isAuthenticated) return;
     refreshOffices();
-    const timer = setInterval(refreshOffices, 15000);
+    const timer = setInterval(refreshOffices, 60000);
     return () => clearInterval(timer);
   }, [isAuthenticated, refreshOffices]);
 
@@ -89,9 +99,17 @@ function App() {
   useEffect(() => {
     if (!isAuthenticated || !activeOffice) return;
     refreshOfficeData();
-    const timer = setInterval(refreshOfficeData, 10000);
+    const timer = setInterval(refreshOfficeData, 60000);
     return () => clearInterval(timer);
   }, [isAuthenticated, activeOffice, refreshOfficeData]);
+
+  // 3. Logs & history: load once per office, then every 5 minutes
+  useEffect(() => {
+    if (!isAuthenticated || !activeOffice) return;
+    refreshOfficeLogs();
+    const timer = setInterval(refreshOfficeLogs, 5 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [isAuthenticated, activeOffice, refreshOfficeLogs]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
