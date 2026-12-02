@@ -531,6 +531,13 @@ export const BANK_FACILITY_TYPES: BankFacilityType[] = [
     'Other Investment/Facility'
 ];
 
+// Facility types shown in each 3.4 part; 3.4.3 (26AS) has no facility table.
+export const BANK_PART_TYPES: Record<'bank_stmt' | 'bank_loans' | 'bank_26as', BankFacilityType[]> = {
+    bank_stmt: ['Bank Account', 'Fixed Deposit (FD)', 'Other Investment/Facility'],
+    bank_loans: ['Cash Credit (CC)', 'Overdraft (OD)', 'Term Loan'],
+    bank_26as: []
+};
+
 export const BANK_MATCH_STATUSES: BankMatchStatus[] = [
     'Match',
     'Not Matched',

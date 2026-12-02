@@ -13,8 +13,20 @@ import {
     canReleaseToClient,
     autoPopulateMonthlyAudit,
     createDefaultTdsSectionMatrix,
-    calculateTdsMatrixTotals
+    calculateTdsMatrixTotals,
+    BANK_FACILITY_TYPES,
+    BANK_PART_TYPES
 } from '../lib/monthlyAuditEngine';
+
+describe('3.4 Bank part routing (Suite 08)', () => {
+    it('every facility type appears in exactly one 3.4 part, so no row disappears from the screen', () => {
+        const routed = Object.values(BANK_PART_TYPES).flat();
+        for (const type of BANK_FACILITY_TYPES) {
+            expect(routed.filter(t => t === type)).toHaveLength(1);
+        }
+        expect(routed).toHaveLength(BANK_FACILITY_TYPES.length);
+    });
+});
 
 describe('Monthly Audit Engine Verification Algorithms (Suite 08)', () => {
 

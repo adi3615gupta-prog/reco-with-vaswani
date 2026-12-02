@@ -84,7 +84,11 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
         expect(content).toContain('3.1 Sales (Reco R1)');
         expect(content).toContain('3.2 Purchase (Reco 2B)');
         expect(content).toContain('3.3 TDS Working');
-        expect(content).toContain('3.4 Bank, Loans & 26AS');
+        expect(content).toContain('3.4.1 Bank Statements');
+        expect(content).toContain('3.4.2 Loan Interest & Borrowings');
+        expect(content).toContain('3.4.3 Form 26AS / AIS Reco');
+        // 26AS inputs recompute the mismatch from both entered values
+        expect(content).toContain('form26AS_MismatchAmount: Math.abs(books - portal)');
         expect(content).toContain('3.5 ROC Charges');
         expect(content).toContain('3.6 Cash 40A(3) & FA');
         expect(content).toContain('3.7 Labor Compliances');
@@ -219,7 +223,9 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
         const content = fs.readFileSync(suitePath, 'utf8');
 
         // Check Section 3.4 Title
-        expect(content).toContain('3.4 Bank Statements, Loan Interest &amp; Form 26AS / AIS Reco');
+        expect(content).toContain('3.4.1 Bank Statements');
+        expect(content).toContain('3.4.2 Loan Interest & Borrowings');
+        expect(content).toContain('3.4.3 Form 26AS / AIS Reco');
 
         // Check 4 Columns
         expect(content).toContain('1. Type');
