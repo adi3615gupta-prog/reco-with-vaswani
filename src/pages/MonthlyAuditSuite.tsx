@@ -300,7 +300,6 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
     const [currentRole, setCurrentRole] = useState<'junior' | 'senior'>('junior');
     const [activeTab, setActiveTab] = useState<'scope' | 'profitability' | 'verification' | 'observations' | 'pending'>('scope');
-    const [isNavDropdownOpen, setIsNavDropdownOpen] = useState(false);
     const [configuredFirmName, setConfiguredFirmName] = useState<string>('');
 
     const auditNavTabs = useMemo(() => [
@@ -5366,27 +5365,22 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             <span className="text-[10px] font-mono text-slate-500">(Ctrl+S)</span>
                         </button>
 
-                        {/* Zero-Merge Excel Export */}
-                        <button
-                            type="button"
-                            onClick={handleDownloadExcel}
-                            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
-                            title="Export Zero-Merge Multi-Tab Analytical Excel"
-                        >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Zero-Merge Excel</span>
-                        </button>
-
-                        {/* Professional Corporate PDF Export */}
-                        <button
-                            type="button"
-                            onClick={handleDownloadPdf}
-                            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
-                            title="Export Professional Corporate Client Audit PDF Report"
-                        >
-                            <FileText className="w-3.5 h-3.5" />
-                            <span>Executive PDF</span>
-                        </button>
+                        {/* Exports in one menu */}
+                        <details className="relative">
+                            <summary className="list-none flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 rounded-xl text-xs font-bold cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-indigo-600">
+                                <Download className="w-3.5 h-3.5" />
+                                <span>Export</span>
+                                <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                            </summary>
+                            <div className="absolute right-0 top-full mt-2 w-60 bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 z-50 flex flex-col gap-1">
+                                <button type="button" onClick={handleDownloadExcel} className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-600">
+                                    Working paper (Excel, multi-tab)
+                                </button>
+                                <button type="button" onClick={handleDownloadPdf} className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-600">
+                                    Client report (PDF)
+                                </button>
+                            </div>
+                        </details>
                     </div>
                 </div>
 
@@ -5654,76 +5648,6 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             </button>)}
                         </div>
 
-                        {/* Audit Verification Sections Dropdown Menu (Beside Junior Article / Senior CA Partner) */}
-                        <div className="relative">
-                            <button
-                                type="button"
-                                onClick={() => setIsNavDropdownOpen(prev => !prev)}
-                                className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 hover:border-indigo-300 text-slate-800 font-bold text-xs shadow-2xs transition cursor-pointer group"
-                                title="Select Audit Section"
-                            >
-                                {(() => {
-                                    const currentTab = auditNavTabs.find(t => t.id === activeTab) || auditNavTabs[0];
-                                    const TabIcon = currentTab.icon;
-                                    return (
-                                        <>
-                                            <TabIcon className={`w-4 h-4 ${currentTab.color}`} />
-                                            <span className="text-slate-900">{currentTab.label}</span>
-                                            {currentTab.count !== undefined && (
-                                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${currentTab.countColor}`}>
-                                                    {currentTab.count}
-                                                </span>
-                                            )}
-                                            <ChevronDown className={`w-3.5 h-3.5 text-slate-500 group-hover:text-slate-600 transition-transform duration-200 ${isNavDropdownOpen ? 'rotate-180' : ''}`} />
-                                        </>
-                                    );
-                                })()}
-                            </button>
-
-                            {isNavDropdownOpen && (
-                                <>
-                                    <div className="fixed inset-0 z-40" onClick={() => setIsNavDropdownOpen(false)} />
-                                    <div className="absolute right-0 top-full mt-2 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 z-50 animate-pop-in ring-1 ring-slate-200">
-                                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-1.5 border-b border-slate-100 flex items-center justify-between">
-                                            <span>Audit Sections &amp; Workings</span>
-                                            <span className="text-[9px] font-mono font-normal text-slate-500">5 Sections</span>
-                                        </div>
-                                        <div className="py-1 flex flex-col gap-0.5">
-                                            {auditNavTabs.map(tab => {
-                                                const Icon = tab.icon;
-                                                const isSelected = activeTab === tab.id;
-                                                return (
-                                                    <button
-                                                        key={tab.id}
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setActiveTab(tab.id as any);
-                                                            setIsNavDropdownOpen(false);
-                                                        }}
-                                                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer text-left ${
-                                                            isSelected
-                                                                ? 'bg-indigo-50 text-indigo-900 font-bold border border-indigo-200/80 shadow-2xs'
-                                                                : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50'
-                                                        }`}
-                                                    >
-                                                        <div className="flex items-center gap-2.5 truncate">
-                                                            <Icon className={`w-4 h-4 shrink-0 ${tab.color}`} />
-                                                            <span className="truncate">{tab.label}</span>
-                                                        </div>
-                                                        {tab.count !== undefined && (
-                                                            <span className={`ml-2 px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold shrink-0 ${tab.countColor}`}>
-                                                                {tab.count}
-                                                            </span>
-                                                        )}
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-                                </>
-                            )}
-                        </div>
-
                         {/* Junior Actions */}
                         {currentRole === 'junior' && (
                             <div className="flex items-center gap-2 flex-wrap">
@@ -5969,6 +5893,36 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     </div>
                 )}
             </header>
+
+            {/* Section steps: always visible, so the user always sees where they are */}
+            <nav aria-label="Audit sections" className="max-w-[1520px] mx-auto px-4 sm:px-6 mt-2">
+                <ol className="flex gap-2 overflow-x-auto pb-1">
+                    {auditNavTabs.map((tab, i) => {
+                        const isActive = activeTab === tab.id;
+                        const name = tab.label.replace(/^\d+\.\s*/, '');
+                        return (
+                            <li key={tab.id} className="shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab(tab.id as any)}
+                                    aria-current={isActive ? 'step' : undefined}
+                                    className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-600 ${
+                                        isActive ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300 hover:bg-indigo-50'
+                                    }`}
+                                >
+                                    <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${isActive ? 'bg-white text-indigo-700' : 'bg-slate-100 text-slate-600'}`}>
+                                        {i + 1}
+                                    </span>
+                                    <span className="whitespace-nowrap">{name}</span>
+                                    {tab.count !== undefined && (
+                                        <span className={`px-1.5 rounded-full text-[10px] font-mono font-bold ${isActive ? 'bg-white/20 text-white' : tab.countColor}`}>{tab.count}</span>
+                                    )}
+                                </button>
+                            </li>
+                        );
+                    })}
+                </ol>
+            </nav>
 
             {/* ─── STANDALONE MAIN WORKSPACE CANVAS ─────────────────────────────── */}
             <main className="max-w-[1520px] mx-auto px-4 sm:px-6 mt-4 space-y-5">

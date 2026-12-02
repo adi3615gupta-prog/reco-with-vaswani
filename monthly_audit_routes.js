@@ -231,8 +231,13 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
         const gate = new Promise((r) => { release = r; });
         const previous = writeChain;
         writeChain = previous.then(() => gate);
-        res.on('finish', release);
-        res.on('close', release);
+        // A client that disconnects does not release the lock: the handler still runs to its commit.
+        // The lock is released when the handler ends the response (res.end is called even on a closed socket).
+        let done = false;
+        const doneOnce = () => { if (!done) { done = true; release(); } };
+        const originalEnd = res.end;
+        res.end = function (...args) { doneOnce(); return originalEnd.apply(this, args); };
+        setTimeout(doneOnce, 5 * 60 * 1000).unref();
         previous.then(() => next());
     };
     app.use('/api/monthly-audits', auth);
@@ -651,6 +656,19 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
     const dbRun = (sql, params = []) => new Promise((resolve, reject) => {
         db.run(sql, params, function (err) { if (err) reject(err); else resolve(this); });
     });
+    const dbGet = (sql, params = []) => new Promise((resolve, reject) => {
+        db.get(sql, params, (err, row) => (err ? reject(err) : resolve(row)));
+    });
+    // A row id is chosen by the client, so it must not point at a row that belongs to another audit
+    const ownedByOtherAudit = (table, rowId, auditId) => {
+        return dbGet(`SELECT audit_id FROM ${table} WHERE id = ?`, [rowId]).then((row) => {
+            if (row && row.audit_id !== auditId) {
+                const e = new Error(`Row ${rowId} belongs to another audit`);
+                e.statusCode = 409;
+                throw e;
+            }
+        });
+    };
     // Runs work inside one transaction: everything commits together, or nothing does
     const txn = async (work) => {
         await dbRun('BEGIN IMMEDIATE');
@@ -693,6 +711,7 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
             const amountInvolved = item.amount_involved ?? item.amountInvolved ?? 0;
             const sampleChecked = item.sample_checked ?? item.sampleChecked ?? '';
             const itemId = item.id || `${auditId}_${sectionKey}_${itemKey}`;
+            await ownedByOtherAudit('audit_checklists', itemId, auditId);
             await dbRun(`
                 INSERT INTO audit_checklists (
                     id, audit_id, section_key, item_key, item_title, status,
@@ -718,6 +737,7 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
         }
         for (const s of samples) {
             const sampleId = s.id || `samp_${auditId}_${s.register_key || s.registerKey}_${s.voucher_number || s.voucherNumber || Math.random().toString(36).substring(2, 7)}`;
+            await ownedByOtherAudit('audit_voucher_samples', sampleId, auditId);
             await dbRun(`
                 INSERT INTO audit_voucher_samples (
                     id, audit_id, register_key, voucher_id, voucher_type, voucher_number,
@@ -792,7 +812,10 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
     app.post('/api/monthly-audits/:id/save-working-paper', (req, res) => {
         const body = req.body || {};
         const header = { ...(body.header || {}) };
-        if (!header.id) header.id = req.params.id;
+        if (header.id && String(header.id) !== String(req.params.id)) {
+            return res.status(400).json({ success: false, error: 'The audit id in the URL and in the body must match' });
+        }
+        header.id = req.params.id;
         signOffAllowed(req, header)
             .then((ok) => {
                 if (!ok) return res.status(403).json({ success: false, error: 'Only a Senior CA Partner can change the sign-off status' });
@@ -804,7 +827,7 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
                     return auditId;
                 }).then((auditId) => res.json({ success: true, id: auditId, message: 'Working paper saved' }));
             })
-            .catch((err) => { if (!res.headersSent) res.status(500).json({ success: false, error: err.message }); });
+            .catch((err) => { if (!res.headersSent) res.status(err.statusCode || 500).json({ success: false, error: err.message }); });
     });
 
     const writeHeader = (b) => {
@@ -1078,7 +1101,7 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
         if (!Array.isArray(items)) return res.status(400).json({ success: false, error: 'items must be an array' });
         txn(() => writeChecklists(req.params.id, items))
             .then((count) => res.json({ success: true, count, message: 'Checklists updated successfully' }))
-            .catch((err) => res.status(500).json({ success: false, error: err.message }));
+            .catch((err) => res.status(err.statusCode || 500).json({ success: false, error: err.message }));
     });
 
     // ─── 8. UPSERT SINGLE OBSERVATION ──────────────────────────────────────
@@ -1177,7 +1200,7 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
         if (!Array.isArray(samples)) return res.status(400).json({ success: false, error: 'samples must be an array' });
         txn(() => writeSamples(req.params.id, samples, { registerKey, replaceAll }))
             .then((count) => res.json({ success: true, count, message: 'Voucher samples saved successfully' }))
-            .catch((err) => res.status(500).json({ success: false, error: err.message }));
+            .catch((err) => res.status(err.statusCode || 500).json({ success: false, error: err.message }));
     });
 
     // ─── 9.3 UPDATE SINGLE VOUCHER SAMPLE STATUS & REMARKS ─────────────────

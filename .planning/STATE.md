@@ -3,7 +3,7 @@ gsd_state_version: "1.0"
 milestone: v2.9
 milestone_name: "Architectural Decoupling, Inter-Module Isolation & Scoped Tally Session Management"
 status: "Milestone v2.9 SHIPPED (2026-11-15): Phase 40 and Phase 41 complete, milestone closed. Next: define v2.10 via /gsd-new-milestone"
-last_updated: "2026-11-15T03:20:00+05:30"
+last_updated: "2026-12-03T12:00:00+05:30"
 last_activity: 2026-11-15
 last_activity_desc: "Completed /gsd-ui-review and resolved all 3 priority fixes on Phase 41 (Gstr2bDirectEntryTab.tsx): Added sticky table headers (sticky top-0 z-10) with 640px scroll container, responsive mobile selector stacking grid, and touch-friendly mobile pagination layout. Re-captured Playwright screenshots (desktop, mobile, tablet). 41-UI-REVIEW.md updated to 24/24. 0 TS errors, clean Vite production build."
 progress:
@@ -63,3 +63,4 @@ Last activity: 2026-11-15 — Executed all 3 plans and passed ponytail quality r
 | 20261129-stuck-loading-toast | 2026-11-29 | complete (browser: real Tally sync via test relay) | "Processing FIFO calculations..." stayed after Debtors & creditors sync. Sync now uses one toast id (each step updates it, ends as success/error); same fix for Creditor Finalisation, Reco Drive upload, TDS save. |
 | 20261129-stuck-loading-toast-desktop | 2026-11-29 | complete (typecheck + desktop build) | Same one-toast-id fix applied to the desktop software (root src): Debtors & creditors sync, Creditor Finalisation, Reco Drive upload, TDS save. Not run in the desktop app. |
 | 20261129-audit-modules-independent | 2026-11-29 | complete (typecheck + web build; user tests in browser) | Website Statutory Audit: switching sub-module clears Tally connection and fetched data, so each module (Debtors, Cash, SA 520, SA 530, Direct expenses, Forensic, Fixed assets) connects and fetches on its own. All already had Connect + Fetch buttons. Desktop not changed. |
+| 20261203-monthly-audit-hardening | 2026-12-03 | tests green (monthly backend, queue, transaction, ownership, sign-off, TDS, sales reco); tsc: no new errors; visual check not done | Monthly Audit: 3.1 loads the saved sales reco; 3.3 TDS: blank template, 192 out of Sec 40(a)(ia), rate and threshold warnings, loads saved TDS reco; server-side senior-only sign-off and reviewer from token; one transactional working-paper save; per-module write queue; no cross-audit row overwrite; cloud approval retry; step navigation in header (phase 1). Pushed: d2c3070, 3045dfd, 2f26921. Uncommitted: review fixes, ownership tests, phase 1 UI. |
