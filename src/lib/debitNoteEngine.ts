@@ -1,3 +1,4 @@
+import { writeWorkbook } from '@/lib/workbookSink';
 import * as XLSX from 'xlsx';
 import { normalizePartyName, type MatchStatus, type ReconciliationResult } from './reconciliation.ts';
 
@@ -1174,5 +1175,5 @@ export function exportDebitNoteReconciliation(
     // Ignore in pure browser sandbox
   }
 
-  XLSX.writeFile(wb, filename);
+  writeWorkbook(wb, filename);
 }

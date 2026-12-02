@@ -1,3 +1,4 @@
+import { writeWorkbook } from '@/lib/workbookSink';
 import XLSXStyle from 'xlsx-js-style';
 const XLSX: any = (XLSXStyle as any).default || XLSXStyle;
 import type { MonthlyComparisonRow, DebitNoteRecord } from '../types';
@@ -485,7 +486,7 @@ export function exportMonthlyDiffSheets(
 
   removeAllMergesFromWorkbook(wb);
   try {
-    XLSX.writeFile(wb, filename);
+    writeWorkbook(wb, filename);
   } catch (error) {
     console.error('XLSX.writeFile error:', error);
     throw error;

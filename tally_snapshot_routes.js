@@ -3,7 +3,7 @@ import path from 'path';
 
 /**
  * Tally snapshots: saves fetched voucher Excel files into the reco history folder.
- * Layout: <reco history root>/<Company name>/<YYYY-MM-DD_HH-mm>/<Type>.xlsx
+ * Layout: <reco history folder>/Books Data/<Company name>/<YYYY-MM-DD_HH-mm>/<Type>.xlsx
  * Golden rule: never overwrite or delete. A repeated minute gets a _2, _3 suffix.
  */
 
@@ -36,8 +36,14 @@ export function uniqueFolder(companyDir, stamp) {
   return candidate;
 }
 
-/** Reco history root: the Settings value if set, otherwise <userData>/reco_history. */
-export function resolveRecoHistoryRoot(db, defaultUserDataPath) {
+/** Tally Books data always lives in its own subfolder of the reco history folder. */
+export const BOOKS_FOLDER = 'Books Data';
+
+/**
+ * Books Data root: <reco history folder>/Books Data.
+ * The reco history folder is the Settings value if set, otherwise <userData>/reco_history.
+ */
+export function resolveRecoHistory(db, defaultUserDataPath) {
   const fallback = path.resolve(defaultUserDataPath, 'reco_history');
   return new Promise((resolve) => {
     db.get("SELECT value FROM app_config WHERE key = 'reco_history_path'", [], (err, row) => {
@@ -46,6 +52,15 @@ export function resolveRecoHistoryRoot(db, defaultUserDataPath) {
     });
   });
 }
+
+export async function resolveRecoHistoryRoot(db, defaultUserDataPath) {
+  return path.join(await resolveRecoHistory(db, defaultUserDataPath), BOOKS_FOLDER);
+}
+
+/** Reco run data (run JSON + Excel reports) lives in its own folder. */
+export const RECO_DATA_FOLDER = 'Reco Data';
+export const resolveRecoDataRoot = async (db, defaultUserDataPath) =>
+  path.join(await resolveRecoHistory(db, defaultUserDataPath), RECO_DATA_FOLDER);
 
 export function setupTallySnapshotRoutes(app, db, defaultUserDataPath = '.', authenticateToken = null) {
   const guard = authenticateToken ? [authenticateToken] : [];
@@ -140,6 +155,44 @@ export function setupTallySnapshotReadRoutes(app, db, defaultUserDataPath = '.',
       return res.json({ success: true, name, base64: fs.readFileSync(target).toString('base64') });
     } catch (err) {
       return fail(res, 500, err?.message || 'Could not read file');
+    }
+  });
+}
+
+const RECO_FILE_RE = /^[A-Za-z0-9 _&().-]{1,100}\.(xlsx|json)$/;
+
+/** Saves reco run data: <reco history>/Reco Data/<Client>/<YYYY-MM-DD_HH-mm>/ (JSON + Excel). Never overwrites. */
+export function setupRecoDataRoutes(app, db, defaultUserDataPath = '.', authenticateToken = null) {
+  const guard = authenticateToken ? [authenticateToken] : [];
+
+  app.post('/api/reco-data/save', ...guard, async (req, res) => {
+    try {
+      const { company, stamp, files } = req.body || {};
+      const clientFolder = sanitizeCompanyName(company);
+      if (!clientFolder) return res.status(400).json({ success: false, error: 'Client name is missing' });
+      if (!isValidStamp(stamp)) return res.status(400).json({ success: false, error: 'Invalid date-time stamp' });
+      if (!Array.isArray(files) || files.length === 0 || files.length > MAX_FILES) {
+        return res.status(400).json({ success: false, error: `Send 1 to ${MAX_FILES} files` });
+      }
+      for (const f of files) {
+        const name = String(f?.name ?? '');
+        if (!RECO_FILE_RE.test(name) || name.includes('..') || typeof f?.base64 !== 'string') {
+          return res.status(400).json({ success: false, error: `Invalid file: ${name || '(no name)'}` });
+        }
+      }
+
+      const root = await resolveRecoDataRoot(db, defaultUserDataPath);
+      const folder = uniqueFolder(path.join(root, clientFolder), stamp);
+      fs.mkdirSync(folder, { recursive: true });
+      const written = [];
+      for (const f of files) {
+        const name = path.basename(f.name);
+        fs.writeFileSync(path.join(folder, name), Buffer.from(f.base64, 'base64'), { flag: 'wx' });
+        written.push(name);
+      }
+      return res.json({ success: true, folder, files: written });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err?.message || 'Save failed' });
     }
   });
 }

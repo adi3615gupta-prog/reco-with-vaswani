@@ -1,3 +1,4 @@
+import { writeWorkbook } from '@/lib/workbookSink';
 import * as XLSX from 'xlsx-js-style';
 import type { MonthlyComparisonRow, DebitNoteRecord } from '../types';
 import { STATUS_STYLES, DEFAULT_STYLE, autoFitCols, ACC_FMT } from '../styles/palette';
@@ -417,7 +418,7 @@ export function exportMonthlyComparison(
     CreatedDate: new Date()
   };
   try {
-    XLSX.writeFile(wb, filename);
+    writeWorkbook(wb, filename);
   } catch (error) {
     console.error('XLSX.writeFile error:', error);
     throw error;

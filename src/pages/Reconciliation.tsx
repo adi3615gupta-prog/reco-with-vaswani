@@ -1,3 +1,5 @@
+import { captureWorkbooks, textToBase64 } from '../lib/workbookSink';
+import { makeSnapshotStamp } from '../lib/tallySnapshot';
 import React from 'react';
 import {
   ArrowRight, ArrowLeft, FileSpreadsheet, CheckCircle2, ShieldCheck, Plus,
@@ -191,6 +193,42 @@ export default function Reconciliation(props: any) {
         });
       } catch (localErr) {
         console.warn('Local snapshot fallback skipped:', localErr);
+      }
+
+      // 3. Reco Data folder: run JSON + Excel reports, one folder per client and save time.
+      try {
+        const reports = await captureWorkbooks(async () => {
+          handleExportMonthly();
+          handleExportMonthlyDiff();
+          handleExportParty();
+          if (parsedDebitNotes && (parsedDebitNotes.pr?.length || parsedDebitNotes.twoB?.length)) handleExportDebitNotes();
+        });
+        const runJson = JSON.stringify({
+          version: '1.0',
+          timestamp: new Date().toISOString(),
+          companyName: companyName || 'Company',
+          financialYear: `FY ${fy}`,
+          mode: mode || 'input',
+          moduleType: 'gst-reco',
+          moduleName: 'GST 2B Reco',
+          results,
+          debitNotes: parsedDebitNotes,
+          summary,
+        }, null, 2);
+        const recoFiles = [
+          { name: 'Reco_Run.json', base64: textToBase64(runJson) },
+          ...reports,
+        ];
+        const recoRes = await safeApiFetch('/api/reco-data/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ company: companyName || 'Company', stamp: makeSnapshotStamp(new Date()), files: recoFiles }),
+        });
+        const recoData = await recoRes.json();
+        if (!recoRes.ok || !recoData.success) throw new Error(recoData.error || 'Reco Data save failed');
+        toast.success(`Reco Data saved: ${recoData.files.length} files`, { description: recoData.folder });
+      } catch (recoErr: any) {
+        toast.warning('Reco Data folder not saved', { description: recoErr?.message || String(recoErr) });
       }
 
       if (data.success) {
