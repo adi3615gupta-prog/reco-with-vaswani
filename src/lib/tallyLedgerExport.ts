@@ -18,6 +18,93 @@ export interface LedgerExportOptions {
   entries: LedgerVoucherEntry[];
   balances: Map<string, LedgerBalanceSummary>;
   isFilteredBySearchOrType?: boolean;
+  /** standard = one row per ledger entry. columnar = one row per voucher, Dr/Cr columns per ledger. */
+  layout?: LedgerExportLayout;
+}
+
+export type LedgerExportLayout = 'standard' | 'columnar';
+
+export interface ColumnarVoucherTable {
+  headers: string[];
+  rows: (string | number)[][];
+  totalRow: (string | number)[];
+  numericCols: number[];
+}
+
+/**
+ * Tally F8 "Columnar" view: one row per voucher. The counterparty goes under Particulars,
+ * Gross Total is its amount, and every other ledger in the voucher gets its own column.
+ * Amounts are signed (Dr positive, Cr negative) and shown as "Dr" / "Cr" in Excel.
+ */
+export function buildColumnarVoucherTable(entries: LedgerVoucherEntry[], ledgerList: string[]): ColumnarVoucherTable {
+  const norm = (name: string) => name.replace(/\s+/g, ' ').trim().toUpperCase();
+
+  type Voucher = {
+    date: string;
+    voucherNumber: string;
+    voucherType: string;
+    party: string;
+    narration: string;
+    amounts: Map<string, { name: string; signed: number }>;
+  };
+  const vouchers = new Map<string, Voucher>();
+  for (const e of entries) {
+    const key = [e.date, e.voucherType, e.voucherNumber].join('|');
+    let v = vouchers.get(key);
+    if (!v) {
+      v = { date: e.date, voucherNumber: e.voucherNumber, voucherType: e.voucherType, party: '', narration: '', amounts: new Map() };
+      vouchers.set(key, v);
+    }
+    if (!v.party && e.partyName) v.party = e.partyName;
+    if (!v.narration && e.narration) v.narration = e.narration;
+    if (e.voucherLedgers) {
+      // Full ledger list of the voucher (fetched from Tally), so other ledgers appear as columns too.
+      for (const vl of e.voucherLedgers) v.amounts.set(norm(vl.ledgerName), { name: vl.ledgerName, signed: vl.signedAmount });
+    } else {
+      const k = norm(e.ledgerName);
+      const prev = v.amounts.get(k)?.signed ?? 0;
+      v.amounts.set(k, { name: e.ledgerName, signed: prev + (e.debit || 0) - (e.credit || 0) });
+    }
+  }
+  const list = [...vouchers.values()];
+
+  // Display names. Selected ledgers come first, then any other ledger seen in a voucher.
+  const displayName = new Map<string, string>();
+  for (const ln of ledgerList) if (!displayName.has(norm(ln))) displayName.set(norm(ln), ln);
+  for (const v of list) for (const [k, a] of v.amounts) if (!displayName.has(k)) displayName.set(k, a.name);
+
+  // A ledger becomes a column only if it is a non-counterparty in at least one voucher.
+  const asLedgerColumn = new Set<string>();
+  for (const v of list) for (const k of v.amounts.keys()) if (k !== norm(v.party)) asLedgerColumn.add(k);
+  const columns = [...displayName.keys()].filter(k => asLedgerColumn.has(k));
+
+  const headers = [
+    'Date',
+    'Particulars',
+    'Voucher Type',
+    'Voucher No.',
+    'Gross Total',
+    ...columns.map(k => displayName.get(k) ?? k),
+    'Narration',
+  ];
+
+  const sums: number[] = Array(columns.length + 1).fill(0);
+  const rows = list.map(v => {
+    const party = norm(v.party);
+    const partyAmount = v.amounts.get(party)?.signed;
+    // Gross Total is the counterparty's side. Without one, use the total of the debit side.
+    const gross = partyAmount ?? [...v.amounts.values()].reduce((s, a) => (a.signed > 0 ? s + a.signed : s), 0);
+    const cells: (number | undefined)[] = columns.map(k => (k === party ? undefined : v.amounts.get(k)?.signed));
+    const values: (number | undefined)[] = [gross, ...cells];
+    values.forEach((val, i) => {
+      if (val !== undefined) sums[i] += val;
+    });
+    return [v.date, v.party, v.voucherType, v.voucherNumber, ...values.map(x => x ?? ''), v.narration];
+  });
+
+  const totalRow = ['', '', '', 'Grand Total', ...sums, ''];
+  const numericCols = Array.from({ length: columns.length + 1 }, (_, j) => 4 + j);
+  return { headers, rows, totalRow, numericCols };
 }
 
 export function formatSignedBalanceText(amount: number): string {
@@ -66,6 +153,7 @@ export function buildLedgerImportWorkbook(options: LedgerExportOptions): XLSX.Wo
     entries,
     balances,
     isFilteredBySearchOrType = false,
+    layout = 'standard',
   } = options;
 
   const wb = XLSX.utils.book_new();
@@ -313,7 +401,46 @@ export function buildLedgerImportWorkbook(options: LedgerExportOptions): XLSX.Wo
     { wch: 40 }, // Narration
   ];
 
-  XLSX.utils.book_append_sheet(wb, ws, makeUniqueSheetName('Ledger Vouchers', usedSheetNames));
+  if (layout === 'columnar') {
+    const table = buildColumnarVoucherTable(entries, ledgerList);
+    const cws = XLSX.utils.aoa_to_sheet([
+      [`Ledger Voucher Import (Columnar) — ${companyName || 'Tally Company'}`],
+      [`Period: ${fromDate} to ${toDate} | Ledgers: ${ledgerList.join(', ')}`],
+      [],
+      table.headers,
+      ...table.rows,
+      table.totalRow,
+    ]);
+    if (cws['A1']) cws['A1'].s = { font: { bold: true, sz: 14, color: { rgb: '1E3A5F' } } };
+    if (cws['A2']) cws['A2'].s = { font: { sz: 10, color: { rgb: '666666' } } };
+    table.headers.forEach((_, ci) => {
+      const cellRef = XLSX.utils.encode_cell({ r: 3, c: ci });
+      if (cws[cellRef]) cws[cellRef].s = headerStyle;
+    });
+    table.rows.forEach((_, ri) => {
+      applyRowStyle(cws, 4 + ri, table.headers.length, table.numericCols, 'normal');
+    });
+    applyRowStyle(cws, 4 + table.rows.length, table.headers.length, table.numericCols, 'total');
+    // Amounts read like Tally: 1,234.00 Dr / 1,234.00 Cr, and zero shows blank.
+    const drCrFormat = '#,##0.00 "Dr";#,##0.00 "Cr";""';
+    for (let r = 4; r <= 4 + table.rows.length; r++) {
+      for (const c of table.numericCols) {
+        const ref = XLSX.utils.encode_cell({ r, c });
+        if (cws[ref]) cws[ref].z = drCrFormat;
+      }
+    }
+    cws['!cols'] = table.headers.map((_, ci) => {
+      if (ci === 0) return { wch: 12 };
+      if (ci === 1) return { wch: 32 };
+      if (ci === 2) return { wch: 18 };
+      if (ci === 3) return { wch: 16 };
+      if (ci === table.headers.length - 1) return { wch: 40 };
+      return { wch: 16 };
+    });
+    XLSX.utils.book_append_sheet(wb, cws, makeUniqueSheetName('Columnar Vouchers', usedSheetNames));
+  } else {
+    XLSX.utils.book_append_sheet(wb, ws, makeUniqueSheetName('Ledger Vouchers', usedSheetNames));
+  }
 
   // ─── Sheet 2: Balances Summary ─────────────────────────────
   if (ledgerList.length > 0 && !isFilteredBySearchOrType) {

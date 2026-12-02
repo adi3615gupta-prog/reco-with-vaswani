@@ -3509,6 +3509,8 @@ export interface LedgerVoucherEntry {
   credit: number;
   narration: string;
   ledgerName: string;
+  /** Every ledger line of the voucher (not just the selected ones). Dr positive, Cr negative. Used by the columnar export. */
+  voucherLedgers?: { ledgerName: string; signedAmount: number }[];
 }
 
 /** Fetch all vouchers/transactions for specified ledger names */
@@ -3636,6 +3638,10 @@ export async function fetchLedgerVouchers(
               credit: !ve.isDebit ? Math.abs(ve.rawAmt) : 0,
               narration,
               ledgerName: ve.ledgerName,
+              voucherLedgers: voucherEntries.map(x => ({
+                ledgerName: x.ledgerName,
+                signedAmount: x.isDebit ? Math.abs(x.rawAmt) : -Math.abs(x.rawAmt),
+              })),
             });
           }
         }

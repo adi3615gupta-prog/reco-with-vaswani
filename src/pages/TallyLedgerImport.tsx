@@ -38,6 +38,7 @@ import {
   buildLedgerImportWorkbook,
   formatSignedBalanceText,
   lookupLedgerBalance,
+  type LedgerExportLayout,
 } from '@/lib/tallyLedgerExport';
 
 // ─── Types ───────────────────────────────────────────────────
@@ -87,6 +88,8 @@ export default function TallyLedgerImport({ onBack }: TallyLedgerImportProps) {
   const [tableSearch, setTableSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('');
   const [ledgerFilter, setLedgerFilter] = useState<string>('');
+  // Excel layout: standard (one row per entry) or columnar (one row per voucher, Dr/Cr per ledger).
+  const [exportLayout, setExportLayout] = useState<LedgerExportLayout>('standard');
 
   const config: TallyConnectionConfig = { host: 'localhost', port: tallyPort };
 
@@ -372,12 +375,27 @@ export default function TallyLedgerImport({ onBack }: TallyLedgerImportProps) {
       entries: processedEntries,
       balances: ledgerBalances,
       isFilteredBySearchOrType: Boolean(tableSearch || typeFilter),
+      layout: exportLayout,
     });
 
-    const fileName = `Ledger_Import_${companyInfo?.name?.replace(/[^A-Za-z0-9]/g, '_') || 'Tally'}_${fromDate}_to_${toDate}.xlsx`;
+    const fileName = `Ledger_Import_${exportLayout === 'columnar' ? 'Columnar_' : ''}${companyInfo?.name?.replace(/[^A-Za-z0-9]/g, '_') || 'Tally'}_${fromDate}_to_${toDate}.xlsx`;
     XLSX.writeFile(wb, fileName);
     toast.success('Excel exported successfully', { description: fileName });
-  }, [processedEntries, ledgerBalances, companyInfo, fromDate, toDate, activeLedgerNames, tableSearch, typeFilter]);
+  }, [processedEntries, ledgerBalances, companyInfo, fromDate, toDate, activeLedgerNames, tableSearch, typeFilter, exportLayout]);
+
+  const layoutPicker = (
+    <label className="flex items-center gap-2 text-sm text-slate-700">
+      <span className="font-semibold whitespace-nowrap">Excel layout</span>
+      <select
+        value={exportLayout}
+        onChange={e => setExportLayout(e.target.value as LedgerExportLayout)}
+        className="px-3 py-1.5 rounded-lg bg-slate-50/80 border border-slate-200 text-slate-900 text-sm focus:border-teal-500/50 focus:outline-none"
+      >
+        <option value="standard">Standard (row per entry)</option>
+        <option value="columnar">Columnar (Tally F8 view)</option>
+      </select>
+    </label>
+  );
 
   // ─── Format helpers ──────────────────────────────────────
 
@@ -890,6 +908,7 @@ export default function TallyLedgerImport({ onBack }: TallyLedgerImportProps) {
             >
               <Download className="w-4 h-4" /> Export Excel
             </button>
+            {layoutPicker}
           </div>
 
           {/* Data table */}
@@ -1107,6 +1126,7 @@ export default function TallyLedgerImport({ onBack }: TallyLedgerImportProps) {
               <ArrowLeft className="w-4 h-4" /> Change Ledgers
             </button>
             <div className="flex items-center gap-3">
+              {layoutPicker}
               <button
                 onClick={handleExport}
                 className="px-6 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-slate-900 text-sm font-bold flex items-center gap-2 transition-all"
