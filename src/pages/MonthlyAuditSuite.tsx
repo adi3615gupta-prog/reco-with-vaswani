@@ -699,8 +699,9 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 reviewedBy: seniorName,
                 seniorReviewNotes: notes
             });
-            const timeoutPromise = new Promise(resolve => setTimeout(() => resolve({ success: true, timeout: true }), 3500));
-            await Promise.race([firebasePromise, timeoutPromise]).catch(() => {});
+            const cloudState = await waitForCloud(firebasePromise);
+            await setCloudSyncState(auditId, cloudState !== 'synced');
+            if (cloudState !== 'synced') toast.warning('Signed off on this PC. Cloud sync is not confirmed yet; it will be retried.');
 
             // 3. Update header state and switch to this audit
             setSelectedClientGstin(targetGstin);
@@ -3178,6 +3179,13 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     }, [isTallyModalOpen, isAddClientModalOpen, resolveModalOpen, releaseModalOpen, seniorQueueModalOpen, revisionModalOpen, submitReviewModalOpen]);
 
 
+    // Cloud approval counts as synced only when Firebase confirms; a timeout or an error is "pending", never success
+    const waitForCloud = async (p: Promise<{ success: boolean }>): Promise<'synced' | 'pending'> => {
+        const timer = new Promise<'pending'>(resolve => setTimeout(() => resolve('pending'), 3500));
+        const done = p.then(r => (r?.success ? 'synced' as const : 'pending' as const)).catch(() => 'pending' as const);
+        return Promise.race([done, timer]);
+    };
+
     // A failed request must stop the flow and show why, instead of reporting success
     const requireOk = async (res: Response, label: string): Promise<Response> => {
         if (res.ok) return res;
@@ -3197,6 +3205,51 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         const partner = isRealName(auditHeader.reviewedBy) ? auditHeader.reviewedBy! : (isRealName(auditHeader.auditorName) ? auditHeader.auditorName! : 'Engagement Partner');
         return { clientName, gstin, partner };
     };
+
+    // Records on the server whether an approval still needs its cloud copy confirmed
+    const setCloudSyncState = async (auditId: string, pending: boolean) => {
+        try {
+            await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditId)}/cloud-sync-state`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pending })
+            }), 'Cloud sync state');
+        } catch (err) {
+            toast.error('Could not record the cloud sync state', { description: String(err) });
+        }
+    };
+
+    // Approvals whose cloud copy is not confirmed yet are retried when the suite opens and every 60 seconds
+    const retryCloudApprovals = useCallback(async () => {
+        if (!selectedClientGstin || !selectedFy) return;
+        try {
+            const res = await safeApiFetch(`/api/monthly-audits/cloud-sync-pending?client_gstin=${encodeURIComponent(selectedClientGstin)}&fy=${encodeURIComponent(selectedFy)}`);
+            if (!res.ok) return;
+            const data = await res.json();
+            for (const item of (Array.isArray(data?.pending) ? data.pending : [])) {
+                const state = await waitForCloud(approveAuditInFirebase({
+                    clientGstin: selectedClientGstin,
+                    fy: item.fy,
+                    month: item.month,
+                    reviewedBy: item.reviewed_by || '',
+                    seniorReviewNotes: item.senior_review_notes || undefined
+                }));
+                if (state === 'synced') {
+                    await setCloudSyncState(item.id, false);
+                    toast.success(`Cloud copy confirmed for ${item.month} ${item.fy}`);
+                }
+            }
+        } catch (err) {
+            // Offline or server not reachable: the next tick tries again
+            console.warn('[MonthlyAudit] cloud retry skipped:', err);
+        }
+    }, [selectedClientGstin, selectedFy]);
+
+    useEffect(() => {
+        retryCloudApprovals();
+        const timer = setInterval(retryCloudApprovals, 60000);
+        return () => clearInterval(timer);
+    }, [retryCloudApprovals]);
 
     const handleSaveAudit = async (showNotification = true, statusOverride?: AuditWorkflowStatus) => {
         setIsSaving(true);
@@ -3270,66 +3323,44 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 }
             };
 
-            await requireOk(await safeApiFetch('/api/monthly-audits', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(headerPayload)
-            }), 'Working paper save');
-
-            if (checklists.length > 0) {
-                const normalizedChecklists = checklists.map(c => ({
-                    id: c.id,
-                    section_key: c.sectionKey,
-                    sectionKey: c.sectionKey,
-                    item_key: c.itemKey,
-                    itemKey: c.itemKey,
-                    item_title: c.itemTitle,
-                    itemTitle: c.itemTitle,
-                    status: c.status,
-                    sample_checked: c.sampleChecked,
-                    sampleChecked: c.sampleChecked,
-                    remarks: c.remarks || '',
-                    amount_involved: c.amountInvolved || 0,
-                    amountInvolved: c.amountInvolved || 0
-                }));
-                await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/checklists/batch`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ items: normalizedChecklists })
-                }), 'Checklist save');
-            }
-
-            if (voucherSamples.length > 0) {
-                await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/samples/batch`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        samples: voucherSamples.map(s => ({
-                            id: s.id,
-                            register_key: s.registerKey,
-                            registerKey: s.registerKey,
-                            voucher_id: s.voucherId,
-                            voucher_type: s.voucherType,
-                            voucher_number: s.voucherNumber,
-                            date: s.date,
-                            party_name: s.partyName,
-                            amount: s.amount,
-                            sampling_rule: s.samplingRule,
-                            stratum: s.stratum,
-                            status: s.status,
-                            auditor_remarks: s.auditorRemarks,
-                            supporting_doc_ref: s.supportingDocRef,
-                            verified_by: s.verifiedBy,
-                            verified_at: s.verifiedAt
-                        }))
-                    })
-                }), 'Voucher samples save');
-            }
-
-            await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/save-verification-data`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
+            // One request for the whole working paper: header, checklists, samples and verification commit together or not at all
+            const normalizedChecklists = checklists.map(c => ({
+                id: c.id,
+                section_key: c.sectionKey,
+                sectionKey: c.sectionKey,
+                item_key: c.itemKey,
+                itemKey: c.itemKey,
+                item_title: c.itemTitle,
+                itemTitle: c.itemTitle,
+                status: c.status,
+                sample_checked: c.sampleChecked,
+                sampleChecked: c.sampleChecked,
+                remarks: c.remarks || '',
+                amount_involved: c.amountInvolved || 0,
+                amountInvolved: c.amountInvolved || 0
+            }));
+            const workingPaper = {
+                header: headerPayload,
+                checklists: normalizedChecklists,
+                samples: voucherSamples.map(s => ({
+                    id: s.id,
+                    register_key: s.registerKey,
+                    registerKey: s.registerKey,
+                    voucher_id: s.voucherId,
+                    voucher_type: s.voucherType,
+                    voucher_number: s.voucherNumber,
+                    date: s.date,
+                    party_name: s.partyName,
+                    amount: s.amount,
+                    sampling_rule: s.samplingRule,
+                    stratum: s.stratum,
+                    status: s.status,
+                    auditor_remarks: s.auditorRemarks,
+                    supporting_doc_ref: s.supportingDocRef,
+                    verified_by: s.verifiedBy,
+                    verified_at: s.verifiedAt
+                })),
+                verification: {
                     sales: verification.sales,
                     sales_reco_data: verification.sales,
                     purchase: verification.purchase,
@@ -3344,8 +3375,13 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     cash_compliance_data: verification.cashCompliance,
                     labor: verification.labor,
                     statutory_compliance_data: verification.labor
-                })
-            }), 'Verification data save');
+                }
+            };
+            await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/save-working-paper`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(workingPaper)
+            }), 'Working paper save');
 
             const exportBundle: MonthlyAuditExportBundle = {
                 header: auditHeader,
@@ -3502,6 +3538,8 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             const apiBase = getApiBase();
             const seniorName = auditHeader.reviewedBy || selectedSenior || (activeSeniorReviewer !== 'ALL' ? activeSeniorReviewer : '') || 'Senior CA Partner';
             const notes = 'Audit working papers verified and approved for client release.';
+            // Reviewer identity is the signed-in user, the same name the server records
+            const sessionUser = String(getSessionUserFromToken()?.username || '').trim() || seniorName;
 
             const targetGstin = (selectedClientGstin || auditHeader.clientGstin || '').trim();
             const targetFy = (selectedFy || auditHeader.fy || '2026-27').trim();
@@ -3534,13 +3572,13 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 reviewedBy: seniorName,
                 seniorReviewNotes: notes
             });
-            const timeoutPromise = new Promise(resolve => setTimeout(() => resolve({ success: true, timeout: true }), 3500));
-            await Promise.race([fbPromise, timeoutPromise]).catch(() => {});
+            const cloudState = await waitForCloud(fbPromise);
+            await setCloudSyncState(auditHeader.id, cloudState !== 'synced');
 
             setAuditHeader(prev => ({
                 ...prev,
                 auditStatus: 'APPROVED',
-                reviewedBy: seniorName,
+                reviewedBy: sessionUser,
                 reviewedAt: Date.now()
             }));
 
@@ -3553,7 +3591,11 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 )
             ));
 
-            toast.success('Audit working paper Accepted & Signed Off in Cloud & Local DB!', { id: toastId });
+            if (cloudState === 'synced') {
+                toast.success('Accepted & signed off: saved in the cloud and on this PC.', { id: toastId });
+            } else {
+                toast.warning('Signed off on this PC. Cloud sync is not confirmed, so the cloud copy may be out of date.', { id: toastId });
+            }
             await handleSaveAudit(false, 'APPROVED');
         } catch (err: any) {
             toast.error(`Approval failed: ${err.message}`, { id: toastId });

@@ -186,6 +186,7 @@ export function initMonthlyAuditDatabase(db) {
         // Migration safety for newly added columns if table already exists
         db.run(`ALTER TABLE monthly_audits ADD COLUMN vouching_registers TEXT;`, () => {});
         db.run(`ALTER TABLE monthly_audits ADD COLUMN client_id TEXT;`, () => {});
+        db.run(`ALTER TABLE monthly_audits ADD COLUMN cloud_sync_pending INTEGER DEFAULT 0;`, () => {});
         db.run(`ALTER TABLE audit_verification_data ADD COLUMN journal_reco_data TEXT;`, () => {});
         db.run(`ALTER TABLE audit_verification_data ADD COLUMN roc_loan_data TEXT;`, () => {});
 
@@ -222,10 +223,23 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
         if (!isSeniorRequest(req)) return res.status(403).json({ success: false, error: 'Senior Auditor or Admin role required' });
         next();
     };
+    // One write at a time for this module: a transaction is never joined by another request on the shared connection
+    let writeChain = Promise.resolve();
+    const lockWrites = (req, res, next) => {
+        if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
+        let release;
+        const gate = new Promise((r) => { release = r; });
+        const previous = writeChain;
+        writeChain = previous.then(() => gate);
+        res.on('finish', release);
+        res.on('close', release);
+        previous.then(() => next());
+    };
     app.use('/api/monthly-audits', auth);
     app.use('/api/audit-pending-points', auth);
     app.use('/api/monthly-audit-clients', auth);
     app.use('/api/monthly-audit-cash-scans', auth);
+    ['/api/monthly-audits', '/api/audit-pending-points', '/api/monthly-audit-clients', '/api/monthly-audit-cash-scans'].forEach((prefix) => app.use(prefix, lockWrites));
 
     // Ensure DB tables exist
     initMonthlyAuditDatabase(db);
@@ -580,6 +594,21 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
     });
 
     // ─── 2. GET FULL MONTHLY AUDIT BUNDLE BY ID ────────────────────────────
+    // Approvals whose Firebase copy is not confirmed yet; the suite retries these
+    app.get('/api/monthly-audits/cloud-sync-pending', (req, res) => {
+        const clientGstin = String(req.query.client_gstin || '').trim();
+        const fy = String(req.query.fy || '').trim();
+        if (!clientGstin || !fy) return res.status(400).json({ success: false, error: 'client_gstin and fy are required' });
+        db.all(
+            `SELECT id, client_gstin, fy, month, reviewed_by, senior_review_notes FROM monthly_audits WHERE client_gstin = ? AND fy = ? AND audit_status = 'APPROVED' AND cloud_sync_pending = 1`,
+            [clientGstin, fy],
+            (err, rows) => {
+                if (err) return res.status(500).json({ success: false, error: err.message });
+                res.json({ success: true, pending: rows || [] });
+            }
+        );
+    });
+
     app.get('/api/monthly-audits/:id', (req, res) => {
         const { id } = req.params;
 
@@ -619,32 +648,166 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
     });
 
     // ─── 3. UPSERT MONTHLY AUDIT HEADER ────────────────────────────────────
-    // Sign-off states can be entered or left only by a senior; the guard runs before the upsert
+    const dbRun = (sql, params = []) => new Promise((resolve, reject) => {
+        db.run(sql, params, function (err) { if (err) reject(err); else resolve(this); });
+    });
+    // Runs work inside one transaction: everything commits together, or nothing does
+    const txn = async (work) => {
+        await dbRun('BEGIN IMMEDIATE');
+        try {
+            const out = await work();
+            await dbRun('COMMIT');
+            return out;
+        } catch (err) {
+            await dbRun('ROLLBACK').catch(() => {});
+            throw err;
+        }
+    };
+
+    // Sign-off states can be entered or left only by a senior
     const SENIOR_ONLY_STATUSES = ['APPROVED', 'RELEASED', 'REVISION_REQUESTED'];
-    app.post('/api/monthly-audits', (req, res) => {
-        const gb = req.body || {};
-        const gGstin = gb.client_gstin || gb.clientGstin;
-        const gFy = gb.fy;
-        const gMonth = gb.month;
-        const gStatus = String(gb.audit_status || gb.auditStatus || 'DRAFT');
-        if (!gGstin || !gFy || !gMonth) return saveAuditHeader(req, res);
+    const signOffAllowed = (req, b) => new Promise((resolve, reject) => {
+        const client_gstin = b.client_gstin || b.clientGstin;
+        const fy = b.fy;
+        const month = b.month;
+        const next = String(b.audit_status || b.auditStatus || 'DRAFT');
+        if (!client_gstin || !fy || !month) return resolve(true);
         db.get(
             `SELECT audit_status FROM monthly_audits WHERE client_gstin = ? AND fy = ? AND month = ?`,
-            [gGstin, gFy, gMonth],
-            (gErr, existing) => {
-                if (gErr) return res.status(500).json({ success: false, error: gErr.message });
+            [client_gstin, fy, month],
+            (err, existing) => {
+                if (err) return reject(err);
                 const before = existing ? String(existing.audit_status || '') : '';
-                const touchesSignOff = gStatus !== before && (SENIOR_ONLY_STATUSES.includes(gStatus) || SENIOR_ONLY_STATUSES.includes(before));
-                if (touchesSignOff && !isSeniorRequest(req)) {
-                    return res.status(403).json({ success: false, error: 'Only a Senior CA Partner can change the sign-off status' });
-                }
-                return saveAuditHeader(req, res);
+                const touches = next !== before && (SENIOR_ONLY_STATUSES.includes(next) || SENIOR_ONLY_STATUSES.includes(before));
+                resolve(!(touches && !isSeniorRequest(req)));
             }
         );
     });
 
-    const saveAuditHeader = (req, res) => {
-        const b = req.body || {};
+    const writeChecklists = async (auditId, items) => {
+        const now = Date.now();
+        for (const item of items) {
+            const sectionKey = item.section_key || item.sectionKey || 'general';
+            const itemKey = item.item_key || item.itemKey || 'item';
+            const itemTitle = item.item_title || item.itemTitle || 'Checklist Item';
+            const amountInvolved = item.amount_involved ?? item.amountInvolved ?? 0;
+            const sampleChecked = item.sample_checked ?? item.sampleChecked ?? '';
+            const itemId = item.id || `${auditId}_${sectionKey}_${itemKey}`;
+            await dbRun(`
+                INSERT INTO audit_checklists (
+                    id, audit_id, section_key, item_key, item_title, status,
+                    sample_checked, remarks, amount_involved, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    status = excluded.status,
+                    sample_checked = excluded.sample_checked,
+                    remarks = excluded.remarks,
+                    amount_involved = excluded.amount_involved,
+                    updated_at = excluded.updated_at
+            `, [itemId, auditId, sectionKey, itemKey, itemTitle, item.status || 'Pending', sampleChecked, item.remarks || '', amountInvolved, now]);
+        }
+        return items.length;
+    };
+
+    const writeSamples = async (auditId, samples, opts = {}) => {
+        const now = Date.now();
+        if (opts.replaceAll) {
+            await dbRun(`DELETE FROM audit_voucher_samples WHERE audit_id = ?`, [auditId]);
+        } else if (opts.registerKey) {
+            await dbRun(`DELETE FROM audit_voucher_samples WHERE audit_id = ? AND register_key = ?`, [auditId, opts.registerKey]);
+        }
+        for (const s of samples) {
+            const sampleId = s.id || `samp_${auditId}_${s.register_key || s.registerKey}_${s.voucher_number || s.voucherNumber || Math.random().toString(36).substring(2, 7)}`;
+            await dbRun(`
+                INSERT INTO audit_voucher_samples (
+                    id, audit_id, register_key, voucher_id, voucher_type, voucher_number,
+                    date, party_name, amount, sampling_rule, stratum, status,
+                    auditor_remarks, supporting_doc_ref, verified_by, verified_at,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    status = excluded.status,
+                    auditor_remarks = excluded.auditor_remarks,
+                    supporting_doc_ref = excluded.supporting_doc_ref,
+                    verified_by = excluded.verified_by,
+                    verified_at = excluded.verified_at,
+                    updated_at = excluded.updated_at
+            `, [
+                sampleId, auditId,
+                s.register_key || s.registerKey || 'general',
+                s.voucher_id || s.voucherId || null,
+                s.voucher_type || s.voucherType || '',
+                s.voucher_number || s.voucherNumber || '',
+                s.date || '',
+                s.party_name || s.partyName || '',
+                Number(s.amount) || 0,
+                s.sampling_rule || s.samplingRule || '',
+                s.stratum || null,
+                s.status || 'Pending',
+                s.auditor_remarks || s.auditorRemarks || '',
+                s.supporting_doc_ref || s.supportingDocRef || '',
+                s.verified_by || s.verifiedBy || null,
+                s.verified_at || s.verifiedAt || null,
+                s.created_at || s.createdAt || now,
+                now
+            ]);
+        }
+        return samples.length;
+    };
+
+    const writeVerification = (id, b) => {
+        const sales_reco_data = b.sales_reco_data || b.sales;
+        const purchase_reco_data = b.purchase_reco_data || b.purchase;
+        const cash_compliance_data = b.cash_compliance_data || b.cashCompliance;
+        const statutory_compliance_data = b.statutory_compliance_data || b.labor;
+        const bank_loan_data = b.bank_loan_data || b.bankLoans;
+        const journal_reco_data = b.journal_reco_data || b.journal;
+        const roc_loan_data = b.roc_loan_data || b.rocLoans;
+        const now = Date.now();
+        const j = (v) => (typeof v === 'object' ? JSON.stringify(v) : (v || null));
+        return dbRun(`
+            INSERT INTO audit_verification_data (
+                audit_id, sales_reco_data, purchase_reco_data, cash_compliance_data,
+                statutory_compliance_data, bank_loan_data, journal_reco_data, roc_loan_data, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(audit_id) DO UPDATE SET
+                sales_reco_data = COALESCE(excluded.sales_reco_data, audit_verification_data.sales_reco_data),
+                purchase_reco_data = COALESCE(excluded.purchase_reco_data, audit_verification_data.purchase_reco_data),
+                cash_compliance_data = COALESCE(excluded.cash_compliance_data, audit_verification_data.cash_compliance_data),
+                statutory_compliance_data = COALESCE(excluded.statutory_compliance_data, audit_verification_data.statutory_compliance_data),
+                bank_loan_data = COALESCE(excluded.bank_loan_data, audit_verification_data.bank_loan_data),
+                journal_reco_data = COALESCE(excluded.journal_reco_data, audit_verification_data.journal_reco_data),
+                roc_loan_data = COALESCE(excluded.roc_loan_data, audit_verification_data.roc_loan_data),
+                updated_at = excluded.updated_at
+        `, [id, j(sales_reco_data), j(purchase_reco_data), j(cash_compliance_data), j(statutory_compliance_data), j(bank_loan_data), j(journal_reco_data), j(roc_loan_data), now]);
+    };
+
+    app.post('/api/monthly-audits', (req, res) => {
+        signOffAllowed(req, req.body || {})
+            .then((ok) => (ok ? saveAuditHeader(req, res) : res.status(403).json({ success: false, error: 'Only a Senior CA Partner can change the sign-off status' })))
+            .catch((err) => res.status(500).json({ success: false, error: err.message }));
+    });
+
+    // One call for the whole working paper: header, checklists, samples and verification commit together or not at all
+    app.post('/api/monthly-audits/:id/save-working-paper', (req, res) => {
+        const body = req.body || {};
+        const header = { ...(body.header || {}) };
+        if (!header.id) header.id = req.params.id;
+        signOffAllowed(req, header)
+            .then((ok) => {
+                if (!ok) return res.status(403).json({ success: false, error: 'Only a Senior CA Partner can change the sign-off status' });
+                return txn(async () => {
+                    const auditId = await writeHeader(header);
+                    await writeChecklists(auditId, Array.isArray(body.checklists) ? body.checklists : []);
+                    if (Array.isArray(body.samples) && body.samples.length) await writeSamples(auditId, body.samples);
+                    await writeVerification(auditId, body.verification || {});
+                    return auditId;
+                }).then((auditId) => res.json({ success: true, id: auditId, message: 'Working paper saved' }));
+            })
+            .catch((err) => { if (!res.headersSent) res.status(500).json({ success: false, error: err.message }); });
+    });
+
+    const writeHeader = (b) => {
         const client_gstin = b.client_gstin || b.clientGstin;
         const client_name = b.client_name || b.clientName || 'Client';
         const fy = b.fy;
@@ -662,9 +825,9 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
         const status = b.status || 'Draft';
         const audit_status = b.audit_status || b.auditStatus || 'DRAFT';
         const prepared_by = b.prepared_by || b.preparedBy || null;
-        const reviewed_by = b.reviewed_by || b.reviewedBy || null;
-        const senior_review_notes = b.senior_review_notes || b.seniorReviewNotes || null;
-        const release_channel = b.release_channel || b.releaseChannel || null;
+        const reviewed_by = null; // only the senior-review route sets this
+        const senior_review_notes = null; // only the senior-review route sets this
+        const release_channel = null; // only the release route sets this
         const general_summary = b.general_summary || b.generalSummary || '';
         const metadata = b.metadata;
         const vouching_registers = b.vouching_registers || b.vouchingRegisters;
@@ -710,7 +873,8 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
                 updated_at = excluded.updated_at
         `;
 
-        db.run(sql, [
+
+        return dbRun(sql, [
             auditId,
             client_gstin,
             client_name,
@@ -737,11 +901,28 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
             regStr,
             now,
             now
-        ], function (err) {
-            if (err) return res.status(500).json({ success: false, error: err.message });
-            res.json({ success: true, id: auditId, message: 'Monthly audit saved successfully' });
-        });
+
+        ]).then(() => auditId);
     };
+
+    const saveAuditHeader = (req, res) => {
+        writeHeader(req.body || {})
+            .then((id) => res.json({ success: true, id, message: 'Monthly audit saved successfully' }))
+            .catch((err) => res.status(500).json({ success: false, error: err.message }));
+    };
+    // Records whether the cloud copy of an approval is still to be confirmed (senior only)
+    app.post('/api/monthly-audits/:id/cloud-sync-state', requireSeniorRole, (req, res) => {
+        const pending = req.body && req.body.pending ? 1 : 0;
+        db.run(
+            `UPDATE monthly_audits SET cloud_sync_pending = ?, updated_at = ? WHERE id = ?`,
+            [pending, Date.now(), req.params.id],
+            function (err) {
+                if (err) return res.status(500).json({ success: false, error: err.message });
+                if (this.changes === 0) return res.status(404).json({ success: false, error: 'Audit not found' });
+                res.json({ success: true, pending: !!pending });
+            }
+        );
+    });
 
     // ─── 4. SUBMIT DRAFT FOR SENIOR REVIEW (JUNIOR ACTION WITH SENIOR SELECTION) ───
     app.post('/api/monthly-audits/:id/submit-review', (req, res) => {
@@ -787,7 +968,7 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
     app.post('/api/monthly-audits/:id/senior-review', requireSeniorRole, (req, res) => {
         const { id } = req.params;
         const action = req.body.action; // 'APPROVE' | 'REQUEST_REVISION' | 'REVISE'
-        const reviewedBy = req.body.reviewedBy || req.body.reviewed_by;
+        const reviewedBy = req.user?.username || 'Senior CA';
         const reviewNotes = req.body.reviewNotes || req.body.seniorReviewNotes || req.body.senior_review_notes;
         const clientGstin = req.body.clientGstin || req.body.client_gstin;
         const fy = req.body.fy;
@@ -830,7 +1011,8 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
     // ─── 6. RELEASE REPORT TO CLIENT ───────────────────────────────────────
     app.post('/api/monthly-audits/:id/release-client', requireSeniorRole, (req, res) => {
         const { id } = req.params;
-        const { releasedBy, channel, workbookBase64, filename, clientName, gstin, fy, month } = req.body;
+        const { channel, workbookBase64, filename, clientName, gstin, fy, month } = req.body;
+        const releasedBy = req.user?.username || 'Senior CA';
         const now = Date.now();
 
         const altId1 = id.startsWith('audit_') ? id.replace('audit_', '') : `audit_${id}`;
@@ -892,57 +1074,11 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
 
     // ─── 7. BATCH UPSERT CHECKLIST ITEMS ───────────────────────────────────
     app.post('/api/monthly-audits/:id/checklists/batch', (req, res) => {
-        const { id } = req.params;
         const { items } = req.body;
-
-        if (!Array.isArray(items)) {
-            return res.status(400).json({ success: false, error: 'items must be an array' });
-        }
-
-        const now = Date.now();
-        db.serialize(() => {
-            db.run(`BEGIN TRANSACTION`);
-            const stmt = db.prepare(`
-                INSERT INTO audit_checklists (
-                    id, audit_id, section_key, item_key, item_title, status,
-                    sample_checked, remarks, amount_involved, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    status = excluded.status,
-                    sample_checked = excluded.sample_checked,
-                    remarks = excluded.remarks,
-                    amount_involved = excluded.amount_involved,
-                    updated_at = excluded.updated_at
-            `);
-
-            items.forEach((item) => {
-                const sectionKey = item.section_key || item.sectionKey || 'general';
-                const itemKey = item.item_key || item.itemKey || 'item';
-                const itemTitle = item.item_title || item.itemTitle || 'Checklist Item';
-                const amountInvolved = item.amount_involved ?? item.amountInvolved ?? 0;
-                const sampleChecked = item.sample_checked ?? item.sampleChecked ?? '';
-                const itemId = item.id || `${id}_${sectionKey}_${itemKey}`;
-
-                stmt.run([
-                    itemId,
-                    id,
-                    sectionKey,
-                    itemKey,
-                    itemTitle,
-                    item.status || 'Pending',
-                    sampleChecked,
-                    item.remarks || '',
-                    amountInvolved,
-                    now
-                ]);
-            });
-
-            stmt.finalize();
-            db.run(`COMMIT`, (err) => {
-                if (err) return res.status(500).json({ success: false, error: err.message });
-                res.json({ success: true, count: items.length, message: 'Checklists updated successfully' });
-            });
-        });
+        if (!Array.isArray(items)) return res.status(400).json({ success: false, error: 'items must be an array' });
+        txn(() => writeChecklists(req.params.id, items))
+            .then((count) => res.json({ success: true, count, message: 'Checklists updated successfully' }))
+            .catch((err) => res.status(500).json({ success: false, error: err.message }));
     });
 
     // ─── 8. UPSERT SINGLE OBSERVATION ──────────────────────────────────────
@@ -1037,69 +1173,11 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
 
     // ─── 9.2 BATCH UPSERT VOUCHER SAMPLES ──────────────────────────────────
     app.post('/api/monthly-audits/:id/samples/batch', (req, res) => {
-        const { id } = req.params;
         const { samples, registerKey, replaceAll } = req.body;
-
-        if (!Array.isArray(samples)) {
-            return res.status(400).json({ success: false, error: 'samples must be an array' });
-        }
-
-        const now = Date.now();
-        db.serialize(() => {
-            db.run(`BEGIN TRANSACTION`);
-
-            if (replaceAll) {
-                db.run(`DELETE FROM audit_voucher_samples WHERE audit_id = ?`, [id]);
-            } else if (registerKey) {
-                db.run(`DELETE FROM audit_voucher_samples WHERE audit_id = ? AND register_key = ?`, [id, registerKey]);
-            }
-
-            const stmt = db.prepare(`
-                INSERT INTO audit_voucher_samples (
-                    id, audit_id, register_key, voucher_id, voucher_type, voucher_number,
-                    date, party_name, amount, sampling_rule, stratum, status,
-                    auditor_remarks, supporting_doc_ref, verified_by, verified_at,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    status = excluded.status,
-                    auditor_remarks = excluded.auditor_remarks,
-                    supporting_doc_ref = excluded.supporting_doc_ref,
-                    verified_by = excluded.verified_by,
-                    verified_at = excluded.verified_at,
-                    updated_at = excluded.updated_at
-            `);
-
-            samples.forEach((s) => {
-                const sampleId = s.id || `samp_${id}_${s.register_key || s.registerKey}_${s.voucher_number || s.voucherNumber || Math.random().toString(36).substring(2, 7)}`;
-                stmt.run([
-                    sampleId,
-                    id,
-                    s.register_key || s.registerKey || 'general',
-                    s.voucher_id || s.voucherId || null,
-                    s.voucher_type || s.voucherType || '',
-                    s.voucher_number || s.voucherNumber || '',
-                    s.date || '',
-                    s.party_name || s.partyName || '',
-                    Number(s.amount) || 0,
-                    s.sampling_rule || s.samplingRule || '',
-                    s.stratum || null,
-                    s.status || 'Pending',
-                    s.auditor_remarks || s.auditorRemarks || '',
-                    s.supporting_doc_ref || s.supportingDocRef || '',
-                    s.verified_by || s.verifiedBy || null,
-                    s.verified_at || s.verifiedAt || null,
-                    s.created_at || s.createdAt || now,
-                    now
-                ]);
-            });
-
-            stmt.finalize();
-            db.run(`COMMIT`, (err) => {
-                if (err) return res.status(500).json({ success: false, error: err.message });
-                res.json({ success: true, count: samples.length, message: 'Voucher samples saved successfully' });
-            });
-        });
+        if (!Array.isArray(samples)) return res.status(400).json({ success: false, error: 'samples must be an array' });
+        txn(() => writeSamples(req.params.id, samples, { registerKey, replaceAll }))
+            .then((count) => res.json({ success: true, count, message: 'Voucher samples saved successfully' }))
+            .catch((err) => res.status(500).json({ success: false, error: err.message }));
     });
 
     // ─── 9.3 UPDATE SINGLE VOUCHER SAMPLE STATUS & REMARKS ─────────────────
@@ -1276,47 +1354,9 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
 
     // ─── 13. CACHE VERIFICATION SCAN DATA SNAPSHOT ─────────────────────────
     app.post('/api/monthly-audits/:id/save-verification-data', (req, res) => {
-        const { id } = req.params;
-        const b = req.body || {};
-        const sales_reco_data = b.sales_reco_data || b.sales;
-        const purchase_reco_data = b.purchase_reco_data || b.purchase;
-        const cash_compliance_data = b.cash_compliance_data || b.cashCompliance;
-        const statutory_compliance_data = b.statutory_compliance_data || b.labor;
-        const bank_loan_data = b.bank_loan_data || b.bankLoans;
-        const journal_reco_data = b.journal_reco_data || b.journal;
-        const roc_loan_data = b.roc_loan_data || b.rocLoans;
-
-        const now = Date.now();
-        const sql = `
-            INSERT INTO audit_verification_data (
-                audit_id, sales_reco_data, purchase_reco_data, cash_compliance_data,
-                statutory_compliance_data, bank_loan_data, journal_reco_data, roc_loan_data, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(audit_id) DO UPDATE SET
-                sales_reco_data = COALESCE(excluded.sales_reco_data, audit_verification_data.sales_reco_data),
-                purchase_reco_data = COALESCE(excluded.purchase_reco_data, audit_verification_data.purchase_reco_data),
-                cash_compliance_data = COALESCE(excluded.cash_compliance_data, audit_verification_data.cash_compliance_data),
-                statutory_compliance_data = COALESCE(excluded.statutory_compliance_data, audit_verification_data.statutory_compliance_data),
-                bank_loan_data = COALESCE(excluded.bank_loan_data, audit_verification_data.bank_loan_data),
-                journal_reco_data = COALESCE(excluded.journal_reco_data, audit_verification_data.journal_reco_data),
-                roc_loan_data = COALESCE(excluded.roc_loan_data, audit_verification_data.roc_loan_data),
-                updated_at = excluded.updated_at
-        `;
-
-        db.run(sql, [
-            id,
-            typeof sales_reco_data === 'object' ? JSON.stringify(sales_reco_data) : (sales_reco_data || null),
-            typeof purchase_reco_data === 'object' ? JSON.stringify(purchase_reco_data) : (purchase_reco_data || null),
-            typeof cash_compliance_data === 'object' ? JSON.stringify(cash_compliance_data) : (cash_compliance_data || null),
-            typeof statutory_compliance_data === 'object' ? JSON.stringify(statutory_compliance_data) : (statutory_compliance_data || null),
-            typeof bank_loan_data === 'object' ? JSON.stringify(bank_loan_data) : (bank_loan_data || null),
-            typeof journal_reco_data === 'object' ? JSON.stringify(journal_reco_data) : (journal_reco_data || null),
-            typeof roc_loan_data === 'object' ? JSON.stringify(roc_loan_data) : (roc_loan_data || null),
-            now
-        ], function (err) {
-            if (err) return res.status(500).json({ success: false, error: err.message });
-            res.json({ success: true, message: 'Verification data cached successfully' });
-        });
+        writeVerification(req.params.id, req.body || {})
+            .then(() => res.json({ success: true, message: 'Verification data cached successfully' }))
+            .catch((err) => res.status(500).json({ success: false, error: err.message }));
     });
 
     // ─── 14. DIRECT CLIENT DIRECTORY AUTO-SAVE ─────────────────────────────
