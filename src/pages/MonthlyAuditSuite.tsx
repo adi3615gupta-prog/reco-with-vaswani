@@ -11,7 +11,7 @@
  * - 5 high-density analytical verification tabs with zero-merge architecture
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
     ArrowLeft,
     CheckCircle2,
@@ -114,6 +114,7 @@ import {
     type BankMatchStatus,
     type BankFacilityItem,
     BANK_FACILITY_TYPES,
+    BANK_PART_TYPES,
     BANK_MATCH_STATUSES,
     STANDARD_BANK_AUDIT_COMMENTS,
     createInitialBankFacilities,
@@ -135,6 +136,7 @@ import {
     generateMonthlyAuditBase64,
     type MonthlyAuditExportBundle
 } from '@/lib/monthlyAuditExcel';
+import { runMonthlyCashScan, observationsForMonth, summarizeCashObservations, type CashScanSnapshot } from '@/lib/cashScan';
 import {
     exportMonthlyAuditToPdf,
     generateMonthlyAuditPdf
@@ -308,12 +310,15 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         { id: 'pending' as const, label: '5. Previous Audit Pending Points', htmlLabel: '5. Previous Audit Pending Points', icon: Clock, color: 'text-blue-600', count: pendingPoints.filter(p => p.status !== 'Cleared').length, countColor: 'bg-blue-100 text-blue-800' },
     ], [observations.length, pendingPoints]);
 
-    const [verificationSubTab, setVerificationSubTab] = useState<'vouching' | 'gst' | 'sales' | 'purchase' | 'journal' | 'bank' | 'roc' | 'cash' | 'labor'>('gst');
+    const [verificationSubTab, setVerificationSubTab] = useState<'vouching' | 'gst' | 'sales' | 'purchase' | 'journal' | 'bank_stmt' | 'bank_loans' | 'bank_26as' | 'roc' | 'cash' | 'labor'>('gst');
     const [gstSubTab, setGstSubTab] = useState<'sales' | 'purchase'>('sales');
     const [isVerificationSubTabOpen, setIsVerificationSubTabOpen] = useState<boolean>(false);
 
     const isGstActive = verificationSubTab === 'gst' || verificationSubTab === 'sales' || verificationSubTab === 'purchase';
     const activeGstSubTab: 'sales' | 'purchase' = verificationSubTab === 'purchase' ? 'purchase' : (verificationSubTab === 'sales' ? 'sales' : gstSubTab);
+    const isBankActive = verificationSubTab.startsWith('bank_');
+    const bankPart: 'bank_stmt' | 'bank_loans' | 'bank_26as' = isBankActive ? verificationSubTab as 'bank_stmt' | 'bank_loans' | 'bank_26as' : 'bank_stmt';
+    const bankAddType: BankFacilityType = bankPart === 'bank_loans' ? 'Cash Credit (CC)' : 'Bank Account';
 
     const verificationSubTabs = useMemo(() => [
         { 
@@ -343,14 +348,32 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             color: 'text-purple-600', 
             bg: 'bg-purple-50' 
         },
-        { 
-            id: 'bank' as const, 
-            label: '3.4 Bank, Loans & 26AS', 
-            subtitle: '269SS/T loans, 26AS & AIS tax reconciliation', 
-            icon: Landmark, 
-            badge: 'Banking', 
-            color: 'text-amber-600', 
-            bg: 'bg-amber-50' 
+        {
+            id: 'bank_stmt' as const,
+            label: '3.4.1 Bank Statements',
+            subtitle: 'Savings / current accounts, FD & BRS reconciliation',
+            icon: Landmark,
+            badge: 'Banking',
+            color: 'text-amber-600',
+            bg: 'bg-amber-50'
+        },
+        {
+            id: 'bank_loans' as const,
+            label: '3.4.2 Loan Interest & Borrowings',
+            subtitle: 'CC / OD / term loans, interest servicing & 269SS/T',
+            icon: Landmark,
+            badge: 'Loans',
+            color: 'text-amber-600',
+            bg: 'bg-amber-50'
+        },
+        {
+            id: 'bank_26as' as const,
+            label: '3.4.3 Form 26AS / AIS Reco',
+            subtitle: 'TDS credit vs books & AIS SFT checks',
+            icon: ShieldAlert,
+            badge: '26AS / AIS',
+            color: 'text-amber-600',
+            bg: 'bg-amber-50'
         },
         { 
             id: 'roc' as const, 
@@ -404,6 +427,14 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     const [isTallyOnline, setIsTallyOnline] = useState<boolean>(false);
     const [isPingingTally, setIsPingingTally] = useState<boolean>(false);
     const [tallyPort, setTallyPort] = useState<number>(9000);
+    const [cashScan, setCashScan] = useState<CashScanSnapshot | null>(null);
+    const [isCashSyncing, setIsCashSyncing] = useState<boolean>(false);
+    const [isCashSaving, setIsCashSaving] = useState<boolean>(false);
+    const [cashScanUnsaved, setCashScanUnsaved] = useState<boolean>(false);
+    const [cashSyncNote, setCashSyncNote] = useState<string>('');
+    const cashCancelRef = useRef<boolean>(false);
+    const cashKeyRef = useRef<string>('');
+    const unsavedCashScansRef = useRef(new Map<string, CashScanSnapshot>());
     const [tallyCompanyName, setTallyCompanyName] = useState<string>('');
     const [tallyGstin, setTallyGstin] = useState<string>('');
     const [tallyBooksFrom, setTallyBooksFrom] = useState<string>('');
@@ -1123,6 +1154,78 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     useEffect(() => {
         pingTally();
     }, [pingTally]);
+
+    // ─── 3.6 Cash scan: full-year Tally sync, saved per client + FY ──────────────
+    // Synced-but-unsaved results are kept per client + FY, so switching client or FY does not lose them
+    const cashKey = (gstin: string, fy: string) => `${gstin}|${fy}`;
+
+    useEffect(() => {
+        if (!selectedClientGstin || !selectedFy) { setCashScan(null); setCashScanUnsaved(false); return; }
+        const key = cashKey(selectedClientGstin, selectedFy);
+        cashKeyRef.current = key;
+        const pending = unsavedCashScansRef.current.get(key);
+        if (pending) { setCashScan(pending); setCashScanUnsaved(true); return; }
+        setCashScanUnsaved(false);
+        let cancelled = false;
+        safeApiFetch(`/api/monthly-audit-cash-scans?client_gstin=${encodeURIComponent(selectedClientGstin)}&fy=${encodeURIComponent(selectedFy)}`)
+            .then(res => (res.ok ? res.json() : null))
+            .then(data => { if (!cancelled) setCashScan(data?.snapshot ?? null); })
+            .catch(() => { if (!cancelled) setCashScan(null); });
+        return () => { cancelled = true; };
+    }, [selectedClientGstin, selectedFy]);
+
+    const handleCashSync = async () => {
+        const toastId = 'monthly-cash-sync';
+        const key = cashKey(selectedClientGstin, selectedFy);
+        cashCancelRef.current = false;
+        setIsCashSyncing(true);
+        setCashSyncNote('Starting...');
+        toast.loading(`Syncing ${selectedFy} cash transactions from Tally...`, { id: toastId });
+        try {
+            const snap = await runMonthlyCashScan(tallyPort, selectedFy, {
+                isCancelled: () => cashCancelRef.current,
+                onProgress: (done, total, label) => {
+                    setCashSyncNote(label === 'done' ? 'Finishing...' : `Reading ${label} (${done + 1} of ${total})`);
+                }
+            });
+            unsavedCashScansRef.current.set(key, snap);
+            if (cashKeyRef.current === key) { setCashScan(snap); setCashScanUnsaved(true); }
+            toast.success(`Cash scan ready: ${snap.observations.length} exception(s). Click Save Cash Scan to keep it.`, { id: toastId });
+        } catch (err) {
+            const cancelled = String(err).includes('Cancelled');
+            if (cancelled) toast.info('Cash sync cancelled', { id: toastId });
+            else toast.error('Cash sync failed', { id: toastId, description: String(err) });
+        } finally {
+            setIsCashSyncing(false);
+            setCashSyncNote('');
+        }
+    };
+
+    const handleCashCancel = () => {
+        cashCancelRef.current = true;
+        setCashSyncNote('Cancelling...');
+    };
+
+    const handleCashSave = async () => {
+        if (!cashScan) return;
+        const key = cashKey(selectedClientGstin, selectedFy);
+        setIsCashSaving(true);
+        try {
+            const res = await safeApiFetch('/api/monthly-audit-cash-scans', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ client_gstin: selectedClientGstin, fy: selectedFy, snapshot: cashScan })
+            });
+            if (!res.ok) throw new Error(`Server returned ${res.status}`);
+            unsavedCashScansRef.current.delete(key);
+            if (cashKeyRef.current === key) setCashScanUnsaved(false);
+            toast.success('Cash scan saved to Monthly Audit');
+        } catch (err) {
+            toast.error('Cash scan save failed', { description: String(err) });
+        } finally {
+            setIsCashSaving(false);
+        }
+    };
 
     // ─── Fetch Monthly Audit & Pending Points ──────────────────────────────────
     const loadAudit = useCallback(async () => {
@@ -2409,14 +2512,35 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         toast.info('Bank & facility accounts reset to standard firm template');
     };
 
+    // 26AS inputs: mismatch is recomputed here so the card stays in sync with the two entered values.
+    const handleUpdate26AS = (field: 'form26AS_TdsCreditBooks' | 'form26AS_TdsCreditPortal', value: string) => {
+        setVerification(prev => {
+            const entered = Number(value) || 0;
+            const books = field === 'form26AS_TdsCreditBooks' ? entered : (Number(prev.bankLoans?.form26AS_TdsCreditBooks) || 0);
+            const portal = field === 'form26AS_TdsCreditPortal' ? entered : (Number(prev.bankLoans?.form26AS_TdsCreditPortal) || 0);
+            return {
+                ...prev,
+                bankLoans: {
+                    ...prev.bankLoans,
+                    [field]: entered,
+                    form26AS_MismatchAmount: Math.abs(books - portal)
+                }
+            };
+        });
+    };
+
     const bankFacilitiesData = useMemo(() => {
         return verification?.bankLoans?.facilities && verification.bankLoans.facilities.length > 0
             ? verification.bankLoans.facilities
             : createInitialBankFacilities();
     }, [verification?.bankLoans?.facilities]);
 
+    const bankPartFacilities = useMemo(() => {
+        return bankFacilitiesData.filter(f => BANK_PART_TYPES[bankPart].includes(f.facilityType));
+    }, [bankFacilitiesData, bankPart]);
+
     const bankFacilitiesTotals = useMemo(() => {
-        const list = bankFacilitiesData;
+        const list = bankPartFacilities;
         let totalBalance = 0;
         let matchCount = 0;
         let notMatchedCount = 0;
@@ -2437,7 +2561,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             selfCommentCount,
             isAllMatched: list.length > 0 && notMatchedCount === 0 && selfCommentCount === 0
         };
-    }, [bankFacilitiesData]);
+    }, [bankPartFacilities]);
 
     // ─── 3.5 ROC Charges & Loans Mapping Handlers ────────────────────────────
     const handleAddRocLoan = (category?: RocLoanCategory) => {
@@ -6908,7 +7032,9 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     { id: 'vouching', label: '3.0 Vouching Scope' },
                                     { id: 'gst', label: 'GST Workings' },
                                     { id: 'journal', label: '3.3 TDS Working' },
-                                    { id: 'bank', label: '3.4 Bank, Loans & 26AS' },
+                                    { id: 'bank_stmt', label: '3.4.1 Bank Statements' },
+                                    { id: 'bank_loans', label: '3.4.2 Loan Interest & Borrowings' },
+                                    { id: 'bank_26as', label: '3.4.3 Form 26AS / AIS Reco' },
                                     { id: 'roc', label: '3.5 ROC Charges' },
                                     { id: 'cash', label: '3.6 Cash 40A(3) & FA' },
                                     { id: 'labor', label: '3.7 Labor Compliances' }
@@ -6918,10 +7044,12 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                     if (verificationSubTab === 'vouching') return 0;
                                     if (isGstActive) return 1;
                                     if (verificationSubTab === 'journal') return 2;
-                                    if (verificationSubTab === 'bank') return 3;
-                                    if (verificationSubTab === 'roc') return 4;
-                                    if (verificationSubTab === 'cash') return 5;
-                                    if (verificationSubTab === 'labor') return 6;
+                                    if (verificationSubTab === 'bank_stmt') return 3;
+                                    if (verificationSubTab === 'bank_loans') return 4;
+                                    if (verificationSubTab === 'bank_26as') return 5;
+                                    if (verificationSubTab === 'roc') return 6;
+                                    if (verificationSubTab === 'cash') return 7;
+                                    if (verificationSubTab === 'labor') return 8;
                                     return 1;
                                 })();
 
@@ -9465,8 +9593,8 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             </div>
                         )}
 
-                        {/* 3.4 Bank, Loans & 26AS View */}
-                        {verificationSubTab === 'bank' && (
+                        {/* 3.4 Bank Statements / Loans / Form 26AS View */}
+                        {isBankActive && (
                             <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-6">
                                 {/* Top Header & Action Controls */}
                                 <div className="flex items-center justify-between flex-wrap gap-4 pb-4 border-b border-slate-100">
@@ -9474,18 +9602,23 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                         <div className="flex items-center gap-2">
                                             <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block" />
                                             <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                                                3.4 Bank Statements, Loan Interest &amp; Form 26AS / AIS Reco
+                                                {bankPart === 'bank_stmt' && '3.4.1 Bank Statements'}
+                                                {bankPart === 'bank_loans' && '3.4.2 Loan Interest & Borrowings'}
+                                                {bankPart === 'bank_26as' && '3.4.3 Form 26AS / AIS Reco'}
                                             </h3>
                                         </div>
                                         <p className="text-xs text-slate-500 mt-0.5">
-                                            Substantive 4-column reconciliation of all Banking Facilities (Savings/Current), Borrowing Lines (CC/OD/Term Loans), and Investments (FD). Junior auditors can record balances, match statuses, and select or type self comments.
+                                            {bankPart === 'bank_stmt' && 'Substantive 4-column reconciliation of Savings / Current accounts and Fixed Deposits (FD). Junior auditors can record balances, match statuses, and select or type self comments.'}
+                                            {bankPart === 'bank_loans' && 'Substantive 4-column reconciliation of Borrowing Lines (CC / OD / Term Loans) against interest servicing and EMI schedules.'}
+                                            {bankPart === 'bank_26as' && 'Tax reconciliation of books TDS credits against Form 26AS and AIS / SFT data.'}
                                         </p>
                                     </div>
 
+                                    {bankPart !== 'bank_26as' && (
                                     <div className="flex items-center gap-2 flex-wrap">
                                         <button
                                             type="button"
-                                            onClick={() => handleAddBankFacility('Bank Account')}
+                                            onClick={() => handleAddBankFacility(bankAddType)}
                                             className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
                                         >
                                             <Plus className="w-3.5 h-3.5" />
@@ -9501,8 +9634,10 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             <span>Reset Defaults</span>
                                         </button>
                                     </div>
+                                    )}
                                 </div>
 
+                                {bankPart !== 'bank_26as' && (<>
                                 {/* Summary Stat Chips */}
                                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                                     <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col">
@@ -9546,7 +9681,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-200">
-                                            {bankFacilitiesData.map((item, index) => {
+                                            {bankPartFacilities.map((item, index) => {
                                                 return (
                                                     <tr key={item.id} className="hover:bg-slate-50/60 transition">
                                                         {/* Col 1: Type Dropdown */}
@@ -9687,7 +9822,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 <div className="flex items-center justify-between flex-wrap gap-2 pt-2">
                                     <div className="flex items-center gap-1.5 text-xs text-slate-500">
                                         <span>Quick Add:</span>
-                                        {BANK_FACILITY_TYPES.map(ft => (
+                                        {BANK_PART_TYPES[bankPart].map(ft => (
                                             <button
                                                 key={ft}
                                                 type="button"
@@ -9701,37 +9836,70 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                                     <button
                                         type="button"
-                                        onClick={() => handleAddBankFacility('Bank Account')}
+                                        onClick={() => handleAddBankFacility(bankAddType)}
                                         className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
                                     >
                                         <Plus className="w-3.5 h-3.5" />
                                         <span>Add Row</span>
                                     </button>
                                 </div>
+                                </>)}
 
-                                {/* Statutory Banking Scrutiny & 26AS/AIS Cards */}
+                                {/* Statutory Scrutiny Cards for this part */}
                                 <div className="pt-4 border-t border-slate-100 space-y-3">
                                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
                                         <ShieldAlert className="w-3.5 h-3.5 text-indigo-600" />
-                                        <span>Statutory Banking Scrutiny &amp; Form 26AS / AIS SFT Checks</span>
+                                        <span>Statutory Scrutiny</span>
                                     </h4>
 
-                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                                    <div className="grid grid-cols-1 gap-4 text-xs">
+                                        {bankPart === 'bank_stmt' && (
                                         <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
                                             <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Stale Cheques (&gt; 3 Months)</span>
                                             <span className="text-lg font-bold font-mono text-amber-700">{verification?.bankLoans?.staleChequesCount ?? 0} Cheques</span>
                                             <p className="text-[11px] text-slate-500 mt-1">Requires reversal or re-issue under Companies Act</p>
                                         </div>
+                                        )}
+                                        {bankPart === 'bank_loans' && (
                                         <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
                                             <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Loan Interest Servicing</span>
                                             <span className="text-lg font-bold font-mono text-emerald-700">{verification?.bankLoans?.interestServicingCheck || 'Serviced Regularly'}</span>
                                             <p className="text-[11px] text-slate-500 mt-1">Tested against loan agreement EMI schedules</p>
+                                        </div>
+                                        )}
+                                        {bankPart === 'bank_26as' && (
+                                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                        <div className="bg-white border border-slate-200 p-4 rounded-xl space-y-1.5">
+                                            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">Books TDS Credit (₹)</label>
+                                            <input
+                                                type="number"
+                                                step="any"
+                                                value={verification?.bankLoans?.form26AS_TdsCreditBooks ?? ''}
+                                                onChange={e => handleUpdate26AS('form26AS_TdsCreditBooks', e.target.value)}
+                                                placeholder="0.00"
+                                                className="w-full text-xs font-mono text-right px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs font-semibold"
+                                            />
+                                            <p className="text-[11px] text-slate-500">TDS credit as per books ledgers</p>
+                                        </div>
+                                        <div className="bg-white border border-slate-200 p-4 rounded-xl space-y-1.5">
+                                            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">Form 26AS TDS Credit (₹)</label>
+                                            <input
+                                                type="number"
+                                                step="any"
+                                                value={verification?.bankLoans?.form26AS_TdsCreditPortal ?? ''}
+                                                onChange={e => handleUpdate26AS('form26AS_TdsCreditPortal', e.target.value)}
+                                                placeholder="0.00"
+                                                className="w-full text-xs font-mono text-right px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs font-semibold"
+                                            />
+                                            <p className="text-[11px] text-slate-500">TDS credit as per Form 26AS / AIS portal</p>
                                         </div>
                                         <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
                                             <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Form 26AS Tax Discrepancy</span>
                                             <span className="text-lg font-bold font-mono text-rose-700">₹{(verification?.bankLoans?.form26AS_MismatchAmount ?? 0).toLocaleString('en-IN')}</span>
                                             <p className="text-[11px] text-slate-500 mt-1">Difference between Books TDS and 26AS TDS credits</p>
                                         </div>
+                                        </div>
+                                        )}
                                     </div>
                                 </div>
                             </div>
@@ -10078,30 +10246,136 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                         )}
 
                         {/* 3.6 Cash 40A(3) & FA ITC View */}
-                        {verificationSubTab === 'cash' && (
-                            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-4">
-                                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                                    3.6 Cash Compliance u/s 40A(3), Daily Negative Cash &amp; FA Additions
-                                </h3>
+                        {verificationSubTab === 'cash' && (() => {
+                            const monthObs = cashScan ? observationsForMonth(cashScan.observations, selectedMonth) : [];
+                            const monthSum = summarizeCashObservations(monthObs);
+                            const fySum = summarizeCashObservations(cashScan?.observations ?? []);
+                            const cashLocked = auditHeader.auditStatus === 'APPROVED' || auditHeader.auditStatus === 'RELEASED';
+                            return (
+                            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-5">
+                                <div className="flex items-start justify-between flex-wrap gap-3">
+                                    <div>
+                                        <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+                                            3.6 Cash Compliance u/s 40A(3), 269SS/T &amp; Negative Cash
+                                        </h3>
+                                        <p className="text-xs text-slate-500 mt-0.5">
+                                            Full financial year {selectedFy} is scanned from Tally and saved here. The table shows {selectedMonth} only.
+                                        </p>
+                                    </div>
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <button
+                                            type="button"
+                                            onClick={handleCashSync}
+                                            disabled={isCashSyncing}
+                                            className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+                                        >
+                                            <RefreshCw className={`w-3.5 h-3.5 ${isCashSyncing ? 'animate-spin' : ''}`} />
+                                            <span>{isCashSyncing ? (cashSyncNote || 'Syncing from Tally...') : 'Sync from Tally'}</span>
+                                        </button>
+                                        {isCashSyncing && (
+                                            <button
+                                                type="button"
+                                                onClick={handleCashCancel}
+                                                className="px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 font-bold text-xs transition cursor-pointer"
+                                            >
+                                                Cancel
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={handleCashSave}
+                                            disabled={!cashScanUnsaved || isCashSaving || cashLocked}
+                                            title={cashLocked ? 'Audit is approved or released, so the cash scan is read-only' : 'Save this cash scan to the Monthly Audit'}
+                                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+                                        >
+                                            <Save className="w-3.5 h-3.5" />
+                                            <span>{isCashSaving ? 'Saving...' : 'Save Cash Scan'}</span>
+                                        </button>
+                                    </div>
+                                </div>
 
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                                <p className="text-[11px] text-slate-500">
+                                    {cashScan
+                                        ? `Scanned ${cashScan.fromDate} to ${cashScan.evaluationDate} · ${cashScan.cashVoucherCount} cash vouchers · synced ${new Date(cashScan.syncedAt).toLocaleString('en-IN')}`
+                                        : 'No cash scan yet. Sync from Tally, then click Save Cash Scan.'}
+                                </p>
+                                {cashScanUnsaved && !cashLocked && (
+                                    <p className="text-xs font-semibold text-amber-700">
+                                        Unsaved: this sync result is kept for this client and FY until you click Save Cash Scan.
+                                    </p>
+                                )}
+                                {cashLocked && (
+                                    <p className="text-xs font-semibold text-amber-700">Audit is {auditHeader.auditStatus}. The saved cash scan is read-only.</p>
+                                )}
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 text-xs">
                                     <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                                        <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Cash Paid &gt; ₹10,000 u/s 40A(3)</span>
+                                        <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Sec 40A(3) · {selectedMonth}</span>
                                         <span className="text-lg font-bold font-mono text-rose-700">
-                                            {verification?.cashCompliance?.cashPaymentsExceeding10kCount ?? 0} (₹{(verification?.cashCompliance?.cashPaymentsExceeding10kAmount ?? 0).toLocaleString('en-IN')})
+                                            {monthSum.sec40aCount} (₹{monthSum.sec40aAmt.toLocaleString('en-IN')})
                                         </span>
+                                        <p className="text-[11px] text-slate-500 mt-1">Full year: {fySum.sec40aCount} cases</p>
                                     </div>
                                     <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                                        <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Negative Cash Balance Days</span>
-                                        <span className="text-lg font-bold font-mono text-amber-700">{verification?.cashCompliance?.negativeCashDaysCount ?? 0} Days</span>
+                                        <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Sec 269SS/T · {selectedMonth}</span>
+                                        <span className="text-lg font-bold font-mono text-rose-700">
+                                            {monthSum.sec269Count} (₹{monthSum.sec269Amt.toLocaleString('en-IN')})
+                                        </span>
+                                        <p className="text-[11px] text-slate-500 mt-1">Full year: {fySum.sec269Count} cases</p>
+                                    </div>
+                                    <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
+                                        <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Negative Cash Days · {selectedMonth}</span>
+                                        <span className="text-lg font-bold font-mono text-amber-700">{monthSum.negCashCount} Days</span>
+                                        <p className="text-[11px] text-slate-500 mt-1">Full year: {fySum.negCashCount} days</p>
                                     </div>
                                     <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
                                         <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Fixed Asset Ineligible ITC u/s 17(5)</span>
                                         <span className="text-lg font-bold font-mono text-rose-700">₹{(verification?.cashCompliance?.fixedAssetIneligibleItcAmount ?? 0).toLocaleString('en-IN')}</span>
                                     </div>
                                 </div>
+
+                                {cashScan && (monthObs.length === 0 ? (
+                                    <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center">
+                                        <p className="text-sm font-medium text-slate-700">No cash exceptions in {selectedMonth}</p>
+                                        <p className="mt-1 text-xs text-slate-500">Pick another month above to see the rest of {selectedFy}.</p>
+                                    </div>
+                                ) : (
+                                    <div className="overflow-x-auto rounded-xl border border-slate-200">
+                                        <table className="w-full text-xs">
+                                            <thead className="bg-slate-50 text-slate-600">
+                                                <tr className="border-b border-slate-200">
+                                                    <th scope="col" className="px-3 py-2.5 text-left font-semibold">Date</th>
+                                                    <th scope="col" className="px-3 py-2.5 text-left font-semibold">Violation</th>
+                                                    <th scope="col" className="px-3 py-2.5 text-left font-semibold">Party and voucher</th>
+                                                    <th scope="col" className="px-3 py-2.5 text-left font-semibold">Details and recommendation</th>
+                                                    <th scope="col" className="px-3 py-2.5 text-right font-semibold">Amount</th>
+                                                    <th scope="col" className="px-3 py-2.5 text-center font-semibold">Severity</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-100">
+                                                {monthObs.map((obs, i) => (
+                                                    <tr key={`${obs.date}-${obs.voucherNumber}-${i}`} className="align-top hover:bg-slate-50">
+                                                        <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums text-slate-600">{obs.date}</td>
+                                                        <td className="px-3 py-2.5 font-medium text-slate-800">{obs.type}</td>
+                                                        <td className="px-3 py-2.5">
+                                                            <div className="font-medium text-slate-900">{obs.partyName}</div>
+                                                            <div className="mt-0.5 font-mono text-[11px] text-slate-500">{obs.voucherNumber}</div>
+                                                        </td>
+                                                        <td className="max-w-md px-3 py-2.5">
+                                                            <div className="leading-relaxed text-slate-700">{obs.description}</div>
+                                                            <div className="mt-1 text-[11px] text-emerald-700"><span className="font-medium">Recommendation: </span>{obs.recommendation}</div>
+                                                        </td>
+                                                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums font-medium text-slate-900">₹{obs.amount.toLocaleString('en-IN')}</td>
+                                                        <td className="px-3 py-2.5 text-center font-semibold text-slate-700">{obs.severity}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                ))}
                             </div>
-                        )}
+                            );
+                        })()}
 
                         {/* 3.7 Labor Statutory Compliances vs Salary Sheets */}
                         {verificationSubTab === 'labor' && (

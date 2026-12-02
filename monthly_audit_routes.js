@@ -172,6 +172,17 @@ export function initMonthlyAuditDatabase(db) {
             );
         `);
 
+        // Full-year cash scan snapshot (Tally sync result), one row per client + FY
+        db.run(`
+            CREATE TABLE IF NOT EXISTS monthly_audit_cash_scans (
+                client_gstin TEXT NOT NULL,
+                fy TEXT NOT NULL,
+                snapshot TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (client_gstin, fy)
+            );
+        `);
+
         // Migration safety for newly added columns if table already exists
         db.run(`ALTER TABLE monthly_audits ADD COLUMN vouching_registers TEXT;`, () => {});
         db.run(`ALTER TABLE monthly_audits ADD COLUMN client_id TEXT;`, () => {});
@@ -214,6 +225,7 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
     app.use('/api/monthly-audits', auth);
     app.use('/api/audit-pending-points', auth);
     app.use('/api/monthly-audit-clients', auth);
+    app.use('/api/monthly-audit-cash-scans', auth);
 
     // Ensure DB tables exist
     initMonthlyAuditDatabase(db);
@@ -484,6 +496,35 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
                         }
                     );
                 }
+            }
+        );
+    });
+
+    // ─── Full-year cash scan snapshot (replaces the saved scan for this client + FY) ───
+    app.get('/api/monthly-audit-cash-scans', (req, res) => {
+        const clientGstin = String(req.query.client_gstin || '').trim();
+        const fy = String(req.query.fy || '').trim();
+        if (!clientGstin || !fy) return res.status(400).json({ success: false, error: 'client_gstin and fy are required' });
+        db.get(`SELECT snapshot, updated_at FROM monthly_audit_cash_scans WHERE client_gstin = ? AND fy = ?`, [clientGstin, fy], (err, row) => {
+            if (err) return res.status(500).json({ success: false, error: err.message });
+            let snapshot = null;
+            try { snapshot = row ? JSON.parse(row.snapshot) : null; } catch { snapshot = null; }
+            res.json({ success: true, snapshot, updatedAt: row?.updated_at ?? null });
+        });
+    });
+
+    app.post('/api/monthly-audit-cash-scans', (req, res) => {
+        const { client_gstin, fy, snapshot } = req.body || {};
+        if (!client_gstin || !fy || !snapshot || !Array.isArray(snapshot.observations)) {
+            return res.status(400).json({ success: false, error: 'client_gstin, fy and snapshot.observations are required' });
+        }
+        db.run(
+            `INSERT INTO monthly_audit_cash_scans (client_gstin, fy, snapshot, updated_at) VALUES (?, ?, ?, ?)
+             ON CONFLICT(client_gstin, fy) DO UPDATE SET snapshot = excluded.snapshot, updated_at = excluded.updated_at`,
+            [String(client_gstin).trim(), String(fy).trim(), JSON.stringify(snapshot), Date.now()],
+            function (err) {
+                if (err) return res.status(500).json({ success: false, error: err.message });
+                res.json({ success: true, message: 'Cash scan saved' });
             }
         );
     });
