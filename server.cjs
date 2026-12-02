@@ -122363,7 +122363,7 @@ var setupLicenseMonitoring = (officeId) => {
       }
     };
     pollGateway();
-    _heartbeatInterval = setInterval(pollGateway, 3e4);
+    _heartbeatInterval = setInterval(pollGateway, 3e5);
     return;
   }
   const q = (0, import_firestore2.query)((0, import_firestore2.collection)(firestore, "serial_keys"), (0, import_firestore2.where)("office_id", "==", officeId), (0, import_firestore2.where)("key_type", "==", "server"));
@@ -122598,7 +122598,7 @@ app.post("/api/network/stop-global", authenticateToken, async (req, res) => {
 });
 var LICENSE_API_URL = (process.env.LICENSE_API_URL || "https://vaswani-license-gateway.vercel.app").replace(/\/+$/, "");
 var LICENSE_GATEWAY_TOKEN = process.env.LICENSE_GATEWAY_TOKEN || "20ae6b484f23bc7f499760752c9171ff3661d8030138f255ad92a97346fd016e";
-async function callLicenseGateway(endpoint, body) {
+async function callLicenseGateway(endpoint, body, timeoutMs = 4e3) {
   if (!LICENSE_API_URL) return null;
   const headers = { "Content-Type": "application/json" };
   if (LICENSE_GATEWAY_TOKEN) headers["x-license-token"] = LICENSE_GATEWAY_TOKEN;
@@ -122606,7 +122606,7 @@ async function callLicenseGateway(endpoint, body) {
     method: "POST",
     headers,
     body: JSON.stringify(body)
-  }), 4e3);
+  }), timeoutMs);
   const data = await res.json().catch(() => ({}));
   return { status: res.status, ok: res.ok, data };
 }
@@ -122762,7 +122762,7 @@ app.post("/api/activate", authRateLimiter, async (req, res) => {
         osUser: osUser || import_os12.default.userInfo().username,
         clientIp,
         boundMac: SERVER_MAC
-      });
+      }, 15e3);
       if (!gw.ok) {
         return res.status(gw.status || 403).json({ error: gw.data?.error || "Activation rejected by Cloud License Gateway" });
       }

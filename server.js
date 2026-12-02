@@ -682,7 +682,7 @@ const setupLicenseMonitoring = (officeId) => {
             }
         };
         pollGateway();
-        _heartbeatInterval = setInterval(pollGateway, 30000);
+        _heartbeatInterval = setInterval(pollGateway, 5 * 60 * 1000);
         return;
     }
 
@@ -940,7 +940,7 @@ app.post('/api/network/stop-global', authenticateToken, async (req, res) => {
 const LICENSE_API_URL = (process.env.LICENSE_API_URL || 'https://vaswani-license-gateway.vercel.app').replace(/\/+$/, '');
 const LICENSE_GATEWAY_TOKEN = process.env.LICENSE_GATEWAY_TOKEN || '20ae6b484f23bc7f499760752c9171ff3661d8030138f255ad92a97346fd016e';
 
-async function callLicenseGateway(endpoint, body) {
+async function callLicenseGateway(endpoint, body, timeoutMs = 4000) {
     if (!LICENSE_API_URL) return null;
     const headers = { 'Content-Type': 'application/json' };
     if (LICENSE_GATEWAY_TOKEN) headers['x-license-token'] = LICENSE_GATEWAY_TOKEN;
@@ -948,7 +948,7 @@ async function callLicenseGateway(endpoint, body) {
         method: 'POST',
         headers,
         body: JSON.stringify(body)
-    }), 4000);
+    }), timeoutMs);
     const data = await res.json().catch(() => ({}));
     return { status: res.status, ok: res.ok, data };
 }
@@ -1130,7 +1130,7 @@ app.post('/api/activate', authRateLimiter, async (req, res) => {
                 osUser: osUser || os.userInfo().username,
                 clientIp,
                 boundMac: SERVER_MAC
-            });
+            }, 15000);
             if (!gw.ok) {
                 return res.status(gw.status || 403).json({ error: gw.data?.error || 'Activation rejected by Cloud License Gateway' });
             }
@@ -1319,82 +1319,24 @@ app.post('/api/keys/:key/unbind-device', authenticateToken, async (req, res) => 
 // --- LICENSE RESET ENDPOINT ---
 app.post('/api/reset-license', authRateLimiter, async (req, res) => {
     try {
-        let authorized = false;
-        const authHeader = req.headers['authorization'];
-        const bearerToken = authHeader && authHeader.split(' ')[1];
-
-        if (bearerToken && bearerToken !== 'null' && bearerToken !== 'undefined') {
-            try {
-                const decoded = jwt.verify(bearerToken, JWT_SECRET);
-                if (!isAdminUser(decoded)) {
-                    return res.status(403).json({ success: false, error: 'Admin privileges required to reset license.' });
-                }
-                authorized = true;
-            } catch (jwtErr) {
-                if (!req.body?.adminPassword) {
-                    return res.status(401).json({ success: false, error: 'Invalid or expired authorization token.' });
-                }
-            }
+        // No password: the reset is allowed only from this PC (loopback, not a tunnel).
+        const remoteAddr = String(req.socket.remoteAddress || '').replace('::ffff:', '');
+        const isLocalConn = ['127.0.0.1', '::1'].includes(remoteAddr) && !/loca\.lt/i.test(`${req.headers['host'] || ''} ${req.headers['x-forwarded-host'] || ''}`);
+        if (!isLocalConn) {
+            return res.status(403).json({ success: false, error: 'License reset is only allowed from this PC.' });
         }
 
-        if (!authorized) {
-            const { adminUsername, adminPassword } = req.body || {};
-            if (!adminPassword || typeof adminPassword !== 'string') {
-                return res.status(401).json({ success: false, error: 'Admin authentication or admin password is required to reset license.' });
-            }
-
-            const targetUser = String(adminUsername || 'admin').toLowerCase().trim();
-            let adminRecord = await new Promise((resolve) => {
-                db.get(
-                    `SELECT * FROM network_users WHERE LOWER(username) = ? AND LOWER(role) = 'admin' LIMIT 1`,
-                    [targetUser],
-                    (err, row) => resolve(row || null)
-                );
-            });
-
-            if (!adminRecord) {
-                const officeId = await getOfficeId();
-                if (officeId) {
-                    if (LICENSE_API_URL) {
-                        try {
-                            const gw = await callLicenseGateway('manageUsers', {
-                                action: 'verifyAdminPassword',
-                                officeId,
-                                username: targetUser,
-                                password: adminPassword
-                            });
-                            if (gw && gw.ok && gw.data?.valid) {
-                                authorized = true;
-                            } else {
-                                return res.status(401).json({ success: false, error: gw?.data?.error || 'Invalid admin password.' });
-                            }
-                        } catch {}
-                    } else {
-                        try {
-                            const snap = await withTimeout(
-                                getDocs(query(collection(firestore, 'network_users'), where('office_id', '==', officeId), where('role', '==', 'admin'))),
-                                3000
-                            );
-                            const matchDoc = snap.docs.find(d => String(d.data().username || '').toLowerCase().trim() === targetUser);
-                            if (matchDoc) adminRecord = matchDoc.data();
-                        } catch (cloudErr) {}
-                    }
-                }
-            }
-
-            if (!authorized && !adminRecord) {
-                return res.status(401).json({ success: false, error: 'Admin account not found. Cannot verify reset authorization.' });
-            }
-
-            if (!authorized) {
-                const storedHash = adminRecord.password_hash || adminRecord.password || '';
-                const passwordValid = storedHash.startsWith('$2')
-                    ? await bcrypt.compare(adminPassword, storedHash)
-                    : false;
-
-                if (!passwordValid) {
-                    return res.status(401).json({ success: false, error: 'Invalid admin password.' });
-                }
+        // Release this PC's seat on the cloud key while the key and device id are still known.
+        const officeId = await getOfficeId();
+        const activeKey = await getActiveSerialKey();
+        const deviceId = String(req.body?.deviceId || '').trim();
+        let cloudReleased = false;
+        if (LICENSE_API_URL && officeId && activeKey && deviceId) {
+            try {
+                const gw = await callLicenseGateway('manageKeys', { action: 'unbindDevice', officeId, key: activeKey, deviceId });
+                cloudReleased = Boolean(gw && gw.ok);
+            } catch (gwErr) {
+                console.warn('[License Reset] Could not release cloud seat:', gwErr.message);
             }
         }
 
@@ -1406,12 +1348,18 @@ app.post('/api/reset-license', authRateLimiter, async (req, res) => {
         SERVER_REVOKED = false;
         LICENSE_DELETED = false;
 
-        // 3. Clear local SQLite state
-        await new Promise((resolve, reject) => db.run(`DELETE FROM app_config WHERE key = 'office_id'`, (err) => (err ? reject(err) : resolve())));
+        // 3. Clear local activation (office + serial key) and local users
+        await new Promise((resolve, reject) => db.run(`DELETE FROM app_config WHERE key IN ('office_id', 'active_serial_key')`, (err) => (err ? reject(err) : resolve())));
         await new Promise((resolve, reject) => db.run(`DELETE FROM network_users`, (err) => (err ? reject(err) : resolve())));
 
-        console.log('[License Reset] Backend state fully cleared.');
-        res.json({ success: true, message: 'License and local state reset successfully.' });
+        console.log('[License Reset] Local activation cleared. Cloud seat released:', cloudReleased);
+        res.json({
+            success: true,
+            cloudReleased,
+            message: cloudReleased
+                ? 'License reset. This PC seat was released.'
+                : 'License reset on this PC. The cloud seat could not be released; ask the Super Admin to free it.'
+        });
     } catch (err) {
         console.error('RESET-LICENSE ERROR:', err);
         res.status(500).json({ error: err.message });

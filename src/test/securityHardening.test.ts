@@ -497,7 +497,7 @@ describe('Phase 37 Plan 01 - Enterprise Auth, Privilege & Transport Hardening', 
         expect(serverSrc).toContain('setupAuditStorageRoutes(app, db, userDataPath, authenticateToken);');
         expect(serverSrc).toMatch(/app\.post\('\/api\/tally-proxy',\s*authenticateToken,/);
         expect(serverSrc).toMatch(/app\.post\('\/api\/reset-license',\s*authRateLimiter,/);
-        expect(serverSrc).toContain("Admin authentication or admin password is required to reset license.");
+        expect(serverSrc).toContain("License reset is only allowed from this PC.");
         expect(serverSrc).toMatch(/app\.get\('\/api\/usage',\s*authenticateToken,/);
         expect(serverSrc).toMatch(/app\.post\('\/api\/usage\/increment',\s*authenticateToken,/);
         expect(serverSrc).toMatch(/app\.post\('\/ban',\s*authenticateToken,[\s\S]{0,120}!isAdminUser\(req\.user\)/);

@@ -140,22 +140,28 @@ async function checkServerLicense(req, res) {
   const data = docSnap.data() || {};
   const revoked = data.is_active === 0;
 
-  const patch = { status: 'online', last_seen: Date.now() };
+  const now = Date.now();
+  const patch = { status: 'online', last_seen: now };
   if (publicUrl) {
     patch.public_url = String(publicUrl);
     patch.is_global = true;
   }
+
+  // Scanning every office user is expensive, so the stale-user cleanup runs at most once per 10 minutes.
+  const runUserCleanup = now - Number(data.last_user_cleanup || 0) >= 10 * 60 * 1000;
+  if (runUserCleanup) patch.last_user_cleanup = now;
   await docSnap.ref.update(patch);
 
-  const activeSet = new Set((activeUsernames || []).map(u => String(u).toLowerCase().trim()));
-  const now = Date.now();
-  const usersSnap = await db.collection('network_users').where('office_id', '==', String(officeId)).get();
-  for (const uDoc of usersSnap.docs) {
-    const u = uDoc.data() || {};
-    const uname = String(u.username || '').toLowerCase().trim();
-    const recentHb = Number(u.last_active_at || 0) > 0 && (now - Number(u.last_active_at) < 180000);
-    if ((u.status || 'offline') === 'online' && !activeSet.has(uname) && !recentHb) {
-      await uDoc.ref.update({ status: 'offline', current_device_id: null });
+  if (runUserCleanup) {
+    const activeSet = new Set((activeUsernames || []).map(u => String(u).toLowerCase().trim()));
+    const usersSnap = await db.collection('network_users').where('office_id', '==', String(officeId)).get();
+    for (const uDoc of usersSnap.docs) {
+      const u = uDoc.data() || {};
+      const uname = String(u.username || '').toLowerCase().trim();
+      const recentHb = Number(u.last_active_at || 0) > 0 && (now - Number(u.last_active_at) < 180000);
+      if ((u.status || 'offline') === 'online' && !activeSet.has(uname) && !recentHb) {
+        await uDoc.ref.update({ status: 'offline', current_device_id: null });
+      }
     }
   }
 
@@ -692,12 +698,10 @@ async function handleSuperAdminRequest(req, res) {
 
   if (subAction === 'getOfficeData') {
     if (!officeId) return res.status(400).json({ error: 'officeId required' });
-    const [modSnap, keySnap, userSnap, logSnap, recoSnap] = await Promise.all([
+    const [modSnap, keySnap, userSnap] = await Promise.all([
       db.collection('module_usage').where('office_id', '==', officeId).get(),
       db.collection('serial_keys').where('office_id', '==', officeId).get(),
-      db.collection('network_users').where('office_id', '==', officeId).get(),
-      db.collection('audit_logs').where('office_id', '==', officeId).get(),
-      db.collection('reco_history').where('office_id', '==', officeId).get()
+      db.collection('network_users').where('office_id', '==', officeId).get()
     ]);
 
     const modules = modSnap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -713,7 +717,17 @@ async function handleSuperAdminRequest(req, res) {
     return res.json({
       modules,
       keys: keySnap.docs.map(d => ({ id: d.id, ...d.data() })),
-      networkUsers: userSnap.docs.map(d => getSafeUser(d.id, d.data())),
+      networkUsers: userSnap.docs.map(d => getSafeUser(d.id, d.data()))
+    });
+  }
+
+  if (subAction === 'getOfficeLogs') {
+    if (!officeId) return res.status(400).json({ error: 'officeId required' });
+    const [logSnap, recoSnap] = await Promise.all([
+      db.collection('audit_logs').where('office_id', '==', officeId).get(),
+      db.collection('reco_history').where('office_id', '==', officeId).get()
+    ]);
+    return res.json({
       activityLogs: logSnap.docs.map(d => ({ id: d.id, ...d.data() })),
       recoHistory: recoSnap.docs.map(d => ({ id: d.id, ...d.data() }))
     });

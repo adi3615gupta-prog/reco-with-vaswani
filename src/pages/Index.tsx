@@ -1776,6 +1776,22 @@ export default function Index() {
                     action: {
                       label: 'Confirm Reset',
                       onClick: async () => {
+                        try {
+                          const res = await safeApiFetch('/api/reset-license', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ deviceId })
+                          });
+                          const data = await res.json().catch(() => ({}));
+                          if (!res.ok || !data.success) {
+                            toast.error(data.error || 'License reset failed.');
+                            return;
+                          }
+                          if (!data.cloudReleased) alert(data.message);
+                        } catch {
+                          toast.error('Could not reach the local server. License was not reset.');
+                          return;
+                        }
                         localStorage.clear();
                         sessionStorage.clear();
                         if ((window as any).electronAPI?.setAppMode) await (window as any).electronAPI.setAppMode('server');
