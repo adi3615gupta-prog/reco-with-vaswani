@@ -96,15 +96,20 @@ function verdictHigherIsBetter(value: number, rule: { good: number; caution: num
     return 'bad';
 }
 
-/** Drawing power: A = paid stock less margin; B = closing debtors less margin; DP = A + B. */
+/**
+ * Drawing power: A = paid stock less margin; B = closing debtors less margin; DP = A + B.
+ * Only credit balances count as creditors, and paid stock never goes below zero, so a net debit
+ * creditor balance cannot add to stock.
+ */
 export function computeDrawingPower(dp: DpInputs) {
-    const paidStock = dp.stock - dp.creditors;
+    const creditorsUsed = Math.max(0, dp.creditors);
+    const paidStock = Math.max(0, dp.stock - creditorsUsed);
     const marginA = paidStock * DP_MARGINS.stock;
     const A = paidStock - marginA;
-    const debtorsAllowed = dp.debtors;
+    const debtorsAllowed = Math.max(0, dp.debtors);
     const marginB = debtorsAllowed * DP_MARGINS.debtors;
     const B = debtorsAllowed - marginB;
-    return { paidStock, marginA, A, debtorsAllowed, marginB, B, total: A + B };
+    return { creditorsUsed, paidStock, marginA, A, debtorsAllowed, marginB, B, total: A + B };
 }
 
 /**
@@ -115,7 +120,7 @@ export function computeDrawingPower(dp: DpInputs) {
  */
 export function mapTallyToInputs(
     ledgers: TallyLedgerLike[],
-    userEntries: { principalRepayment?: number } = {},
+    userEntries: { principalRepayment?: number; interestLedgerNames?: string[] } = {},
     groups: TallyGroupLike[] = []
 ): MappedInputs {
     const parentOf = new Map(groups.map(g => [g.name, g.parent] as const));
@@ -141,7 +146,11 @@ export function mapTallyToInputs(
     const expenses = pick(EXPENSE_GROUPS, 1);
     const profitRows: InputSource[] = [...income, ...expenses.map(e => ({ ...e, amount: -e.amount }))];
     const netWorth = [...capital, ...profitRows];
-    const interest = expenses.filter(e => /interest/i.test(e.name));
+    // Loan interest is only the ledgers the user names (any group). Nothing is guessed from the name.
+    const wanted = new Set((userEntries.interestLedgerNames ?? []).map(n => n.trim().toLowerCase()).filter(Boolean));
+    const interest: InputSource[] = ledgers
+        .filter(l => wanted.has(l.name.trim().toLowerCase()))
+        .map(l => ({ name: l.name, parent: l.parent, amount: l.signedClosingBalance }));
     const depreciation = expenses.filter(e => /depreciation/i.test(e.name));
     const principal: InputSource[] = [{ name: 'Entered by user', parent: '', amount: userEntries.principalRepayment ?? 0 }];
 
@@ -267,7 +276,7 @@ export function computeRatios(
         formula: '(Stock − Creditors) less 25% margin  +  Debtors less 40% margin',
         steps: [
             { label: 'Stock', figure: dp.stock, source: dsrc('stock') },
-            { label: 'Less: creditors', figure: dp.creditors, source: dsrc('creditors') },
+            { label: 'Less: creditors', figure: d.creditorsUsed, source: dsrc('creditors') },
             { label: 'Paid stock', figure: d.paidStock, source: '' },
             { label: 'Less: 25% margin on paid stock (A)', figure: d.marginA, source: '' },
             { label: 'Debtors (closing balance)', figure: dp.debtors, source: dsrc('debtors') },

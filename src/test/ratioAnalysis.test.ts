@@ -95,6 +95,14 @@ describe('drawing power (DP) procedure', () => {
         expect(dp.total).toBeCloseTo(900);
     });
 
+    it('a net debit creditor balance does not add to paid stock', () => {
+        // No stock; creditors net to a debit of 14,69,949 (negative in the Tally sign used here)
+        const dp = computeDrawingPower({ stock: 0, creditors: -1469949, debtors: 28409 });
+        expect(dp.paidStock).toBe(0);
+        expect(dp.A).toBe(0);
+        expect(dp.total).toBeCloseTo(28409 * 0.6);
+    });
+
     it('the Drawing Power card shows the DP amount in rupees with its steps', () => {
         const rs = computeRatios(inputs(), undefined, { stock: 1000, creditors: 200, debtors: 500 });
         const d = byId(rs, 'dp');
@@ -150,6 +158,31 @@ describe('custom Tally groups roll up to their primary group', () => {
     });
 });
 
+describe('DSCR interest comes only from the loan-interest ledgers the user names', () => {
+    const ledgers = [
+        { name: 'GST Interest', parent: 'Indirect Expenses', signedClosingBalance: 4259 },
+        { name: 'Interest on Tds', parent: 'Indirect Expenses', signedClosingBalance: 6281 },
+        { name: 'HDFC Term Loan Interest', parent: 'Indirect Expenses', signedClosingBalance: 30 },
+        { name: 'ICICI OD Interest', parent: 'Indirect Expenses', signedClosingBalance: 20 },
+    ];
+
+    it('no loan-interest ledger named means zero interest, GST and TDS interest are never counted', () => {
+        const m = mapTallyToInputs(ledgers, { principalRepayment: 0 });
+        expect(m.values.interest).toBe(0);
+    });
+
+    it('sums every ledger named, in any group', () => {
+        const m = mapTallyToInputs(ledgers, { principalRepayment: 0, interestLedgerNames: ['HDFC Term Loan Interest', 'ICICI OD Interest'] });
+        expect(m.values.interest).toBe(50);
+        expect(m.sources.interest.map(s => s.name)).toEqual(['HDFC Term Loan Interest', 'ICICI OD Interest']);
+    });
+
+    it('matches names ignoring case and surrounding spaces', () => {
+        const m = mapTallyToInputs(ledgers, { principalRepayment: 0, interestLedgerNames: ['  hdfc term loan interest '] });
+        expect(m.values.interest).toBe(30);
+    });
+});
+
 describe('net worth = capital plus current-year profit', () => {
     it('a debit (deficit) capital balance with a loss gives negative net worth', () => {
         const m = mapTallyToInputs([
@@ -184,7 +217,7 @@ describe('mapTallyToInputs: Tally ledgers to ratio inputs', () => {
     });
 
     it('takes debt and capital from Tally, and profit from income minus expenses', () => {
-        const m = mapTallyToInputs(ledgers, { principalRepayment: 50 });
+        const m = mapTallyToInputs(ledgers, { principalRepayment: 50, interestLedgerNames: ['Bank Interest Paid'] });
         expect(m.values.totalDebt).toBe(300);
         // capital 200 + current-year profit 120
         expect(m.values.netWorth).toBe(320);

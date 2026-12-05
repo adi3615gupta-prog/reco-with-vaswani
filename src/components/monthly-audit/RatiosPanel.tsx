@@ -22,6 +22,7 @@ export default function RatiosPanel({ port }: { port: number }) {
     const [ledgers, setLedgers] = useState<TallyLedgerLike[] | null>(null);
     const [groups, setGroups] = useState<TallyGroupLike[]>([]);
     const [principal, setPrincipal] = useState<number>(0);
+    const [interestNames, setInterestNames] = useState<string>('');
     const [connectState, setConnectState] = useState<'idle' | 'checking' | 'connected' | 'offline'>('idle');
     const [syncMsg, setSyncMsg] = useState<string>('');
     const [selected, setSelected] = useState<RatioResult['id'] | null>(null);
@@ -30,9 +31,10 @@ export default function RatiosPanel({ port }: { port: number }) {
     // Ratios are derived from the last Sync plus the principal entry. No Tally call on edit.
     const ratios = useMemo(() => {
         if (!ledgers) return null;
-        const m = mapTallyToInputs(ledgers, { principalRepayment: principal }, groups);
+        const interestLedgerNames = interestNames.split(',').map(n => n.trim()).filter(Boolean);
+        const m = mapTallyToInputs(ledgers, { principalRepayment: principal, interestLedgerNames }, groups);
         return computeRatios(m.values, m.sources, m.dp, m.dpSources);
-    }, [ledgers, groups, principal]);
+    }, [ledgers, groups, principal, interestNames]);
 
     // Connect always pings Tally now. A previous "connected" state is never reused.
     const handleConnect = async (): Promise<boolean> => {
@@ -82,6 +84,10 @@ export default function RatiosPanel({ port }: { port: number }) {
                 <label className="flex flex-col text-xs font-semibold text-slate-600 gap-1">
                     Principal repayment (₹, not in Tally)
                     <input type="number" min={0} value={principal} onChange={e => setPrincipal(Number(e.target.value) || 0)} className="min-h-11 w-56 px-3 rounded-xl border border-slate-200 text-sm text-slate-900" />
+                </label>
+                <label className="flex flex-col text-xs font-semibold text-slate-600 gap-1 w-full">
+                    Loan interest ledgers (Tally ledger names, comma-separated)
+                    <input type="text" value={interestNames} onChange={e => setInterestNames(e.target.value)} placeholder="e.g. HDFC Term Loan Interest, ICICI OD Interest" className="min-h-11 px-3 rounded-xl border border-slate-200 text-sm text-slate-900" />
                 </label>
                 <p role="status" className="text-xs text-slate-500 w-full">
                     {connectState === 'connected' && 'Tally connected. '}
