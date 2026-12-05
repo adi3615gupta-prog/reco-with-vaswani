@@ -41,6 +41,7 @@ import {
   parseTallyResponse,
   isPriorFyInvoice,
 } from '@/lib/gstr2bTallyEngine';
+import { exportPriorFyReportXlsx } from '@/lib/priorFyReport';
 import {
   generateMultiEntryXml,
   generateMasterLedgersXml,
@@ -554,7 +555,7 @@ export const Gstr2bDirectEntryTab: React.FC<Gstr2bDirectEntryTabProps> = ({
       return;
     }
 
-    executePush(invoicesToPush, { snapPriorFy: true });
+    executePush(invoicesToPush, { snapPriorFy: false });
   };
 
   const executePush = async (invoicesToPush: Gstr2bInvoiceRow[], options?: { snapPriorFy?: boolean }) => {
@@ -1843,7 +1844,7 @@ export const Gstr2bDirectEntryTab: React.FC<Gstr2bDirectEntryTabProps> = ({
               We detected <strong className="text-amber-700 font-bold">{priorFyConfirmPayload?.priorInvoices.length}</strong> invoice(s) dated prior to Financial Year <strong>{financialYear}</strong> (dated in March or earlier).
             </p>
             <div className="p-2.5 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 text-[11px] leading-relaxed">
-              <strong>Tally Books Rule:</strong> Company books in Tally begin on <strong>01-Apr-{financialYear.slice(0, 4)}</strong>. Creating vouchers before this date will cause Tally to reject them with <em>"The date is Out of Range!"</em>.
+              <strong>Not pushed:</strong> these invoices belong to an earlier financial year, so they are not sent to Tally. Download the report to keep a record.
             </div>
 
             {/* Invoices Preview */}
@@ -1856,16 +1857,11 @@ export const Gstr2bDirectEntryTab: React.FC<Gstr2bDirectEntryTabProps> = ({
                   </div>
                   <div className="text-right whitespace-nowrap">
                     <span className="text-amber-800 font-semibold">{inv.idt}</span>
-                    <span className="text-slate-400 mx-1">➔</span>
-                    <span className="text-emerald-700 font-bold">01-Apr-{financialYear.slice(0, 4)}</span>
                   </div>
                 </div>
               ))}
             </div>
 
-            <p className="text-[11px] text-slate-500 italic">
-              * Original bill date is 100% preserved in Tally's Reference Date and Narration.
-            </p>
           </div>
 
           <DialogFooter className="flex flex-col sm:flex-row gap-2">
@@ -1875,6 +1871,13 @@ export const Gstr2bDirectEntryTab: React.FC<Gstr2bDirectEntryTabProps> = ({
               className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
             >
               Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => exportPriorFyReportXlsx(priorFyConfirmPayload?.priorInvoices || [], financialYear)}
+              className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-xs"
+            >
+              Download prior-FY report ({priorFyConfirmPayload?.priorInvoices.length})
             </button>
             {priorFyConfirmPayload && priorFyConfirmPayload.currentFyOnly.length > 0 && (
               <button
@@ -1889,17 +1892,6 @@ export const Gstr2bDirectEntryTab: React.FC<Gstr2bDirectEntryTabProps> = ({
                 Skip Prior FY ({priorFyConfirmPayload.currentFyOnly.length})
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                const list = priorFyConfirmPayload?.allInvoices || [];
-                setPriorFyConfirmOpen(false);
-                executePush(list, { snapPriorFy: true });
-              }}
-              className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-xs"
-            >
-              Adjust to 01-Apr & Push ({priorFyConfirmPayload?.allInvoices.length})
-            </button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
