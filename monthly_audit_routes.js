@@ -935,6 +935,41 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
             .catch((err) => res.status(500).json({ success: false, error: err.message }));
     };
     // Records whether the cloud copy of an approval is still to be confirmed (senior only)
+    // Website data file (shared bundle format: finpulse-web/src/lib/webApi/bundle.ts). One transaction; rows replace by id;
+    // tables outside the list are ignored. Importing the same file twice leaves the same rows.
+    const BUNDLE_TABLES = ['monthly_audits', 'audit_checklists', 'audit_observations', 'audit_pending_points', 'audit_verification_data', 'audit_voucher_samples', 'monthly_audit_clients', 'monthly_audit_cash_scans'];
+    const dbAll = (sql, params = []) => new Promise((resolve, reject) => {
+        db.all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows)));
+    });
+    app.post('/api/monthly-audits/import-bundle', lockWrites, async (req, res) => {
+        const b = req.body || {};
+        if (b.format !== 'finpulse-monthly-audit') return res.status(400).json({ success: false, error: 'Not a FinPulse Monthly Audit data file (wrong format).' });
+        if (typeof b.version !== 'number' || b.version > 1) return res.status(400).json({ success: false, error: `Unsupported data file version ${String(b.version)}. Update the app to open it.` });
+        const counts = {};
+        try {
+            await dbRun('BEGIN IMMEDIATE');
+            for (const table of BUNDLE_TABLES) {
+                const rows = Array.isArray(b.tables?.[table]) ? b.tables[table] : null;
+                if (!rows) continue;
+                const cols = (await dbAll(`PRAGMA table_info(${table})`)).map((c) => c.name);
+                let n = 0;
+                for (const row of rows) {
+                    const keys = Object.keys(row).filter((k) => cols.includes(k));
+                    if (!keys.includes('id')) continue;
+                    const values = keys.map((k) => (row[k] !== null && typeof row[k] === 'object' ? JSON.stringify(row[k]) : row[k]));
+                    await dbRun(`INSERT OR REPLACE INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`, values);
+                    n++;
+                }
+                counts[table] = n;
+            }
+            await dbRun('COMMIT');
+            res.json({ success: true, counts });
+        } catch (err) {
+            await dbRun('ROLLBACK').catch(() => {});
+            res.status(500).json({ success: false, error: err.message });
+        }
+    });
+
     app.post('/api/monthly-audits/:id/cloud-sync-state', requireSeniorRole, (req, res) => {
         const pending = req.body && req.body.pending ? 1 : 0;
         db.run(
