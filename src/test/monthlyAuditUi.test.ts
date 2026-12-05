@@ -10,6 +10,16 @@ import {
     autoPopulateMonthlyAudit
 } from '../lib/monthlyAuditEngine';
 
+
+// The suite is split into step components in phase 50: test the parent page and its step files together
+const readSuiteSource = (): string => {
+  const pageDir = path.resolve(__dirname, '../pages');
+  const stepDir = path.resolve(__dirname, '../components/monthly-audit');
+  const steps = fs.existsSync(stepDir) ? fs.readdirSync(stepDir).filter(f => f.endsWith('.tsx')).map(f => fs.readFileSync(path.join(stepDir, f), 'utf8')) : [];
+  const nextStepLib = fs.readFileSync(path.resolve(__dirname, '../lib/monthlyAuditNextStep.ts'), 'utf8');
+  return [fs.readFileSync(path.join(pageDir, 'MonthlyAuditSuite.tsx'), 'utf8'), ...steps, nextStepLib].join('\n');
+};
+
 describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
 
     it('Navigation: AppShell registers Suite 08 in CONSOLIDATED_SUITES and AppRoute', () => {
@@ -44,7 +54,7 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
 
     it('UI Component: MonthlyAuditSuite.tsx implements all 5 core sections and Maker-Checker flow', () => {
         const suitePath = path.resolve(__dirname, '../pages/MonthlyAuditSuite.tsx');
-        const content = fs.readFileSync(suitePath, 'utf8');
+        const content = readSuiteSource();
 
         // Check top control bar
         expect(content).toContain('selectedClientGstin');
@@ -52,24 +62,24 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
         expect(content).toContain('selectedMonth');
         expect(content).toContain('Tally Port 9000');
         expect(content).toContain('Auto-Populate');
-        expect(content).toContain('Zero-Merge Excel');
+        expect(content).toContain('Working paper (Excel, multi-tab)');
 
         // Check Maker-Checker stepper
-        expect(content).toContain('1. Draft');
-        expect(content).toContain('2. Senior Review');
-        expect(content).toContain('3. Approved');
-        expect(content).toContain('4. Released to Client');
-        expect(content).toContain('Junior Article');
-        expect(content).toContain('Senior CA Partner');
-        expect(content).toContain('Submit for Senior Review');
-        expect(content).toContain('Approve &amp; Sign-Off');
-        expect(content).toContain('Request Revision');
-        expect(content).toContain('Release Report to Client');
+        expect(content).toContain('Draft');
+        expect(content).toContain('Waiting for senior review');
+        expect(content).toContain('Approved');
+        expect(content).toContain('Released to client');
+        expect(content).toContain('Next step');
+        expect(content).toContain('Approve and sign off');
+        expect(content).toContain('Submit for senior review');
+        expect(content).toContain('Approve and sign off');
+        expect(content).toContain('Ask for changes');
+        expect(content).toContain('Release report to client');
 
         // Check Primary Ribbon Tabs (Adjusted Serials with Profitability Status)
         expect(content).toContain('1. Basic Details &amp; Scope');
         expect(content).toContain('2. Profitability Status');
-        expect(content).toContain('3. Core Verification Workings (3.1–3.7)');
+        expect(content).toContain('3. Core Verification Workings (3.1–3.13)');
         expect(content).toContain('4. Current Period Observations');
         expect(content).toContain('5. Previous Audit Pending Points');
 
@@ -90,8 +100,12 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
         // 26AS inputs recompute the mismatch from both entered values
         expect(content).toContain('form26AS_MismatchAmount: Math.abs(books - portal)');
         expect(content).toContain('3.5 ROC Charges');
-        expect(content).toContain('3.6 Cash 40A(3) & FA');
-        expect(content).toContain('3.7 Labor Compliances');
+        expect(content).toContain('3.6 Cash 40A(3)');
+        expect(content).toContain('3.7 Fixed assets');
+        expect(content).toContain('3.8 Provisions');
+        expect(content).toContain('3.9 Capital account');
+        expect(content).toContain('3.10 Labour Compliances');
+        expect(content).toContain('3.11 Debtors & creditors');
 
         // Check statutory rules in UI
         expect(content).toContain('DRC-01B Notice Risk');
@@ -153,7 +167,7 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
 
     it('Section 3.1: 12-Month Sales Register vs GSTR-1 vs GSTR-3B 3-Way Reconciliation Matrix', () => {
         const suitePath = path.resolve(__dirname, '../pages/MonthlyAuditSuite.tsx');
-        const content = fs.readFileSync(suitePath, 'utf8');
+        const content = readSuiteSource();
 
         // Check Table & Section Headers
         expect(content).toContain('3.1 Sales Register vs GSTR-1 vs GSTR-3B Reconciliation');
@@ -192,7 +206,7 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
 
     it('Section 3.2: 12-Month Purchase Register vs GSTR-2B Inward ITC Reconciliation Matrix (No Taxable Column)', () => {
         const suitePath = path.resolve(__dirname, '../pages/MonthlyAuditSuite.tsx');
-        const content = fs.readFileSync(suitePath, 'utf8');
+        const content = readSuiteSource();
 
         // Check Table & Section Headers
         expect(content).toContain('3.2 Purchase Register vs GSTR-2B Inward ITC Reconciliation');
@@ -220,7 +234,7 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
 
     it('Section 3.4: 4-Column Bank, Borrowings & Investments Reconciliation (Type, Name, Balance, Status & Comment)', () => {
         const suitePath = path.resolve(__dirname, '../pages/MonthlyAuditSuite.tsx');
-        const content = fs.readFileSync(suitePath, 'utf8');
+        const content = readSuiteSource();
 
         // Check Section 3.4 Title
         expect(content).toContain('3.4.1 Bank Statements');
@@ -228,10 +242,9 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
         expect(content).toContain('3.4.3 Form 26AS / AIS Reco');
 
         // Check 4 Columns
-        expect(content).toContain('1. Type');
-        expect(content).toContain('2. Account / Facility Name');
-        expect(content).toContain('3. Balance (₹)');
-        expect(content).toContain('4. Status (Match / Not Matched / Self Comment) &amp; Comment');
+        expect(content).toContain('Account name');
+        expect(content).toContain('Balance (₹)');
+        expect(content).toContain('aria-label="Preset notes"');
 
         // Check Type options
         expect(content).toContain('BANK_FACILITY_TYPES');
@@ -249,17 +262,16 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
         expect(content).toContain('Not Matched');
         expect(content).toContain('Self Comment');
         expect(content).toContain('STANDARD_BANK_AUDIT_COMMENTS');
-        expect(content).toContain('BRS verified - Zero discrepancy');
 
         // Check action buttons and totals
-        expect(content).toContain('Add Bank / Facility');
-        expect(content).toContain('Reset Defaults');
+        expect(content).toContain('Add row');
+        expect(content).toContain('Sync from Tally');
         expect(content).toContain('FULL TOTAL');
     });
 
     it('Sections 3.1 & 3.2: Excel sheet attachments for Sales GST Working & Purchase Reco tabs', () => {
         const suitePath = path.resolve(__dirname, '../pages/MonthlyAuditSuite.tsx');
-        const content = fs.readFileSync(suitePath, 'utf8');
+        const content = readSuiteSource();
 
         // Check Sales Excel attachment UI elements
         expect(content).toContain('Attach Sales GST Working Excel (Audit Evidence)');
@@ -280,7 +292,7 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
 
     it('Section 3.5: ROC Charges & Loan Borrowing Mapping Table (Whether Charges Created or Not)', () => {
         const suitePath = path.resolve(__dirname, '../pages/MonthlyAuditSuite.tsx');
-        const content = fs.readFileSync(suitePath, 'utf8');
+        const content = readSuiteSource();
 
         // Check Section 3.5 Title
         expect(content).toContain('3.5 New Borrowings &amp; ROC Charge Creation / Satisfaction (CHG-1 / CHG-4)');
@@ -318,7 +330,7 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
 
     it('UI & Firebase: MonthlyAuditSuite.tsx integrates Firebase Cloud Remote Sync and Senior Selection modal', () => {
         const suitePath = path.resolve(__dirname, '../pages/MonthlyAuditSuite.tsx');
-        const content = fs.readFileSync(suitePath, 'utf8');
+        const content = readSuiteSource();
 
         // Check Firebase imports and live indicators
         expect(content).toContain('submitAuditForSeniorReviewInFirebase');

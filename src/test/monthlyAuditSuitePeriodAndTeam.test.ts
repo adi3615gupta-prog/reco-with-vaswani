@@ -119,7 +119,7 @@ describe('Suite 08: Auditor Details, Engagement Team & Dual Period Modes (Single
             pendingPoints: []
         };
 
-        const base64 = generateMonthlyAuditBase64(bundle);
+        const base64 = generateMonthlyAuditBase64(bundle, { checkExtras: {} });
         expect(base64.workbookBase64).toBeDefined();
         expect(base64.workbookBase64.length).toBeGreaterThan(100);
         expect(base64.filename).toContain('Monthly_Audit_Working_Paper');

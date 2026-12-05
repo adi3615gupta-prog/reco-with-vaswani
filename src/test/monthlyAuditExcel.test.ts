@@ -124,9 +124,10 @@ describe('Suite 08: Monthly Audit Excel Working Paper Exporter', () => {
             ]
         };
 
-        const wb = generateMonthlyAuditWorkbook(bundle);
+        const wb = generateMonthlyAuditWorkbook(bundle, { checkExtras: {} });
 
         const expectedSheets = [
+            'Checks at a glance',
             'Audit_Cover_&_Scope',
             'Profitability_Statement',
             'Verification_Checklist',
@@ -218,15 +219,46 @@ describe('Suite 08: Monthly Audit Excel Working Paper Exporter', () => {
         expect(faWs['A4'].v).toContain('ROC CHARGES & BORROWINGS MAPPING');
         expect(faWs['A5'].v).toBe('LENDER / FACILITY NAME');
         expect(faWs['D5'].v).toBe('CHARGE STATUS (CHG-1 / CHG-4)');
-        expect(faWs['A6'].v).toContain('HDFC Bank');
-        expect(faWs['D6'].v).toContain('Charge Created');
-        expect(faWs['A17'].v).toContain('BANKING, BORROWINGS & INVESTMENTS RECONCILIATION');
-        expect(faWs['A18'].v).toBe('TYPE');
-        expect(faWs['B18'].v).toBe('ACCOUNT / FACILITY NAME');
-        expect(faWs['C18'].v).toBe('BALANCE (₹)');
-        expect(faWs['D18'].v).toBe('STATUS & AUDITOR COMMENT');
-        expect(faWs['A19'].v).toBe('Bank Account');
-        expect(faWs['B19'].v).toBe('Primary Current Account');
+        expect(faWs['A6'].v).toContain('TOTAL BORROWINGS MONITORED'); // no sample lenders pre-filled
+        // Row numbers move with the ROC list length, so find the bank section by its title.
+        const bankTitleRow = Object.keys(faWs)
+            .filter(k => /^A\d+$/.test(k) && String(faWs[k].v).includes('BANKING, BORROWINGS & INVESTMENTS RECONCILIATION'))
+            .map(k => Number(k.slice(1)))[0];
+        expect(bankTitleRow).toBeGreaterThan(0);
+        expect(faWs[`A${bankTitleRow + 1}`].v).toBe('TYPE');
+        expect(faWs[`B${bankTitleRow + 1}`].v).toBe('ACCOUNT / FACILITY NAME');
+        expect(faWs[`C${bankTitleRow + 1}`].v).toBe('BALANCE (₹)');
+        expect(faWs[`D${bankTitleRow + 1}`].v).toBe('STATUS & AUDITOR COMMENT');
+        expect(faWs[`A${bankTitleRow + 2}`].v).toBe('TOTAL FACILITY BALANCE'); // no pre-filled bank rows
+        expect(faWs[`B${bankTitleRow + 2}`].v).toBe('0 Accounts/Facilities');
+    });
+
+    it('puts a Checks at a glance sheet first, with 15 rows and a crux column on observations', async () => {
+        const autoResult = await autoPopulateMonthlyAudit({
+            clientGstin: '27AAGCD4105L1ZO',
+            clientName: 'DYP INFRAPROJECTS PRIVATE LIMITED',
+            fy: '2025-26',
+            month: 'October'
+        });
+        const bundle: MonthlyAuditExportBundle = {
+            header: autoResult.header,
+            checklists: autoResult.checklists,
+            verification: autoResult.verification,
+            observations: [{
+                id: '1', auditId: '101', title: 'Late fee', description: '', riskCategory: 'GST', status: 'Open',
+                suggestedAction: 'Pay the late fee.'
+            }],
+            pendingPoints: []
+        };
+        const wb = generateMonthlyAuditWorkbook(bundle, { checkExtras: {} });
+        expect(wb.SheetNames[0]).toBe('Checks at a glance');
+        const rows = XLSX.utils.sheet_to_json<Record<string, any>>(wb.Sheets['Checks at a glance']);
+        expect(rows).toHaveLength(15);
+        expect(Object.keys(rows[0])).toEqual(['Check', 'Title', 'Status', 'Key figure', 'Crux']);
+        expect(rows.every(r => r['Key figure'] !== 0)).toBe(true);
+        expect(wb.Sheets['Checks at a glance']['!merges'] || []).toHaveLength(0);
+        const obs = XLSX.utils.sheet_to_json<Record<string, any>>(wb.Sheets['Current_Year_Observations'], { range: 3 });
+        expect(obs[0]['CRUX']).toBe('Pay the late fee.');
     });
 
     it('Base64 Serializer: exports a valid Base64 string for direct client auto-save', async () => {
@@ -268,7 +300,7 @@ describe('Suite 08: Monthly Audit Excel Working Paper Exporter', () => {
             pendingPoints: []
         };
 
-        const result = generateMonthlyAuditBase64(bundle);
+        const result = generateMonthlyAuditBase64(bundle, { checkExtras: {} });
 
         expect(result.clientName).toBe('DYP INFRAPROJECTS PRIVATE LIMITED');
         expect(result.gstin).toBe('27AAGCD4105L1ZO');

@@ -6,7 +6,7 @@ import {
   Mail, Phone, ShieldAlert, FileSpreadsheet, Layers,
   PieChart, ArrowRight, Clock, Plus, Users, ChevronDown, ChevronUp, Sparkles, Check,
   FileText, MessageSquare, Copy, Activity, Building2, ExternalLink, Share2,
-  Zap, Lock, Calculator, Save, History, X
+  Zap, Lock, Calculator, Save, History, X, ShieldCheck
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { cardReveal } from '@/components/ui/blur-fade';
@@ -1371,20 +1371,6 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
         if (Math.abs(party.closingBalance) < 0.01 && !isCashLedger(party.partyName, metadata)) activeParties.delete(key);
       }
 
-      // Closing on evaluationDate = Tally's current closing minus the movement after it
-      netAfter.forEach((net, key) => {
-        const led = parsedAllLedgers.get(key);
-        if (led) {
-          const dr = (led.isDebit ? led.closingBalance : -led.closingBalance) - net;
-          led.closingBalance = Math.abs(dr);
-          led.isDebit = dr > 0;
-        }
-        const party = activeParties.get(key);
-        if (party) party.closingBalance += party.parentGroup === 'Sundry Creditors' ? net : -net;
-      });
-      for (const [key, party] of activeParties) {
-        if (Math.abs(party.closingBalance) < 0.01 && party.parentGroup !== ('Cash Account' as any)) activeParties.delete(key);
-      }
 
       toast.loading("Processing FIFO calculations and opening balances...", { id: syncToastId });
       const parsedDebtors: AuditParty[] = [];
@@ -3072,6 +3058,159 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
     );
   }
 
+  // ─── Creditor & debtor finalisation scrutiny: query list from the Tally scan ───
+  if (selectedSubModule === 'creditor-finalisation') {
+    const fmtRs = (n: number) => `₹${Math.round(Math.abs(n)).toLocaleString('en-IN')}`;
+    const q = scrutinySearch.trim().toLowerCase();
+    const categories = Array.from(new Set(scrutinyObservations.map(o => o.category))).sort();
+    const visibleObs = scrutinyObservations.filter(o =>
+      (scrutinyCategoryFilter === 'All' || o.category === scrutinyCategoryFilter) &&
+      (!q || o.partyName.toLowerCase().includes(q) || o.queryDescription.toLowerCase().includes(q))
+    );
+    const highCount = scrutinyObservations.filter(o => o.severity === 'High').length;
+    const amountInvolved = scrutinyObservations.reduce((s, o) => s + (o.amount || 0), 0);
+    const partiesFlagged = new Set(scrutinyObservations.map(o => o.partyName.toUpperCase())).size;
+    const severityStyle: Record<string, string> = {
+      High: 'bg-rose-50 text-rose-700 border-rose-200',
+      Medium: 'bg-amber-50 text-amber-800 border-amber-200',
+      Low: 'bg-slate-100 text-slate-700 border-slate-200'
+    };
+    return (
+      <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-100 text-slate-900 font-sans">
+        <div className="w-full min-h-full space-y-5 p-4 sm:p-6 lg:p-8">
+
+          {/* Header */}
+          <div className="rounded-2xl bg-gradient-to-r from-indigo-600 via-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-600/20 p-5 sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <button
+                  onClick={() => setSelectedSubModule('debtors-creditors')}
+                  aria-label="Back to debtors and creditors"
+                  className="w-10 h-10 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors"
+                >
+                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <div>
+                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Debtor &amp; creditor finalisation scrutiny</h1>
+                  <p className="text-indigo-100 mt-0.5 text-xs sm:text-sm">{companyName} · FY {getAuditFy()} · as on {evaluationDate}</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={handleConnectAndRunFinalisationScrutiny}
+                  disabled={connectionStatus !== 'connected' || isScrutinyLoading}
+                  className="h-9 px-3.5 bg-white/15 hover:bg-white/25 text-white text-xs font-semibold rounded-lg flex items-center gap-2 disabled:opacity-40 transition-colors"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isScrutinyLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  {isScrutinyLoading ? 'Scanning...' : 'Re-run scan'}
+                </button>
+                <button
+                  onClick={() => { exportFinalisationScrutinyToExcel(scrutinyObservations, companyName); toast.success('Finalisation scrutiny exported'); }}
+                  disabled={scrutinyObservations.length === 0}
+                  className="h-9 px-3.5 bg-white text-indigo-700 hover:bg-indigo-50 text-xs font-bold rounded-lg flex items-center gap-2 disabled:opacity-40 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  Export Excel
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Summary */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+              <p className="text-[11px] font-semibold text-slate-500">Queries raised</p>
+              <p className="mt-1 text-2xl font-bold font-mono tabular-nums">{scrutinyObservations.length}</p>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+              <p className="text-[11px] font-semibold text-slate-500">High severity</p>
+              <p className={`mt-1 text-2xl font-bold font-mono tabular-nums ${highCount > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{highCount}</p>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+              <p className="text-[11px] font-semibold text-slate-500">Parties flagged</p>
+              <p className="mt-1 text-2xl font-bold font-mono tabular-nums">{partiesFlagged}</p>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+              <p className="text-[11px] font-semibold text-slate-500">Amount involved</p>
+              <p className="mt-1 text-2xl font-bold font-mono tabular-nums">{fmtRs(amountInvolved)}</p>
+            </div>
+          </div>
+
+          {/* Filters */}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+              <input
+                type="text"
+                aria-label="Search party or query"
+                placeholder="Search party or query"
+                value={scrutinySearch}
+                onChange={(e) => setScrutinySearch(e.target.value)}
+                className="h-9 w-64 pl-9 pr-3 text-xs bg-white border border-slate-200 rounded-xl outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+              />
+            </div>
+            <div className="relative">
+              <Filter className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+              <select
+                aria-label="Filter by category"
+                value={scrutinyCategoryFilter}
+                onChange={(e) => setScrutinyCategoryFilter(e.target.value)}
+                className="h-9 pl-9 pr-3 text-xs bg-white border border-slate-200 rounded-xl outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+              >
+                <option value="All">All categories</option>
+                {categories.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </div>
+            <span className="text-xs text-slate-500">Showing {visibleObs.length} of {scrutinyObservations.length}</span>
+          </div>
+
+          {/* Query list */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            {scrutinyObservations.length === 0 ? (
+              <div className="px-5 py-12 text-center">
+                <p className="text-sm font-semibold text-slate-700">No scrutiny run yet</p>
+                <p className="mt-1 text-xs text-slate-500">Connect to Tally, then run the scan from this page or the debtors and creditors page.</p>
+              </div>
+            ) : visibleObs.length === 0 ? (
+              <div className="px-5 py-12 text-center">
+                <p className="text-sm font-semibold text-slate-700">No queries match this filter</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[960px] text-left text-[13px] border-collapse">
+                  <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th scope="col" className="px-4 py-2.5 w-[18%]">Party</th>
+                      <th scope="col" className="px-4 py-2.5 w-[16%]">Category</th>
+                      <th scope="col" className="px-4 py-2.5 w-[9%]">Severity</th>
+                      <th scope="col" className="px-4 py-2.5 w-[27%]">Query</th>
+                      <th scope="col" className="px-4 py-2.5 w-[22%]">Suggested action</th>
+                      <th scope="col" className="px-4 py-2.5 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {visibleObs.map((o, i) => (
+                      <tr key={o.id || i} className="hover:bg-slate-50/60 align-top">
+                        <td className="px-4 py-2.5 font-medium text-slate-900">{o.partyName}</td>
+                        <td className="px-4 py-2.5 text-slate-700">{o.category}</td>
+                        <td className="px-4 py-2.5">
+                          <span className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold ${severityStyle[o.severity] || severityStyle.Low}`}>{o.severity}</span>
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-700 leading-snug">{o.queryDescription}</td>
+                        <td className="px-4 py-2.5 text-slate-600 leading-snug">{o.suggestedAction}</td>
+                        <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-900">{o.amount !== undefined ? fmtRs(o.amount) : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // ─── Debtors & creditors: full-page workspace ───
   const inr = (n: number) => `₹${Math.round(Math.abs(n)).toLocaleString('en-IN')}`;
   const SMALL_LIMIT = 10000;
@@ -3201,6 +3340,15 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
                 {isFetching ? 'Syncing...' : 'Sync'}
+              </button>
+              <button
+                onClick={handleConnectAndRunFinalisationScrutiny}
+                disabled={connectionStatus !== 'connected' || isScrutinyLoading}
+                title={connectionStatus === 'connected' ? 'Scan vouchers for audit finalisation queries' : 'Connect to Tally first'}
+                className="h-9 px-3.5 bg-white/15 hover:bg-white/25 text-white text-xs font-semibold rounded-lg flex items-center gap-2 disabled:opacity-40 transition-colors"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                {isScrutinyLoading ? 'Scanning...' : 'Finalisation scrutiny'}
               </button>
               <button
                 onClick={handleSaveDebtorsSnapshot}

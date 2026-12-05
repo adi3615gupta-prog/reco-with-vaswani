@@ -1,6 +1,7 @@
 import path from 'path';
 import fs from 'fs';
 import XLSX from 'xlsx';
+import { openHighQueryCount } from './src/lib/monthlyAuditCrux.ts';
 
 /**
  * Initialize SQLite database tables and indexes for the Monthly Audit Suite
@@ -1051,6 +1052,23 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
                 return res.status(400).json({ success: false, error: 'Audit must be APPROVED before release to client' });
             }
 
+            // Server-side guard: read the stored verification, so a browser cannot skip the check
+            const highOpen = await new Promise((resolve, reject) => db.get(
+                `SELECT cash_compliance_data FROM audit_verification_data WHERE audit_id = ?`, [audit.id],
+                (vErr, row) => {
+                    if (vErr) return reject(vErr);
+                    if (!row) return resolve(-1); // no saved verification: fail closed
+                    try { resolve(openHighQueryCount({ cashCompliance: JSON.parse(row?.cash_compliance_data || '{}') })); } catch (e) { reject(e); }
+                }
+            )).catch((vErr) => { res.status(500).json({ success: false, error: vErr.message }); return null; });
+            if (highOpen === null) return;
+            if (highOpen === -1) {
+                return res.status(409).json({ success: false, error: 'Release blocked: verification data not saved' });
+            }
+            if (highOpen > 0) {
+                return res.status(409).json({ success: false, error: `Release blocked: ${highOpen} High query(ies) open` });
+            }
+
             let savedPath = null;
             if (workbookBase64 && filename) {
                 try {
@@ -1077,12 +1095,13 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
                     released_at = ?,
                     release_channel = ?,
                     updated_at = ?
-                WHERE id = ? OR id = ? OR id = ? OR (client_gstin = ? AND fy = ? AND month = ?)
+                WHERE id = ?
             `;
 
+            // Same row the guard checked
             db.run(sql, [
                 releasedBy || 'Auditor', now, channel || 'DIRECTORY', now,
-                audit.id, id, altId1, audit.client_gstin, audit.fy, audit.month
+                audit.id
             ], function (updateErr) {
                 if (updateErr) return res.status(500).json({ success: false, error: updateErr.message });
                 res.json({
