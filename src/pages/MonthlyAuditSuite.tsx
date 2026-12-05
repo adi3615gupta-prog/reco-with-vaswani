@@ -4637,6 +4637,51 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         }
     };
 
+    // Shared data file: the same bundle the website exports and imports (shared Monthly Audit folder format).
+    const handleExportDataFile = async () => {
+        try {
+            const res = await safeApiFetch('/api/monthly-audits/export-bundle');
+            if (!res.ok) throw new Error(`Export failed (${res.status})`);
+            const blob = new Blob([JSON.stringify(await res.json(), null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `finpulse-monthly-audit-${new Date().toISOString().slice(0, 10)}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            toast.success('Data file exported');
+        } catch (err: any) {
+            toast.error(err.message || 'Export failed');
+        }
+    };
+
+    const handleImportDataFile = async (file: File) => {
+        try {
+            const body = JSON.parse(await file.text());
+            const res = await safeApiFetch('/api/monthly-audits/import-bundle', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.success) throw new Error(data.error || `Import failed (${res.status})`);
+            toast.success('Data file imported');
+        } catch (err: any) {
+            toast.error(err.message || 'This file could not be imported');
+        }
+    };
+
+    const pickDataFile = () => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.json,application/json';
+        input.onchange = () => {
+            const file = input.files?.[0];
+            if (file) void handleImportDataFile(file);
+        };
+        input.click();
+    };
+
     // ─── Instant Zero-Merge Excel Export ────────────────────────────────────────
     const handleDownloadExcel = () => {
         const bundle: MonthlyAuditExportBundle = {
@@ -6182,6 +6227,13 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 </button>
                                 <button type="button" onClick={handleDownloadPdf} className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-600">
                                     Export client report (PDF)
+                                </button>
+                                <div className="my-1 border-t border-slate-100" />
+                                <button type="button" onClick={() => void handleExportDataFile()} className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-600">
+                                    Export data file (JSON)
+                                </button>
+                                <button type="button" onClick={pickDataFile} className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-600">
+                                    Import data file (JSON)
                                 </button>
                             </div>
                         </details>
