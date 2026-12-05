@@ -4,6 +4,7 @@
  */
 import type { Route, Tables, WebReq } from './types';
 import { monthlyAuditRoutes } from './monthlyAudit';
+import { monthlyAuditBundleRoutes } from './monthlyAuditBundle';
 import { auditStorageRoutes } from './auditStorage';
 import { readJson, writeJson, writeFile, getFolderName, restoreFolder } from '@/lib/webFolderStore';
 import { sendTallyRequest } from '@/lib/tallyApi';
@@ -47,7 +48,8 @@ const cmaRoutes: Route[] = [
   }],
 ];
 
-const ROUTES: Route[] = [...tallyRoutes, ...monthlyAuditRoutes, ...auditStorageRoutes, ...cmaRoutes];
+// Bundle routes first: "/api/monthly-audits/:id" would otherwise match "export-bundle".
+const ROUTES: Route[] = [...monthlyAuditBundleRoutes, ...tallyRoutes, ...monthlyAuditRoutes, ...auditStorageRoutes, ...cmaRoutes];
 
 /** Tables live in "<data folder>/FinPulse Data/<table>.json". */
 export const folderTables: Tables = {
