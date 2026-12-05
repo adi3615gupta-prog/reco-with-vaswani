@@ -4,7 +4,12 @@
  * Modeled on live CA firm audit format (DYP Infraprojects Private Limited format)
  */
 
-import { fetchCompanyInfo, fetchVouchers, type TallyConnectionConfig } from './tallyApi';
+import { fetchCompanyInfo, fetchVouchers, type TallyConnectionConfig, type LedgerVoucherEntry } from './tallyApi';
+import type { PartyLedgerRow } from './partyLedgerScan';
+import type { ExpenseAnalysis } from './expenseAnalysis';
+import type { SalaryScan } from './salaryScan';
+import type { TdsReconState } from './tdsReceivableRecon';
+import type { CheckId } from '../components/monthly-audit/checkDefs';
 
 // ─── 1. Canonical TypeScript Types & Interfaces ──────────────────────────────
 
@@ -68,6 +73,10 @@ export interface MonthlyAuditHeader {
     releasedAt?: number;
     releaseChannel?: string;
     generalSummary?: string;
+    /** Junior's note per check, saved in metadata */
+    juniorSectionNotes?: Partial<Record<CheckId, string>>;
+    /** Partner's note at release, saved in metadata */
+    partnerReleaseNote?: string;
     metadata?: Record<string, any>;
     createdAt: number;
     updatedAt: number;
@@ -303,99 +312,29 @@ export interface TdsSectionWorkingRow {
     remarks?: string;
 }
 
+/** Blank section rows for a new audit. No sample amounts or pre-written conclusions. */
 export function createDefaultTdsSectionMatrix(): TdsSectionWorkingRow[] {
+    const row = (section: string, natureOfPayment: string, rate: number): TdsSectionWorkingRow => ({
+        id: `tds_${section.toLowerCase()}`,
+        section,
+        natureOfPayment,
+        rate,
+        booksTaxable: 0,
+        booksTds: 0,
+        actualTaxable: 0,
+        actualTds: 0,
+        returnTaxable: 0,
+        returnTds: 0,
+        remarks: ''
+    });
     return [
-        {
-            id: 'tds_194c',
-            section: '194C',
-            natureOfPayment: 'Payment to Contractors / Transporters',
-            rate: 2,
-            booksTaxable: 1850000,
-            booksTds: 37000,
-            actualTaxable: 1850000,
-            actualTds: 37000,
-            returnTaxable: 1850000,
-            returnTds: 37000,
-            remarks: 'All contractor bills matched with Form 26Q'
-        },
-        {
-            id: 'tds_194j',
-            section: '194J',
-            natureOfPayment: 'Fees for Professional / Technical Services',
-            rate: 10,
-            booksTaxable: 620000,
-            booksTds: 62000,
-            actualTaxable: 750000,
-            actualTds: 75000,
-            returnTaxable: 620000,
-            returnTds: 62000,
-            remarks: '₹1,30,000 legal consultancy bill pending booking in books (₹13,000 TDS payable)'
-        },
-        {
-            id: 'tds_194i',
-            section: '194I',
-            natureOfPayment: 'Rent for Land, Building & Furniture',
-            rate: 10,
-            booksTaxable: 480000,
-            booksTds: 48000,
-            actualTaxable: 480000,
-            actualTds: 48000,
-            returnTaxable: 480000,
-            returnTds: 48000,
-            remarks: 'Office rent agreement verified u/s 194I(b)'
-        },
-        {
-            id: 'tds_194h',
-            section: '194H',
-            natureOfPayment: 'Commission or Brokerage',
-            rate: 2,
-            booksTaxable: 150000,
-            booksTds: 3000,
-            actualTaxable: 150000,
-            actualTds: 3000,
-            returnTaxable: 150000,
-            returnTds: 3000,
-            remarks: 'Commission agreements and PAN cards verified'
-        },
-        {
-            id: 'tds_194q',
-            section: '194Q',
-            natureOfPayment: 'Purchase of Goods exceeding ₹50 Lakhs',
-            rate: 0.1,
-            booksTaxable: 8500000,
-            booksTds: 8500,
-            actualTaxable: 8500000,
-            actualTds: 8500,
-            returnTaxable: 8500000,
-            returnTds: 8500,
-            remarks: 'Purchase turnover > ₹50L verified against GSTR-2B vendors'
-        },
-        {
-            id: 'tds_194a',
-            section: '194A',
-            natureOfPayment: 'Interest other than Interest on Securities',
-            rate: 10,
-            booksTaxable: 240000,
-            booksTds: 24000,
-            actualTaxable: 240000,
-            actualTds: 24000,
-            returnTaxable: 240000,
-            returnTds: 24000,
-            remarks: 'Unsecured loan interest certificates verified'
-        },
-        {
-            id: 'tds_192',
-            section: '192',
-            natureOfPayment: 'Salaries (Form 24Q)',
-            rate: 0,
-            booksTaxable: 2400000,
-            booksTds: 96000,
-            actualTaxable: 2400000,
-            actualTds: 96000,
-            returnTaxable: 2400000,
-            returnTds: 96000,
-            remarks: 'Gross salary reconciled with Form 24Q Annexure II'
-        }
+        row('194C', 'Payment to Contractors / Transporters', 2),
+        row('194J', 'Fees for Professional / Technical Services', 10),
+        row('194I', 'Rent for Land, Building & Furniture', 10),
+        row('194H', 'Commission or Brokerage', 2),
+        row('194Q', 'Purchase of Goods exceeding ₹50 Lakhs', 0.1),
+        row('194A', 'Interest other than Interest on Securities', 10),
+        row('192', 'Salaries (Form 24Q)', 0)
     ];
 }
 
@@ -451,7 +390,10 @@ export function calculateTdsMatrixTotals(matrix: TdsSectionWorkingRow[]): TdsMat
         if (tdsPayable > 0) {
             payableCount++;
             const unbookedOrUnderdepositedExpense = Math.max(bookingPending, (r.actualTaxable || 0) - (r.returnTaxable || 0));
-            sec40aDisallowance += unbookedOrUnderdepositedExpense > 0 ? (unbookedOrUnderdepositedExpense * 0.3) : ((r.actualTaxable || 0) * 0.3);
+            // Salary (192) is left out of the Sec 40(a)(ia) estimate; CA to confirm the position.
+            if (r.section !== '192') {
+                sec40aDisallowance += unbookedOrUnderdepositedExpense > 0 ? (unbookedOrUnderdepositedExpense * 0.3) : ((r.actualTaxable || 0) * 0.3);
+            }
         }
         if (bookingPending > 0) {
             bookingPendingCount++;
@@ -491,8 +433,7 @@ export interface JournalAndTdsVerification {
     yearEndProvisionsAmount?: number;
     tds194C_MissingPanCount: number;
     tds194Q_HighVolumeCount: number; // Purchases > 50 Lakhs
-    tds194J_RateMismatchCount?: number; // 10% vs 2% technical services
-    tds194J_TechnicalCount?: number;
+    tds194J_TechnicalCount?: number; // keyword scan: journals mentioning technical/professional/legal
     tds194I_RentCount?: number;
     form24Q_GrossSalaryBooks: number;
     form24Q_DeclaredSalary?: number;
@@ -514,6 +455,8 @@ export type BankFacilityType =
 export type BankMatchStatus = 'Match' | 'Not Matched' | 'Self Comment';
 
 export interface BankFacilityItem {
+    /** Tally group the ledger came from (set by sync); manual rows have none. */
+    group?: string;
     id: string;
     facilityType: BankFacilityType;
     name: string;
@@ -530,6 +473,13 @@ export const BANK_FACILITY_TYPES: BankFacilityType[] = [
     'Fixed Deposit (FD)',
     'Other Investment/Facility'
 ];
+
+// Facility types shown in each 3.4 part; 3.4.3 (26AS) has no facility table.
+export const BANK_PART_TYPES: Record<'bank_stmt' | 'bank_loans' | 'bank_26as', BankFacilityType[]> = {
+    bank_stmt: ['Bank Account', 'Fixed Deposit (FD)', 'Other Investment/Facility'],
+    bank_loans: ['Cash Credit (CC)', 'Overdraft (OD)', 'Term Loan'],
+    bank_26as: []
+};
 
 export const BANK_MATCH_STATUSES: BankMatchStatus[] = [
     'Match',
@@ -550,41 +500,9 @@ export const STANDARD_BANK_AUDIT_COMMENTS: string[] = [
     'Stale cheques (> 3 months) reversal pending'
 ];
 
+// No pre-filled rows: every bank or loan line is entered by the auditor. Values here would look like checked data.
 export function createInitialBankFacilities(): BankFacilityItem[] {
-    return [
-        {
-            id: 'bf_1',
-            facilityType: 'Bank Account',
-            name: 'Primary Current Account',
-            balance: 0,
-            status: 'Match',
-            comment: 'BRS verified - Zero discrepancy'
-        },
-        {
-            id: 'bf_2',
-            facilityType: 'Cash Credit (CC)',
-            name: 'Working Capital CC Limit',
-            balance: 0,
-            status: 'Match',
-            comment: 'Stock statement & interest matched'
-        },
-        {
-            id: 'bf_3',
-            facilityType: 'Term Loan',
-            name: 'Machinery / Term Loan Account',
-            balance: 0,
-            status: 'Match',
-            comment: 'EMI interest & principal verified'
-        },
-        {
-            id: 'bf_4',
-            facilityType: 'Fixed Deposit (FD)',
-            name: 'Bank Fixed Deposit (FD)',
-            balance: 0,
-            status: 'Match',
-            comment: 'FD interest accrued & 26AS TDS matched'
-        }
-    ];
+    return [];
 }
 
 export interface BankLoanVerification {
@@ -599,6 +517,8 @@ export interface BankLoanVerification {
     form26AS_TdsCreditBooks?: number;
     form26AS_TdsCreditPortal?: number;
     form26AS_MismatchAmount: number;
+    /** 3.4.3 TDS receivable: Tally books and uploaded 26AS, party-wise */
+    tdsRecon?: TdsReconState;
     aisSftHighValueMismatches: number;
     remarks: string;
     facilities?: BankFacilityItem[];
@@ -658,42 +578,9 @@ export const STANDARD_ROC_AUDIT_COMMENTS: string[] = [
     'CRITICAL: Cash received >= ₹20,000 - Strict Sec 269SS penalty risk (100% equivalent)'
 ];
 
+// No sample lenders or charge numbers: the auditor adds each loan from the books.
 export function createInitialRocLoanCharges(): RocLoanChargeItem[] {
-    return [
-        {
-            id: 'roc_1',
-            lenderName: 'HDFC Bank - Commercial Term Loan',
-            category: 'Secured Term Loan',
-            sanctionedAmount: 5000000,
-            disbursedDate: '2025-06-15',
-            chargeStatus: 'Charge Created (CHG-1 Filed)',
-            mcaSrnOrChgNumber: 'SRN: F89234120',
-            isCashReceipt: false,
-            remarks: 'Charge registered with MCA within 30 days (Certificate of Registration verified)'
-        },
-        {
-            id: 'roc_2',
-            lenderName: 'State Bank of India - Cash Credit Hypothecation',
-            category: 'Working Capital / Cash Credit',
-            sanctionedAmount: 7500000,
-            disbursedDate: '2025-08-10',
-            chargeStatus: 'Charge Created (CHG-1 Filed)',
-            mcaSrnOrChgNumber: 'SRN: F90123541',
-            isCashReceipt: false,
-            remarks: 'Charge registered with MCA within 30 days (Certificate of Registration verified)'
-        },
-        {
-            id: 'roc_3',
-            lenderName: 'Director Loan - Unsecured Funding',
-            category: 'Director / Promoter Loan',
-            sanctionedAmount: 1200000,
-            disbursedDate: '2025-09-05',
-            chargeStatus: 'Not Applicable (Unsecured)',
-            mcaSrnOrChgNumber: 'N/A',
-            isCashReceipt: false,
-            remarks: 'Unsecured borrowing - No hypothecation or mortgage on company assets'
-        }
-    ];
+    return [];
 }
 
 export interface RocNewLoansVerification {
@@ -707,7 +594,85 @@ export interface RocNewLoansVerification {
     loans?: RocLoanChargeItem[];
 }
 
+// Credit balances are shown as positive amounts (Tally signed balance, negated).
+export interface ProvisionLedgerItem {
+    name: string;
+    parent: string;
+    openingBalance: number;
+    closingBalance: number;
+    remarks?: string;
+}
+
+// Standard provision remarks the auditor can pick; the text stays editable after picking.
+export const PROVISION_REMARK_PRESETS: string[] = [
+    'Opening provision reversed; closing provision supported by working',
+    'Based on management estimate; supporting document to be obtained',
+    'Opening provision not reversed; to be reversed in the current year',
+    'Difference with books to be explained',
+    'Provision no longer required; to be written back'
+];
+
+// Capital account: the only allowed movement is the Profit & Loss transfer.
+export interface CapitalException {
+    date: string;
+    voucherNumber: string;
+    voucherType: string;
+    counterLedger: string;
+    amount: number;
+}
+
+export interface CapitalLedgerItem {
+    name: string;
+    parent: string;
+    openingBalance: number;
+    closingBalance: number;
+    exceptions: CapitalException[];
+}
+
+const isProfitLossLedger = (name: string) => /PROFIT/i.test(name) && /LOSS/i.test(name);
+
+/**
+ * Lists the capital-account entries whose other side is not Profit & Loss.
+ * Keys are upper-case capital ledger names. Without voucher lines, the party name is used.
+ */
+export function capitalExceptionsFromVouchers(entries: LedgerVoucherEntry[], capitalNames: string[]): Map<string, CapitalException[]> {
+    const capital = new Set(capitalNames.map(n => n.trim().toUpperCase()));
+    const out = new Map<string, CapitalException[]>();
+    entries.forEach(e => {
+        const owner = String(e.ledgerName || '').trim().toUpperCase();
+        if (!capital.has(owner)) return;
+        const counters = e.voucherLedgers && e.voucherLedgers.length > 0
+            ? e.voucherLedgers.filter(l => String(l.ledgerName || '').trim().toUpperCase() !== owner).map(l => l.ledgerName)
+            : [e.partyName];
+        const other = counters.find(n => String(n || '').trim() !== '' && !isProfitLossLedger(String(n)));
+        if (!other) return;
+        const list = out.get(owner) || [];
+        list.push({
+            date: e.date,
+            voucherNumber: e.voucherNumber,
+            voucherType: e.voucherType,
+            counterLedger: other,
+            amount: Math.abs(Number(e.debit) || Number(e.credit) || 0)
+        });
+        out.set(owner, list);
+    });
+    return out;
+}
+
 export interface CashComplianceVerification {
+    provisionLedgers?: ProvisionLedgerItem[];
+    capitalLedgers?: CapitalLedgerItem[];
+    partyLedgers?: PartyLedgerRow[];
+    /** 3.12 direct & indirect expense analysis, from the last Tally sync */
+    expenseAnalysis?: ExpenseAnalysis;
+    /** 3.13 direct & indirect income analysis, from the last Tally sync */
+    incomeAnalysis?: ExpenseAnalysis;
+    /** Salary payments check, from the last Tally sync */
+    salaryScan?: SalaryScan;
+    /** Remarks on expense and salary queries, keyed by query key. Kept across re-syncs. */
+    queryRemarks?: Record<string, string>;
+    /** Expense queries marked cleared (ticked). Each one has a remark. */
+    queryCleared?: Record<string, boolean>;
     cashDaybookTotal?: number;
     singleDayPaymentsOver10kCount?: number; // Sec 40A(3) violations
     singleDayPaymentsOver10kAmount?: number;
@@ -843,14 +808,14 @@ export function calculateProfitability(data: Partial<ProfitabilityStatement>): P
         financeCostPct,
         notes: data.notes || {},
         remarks: data.remarks || {
-            revenue: 'Vouched against Sales Register & GSTR-1',
-            otherIncome: 'Interest & non-operating receipts verified with 26AS/AIS',
-            material: 'Purchase Register vouching & store stock sheets',
-            inventory: 'Accretion / De-accretion of site WIP & contracts',
-            employee: 'Salary sheets, PF/ESIC deposits u/s 36(1)(va)',
-            finance: 'Bank loan interest & CC servicing certificates',
-            depreciation: 'Companies Act Schedule II vs IT Act WDV',
-            otherExpenses: 'Administrative & site overheads, Sec 40A(3) cash scrutiny'
+            revenue: '',
+            otherIncome: '',
+            material: '',
+            inventory: '',
+            employee: '',
+            finance: '',
+            depreciation: '',
+            otherExpenses: ''
         }
     };
 }
@@ -876,14 +841,14 @@ export function createEmptyProfitabilityStatement(
         depreciationAmortization: 0,
         otherExpenses: 0,
         remarks: {
-            revenue: 'Vouched against Sales Register & GSTR-1',
-            otherIncome: 'Interest & non-operating receipts verified with 26AS/AIS',
-            material: 'Purchase Register vouching & store stock sheets',
-            inventory: 'Accretion / De-accretion of site WIP & contracts',
-            employee: 'Salary sheets, PF/ESIC deposits u/s 36(1)(va)',
-            finance: 'Bank loan interest & CC servicing certificates',
-            depreciation: 'Companies Act Schedule II vs IT Act WDV',
-            otherExpenses: 'Administrative & site overheads, Sec 40A(3) cash scrutiny'
+            revenue: '',
+            otherIncome: '',
+            material: '',
+            inventory: '',
+            employee: '',
+            finance: '',
+            depreciation: '',
+            otherExpenses: ''
         }
     });
 }
@@ -923,11 +888,11 @@ export const STANDARD_CHECKLIST_MASTER: Omit<StandardChecklistItem, 'id' | 'stat
 ];
 
 export const INITIAL_VOUCHING_REGISTERS: VouchingScopeRegister[] = [
-    { key: 'sales', registerName: 'Sales Register', samplingTechnique: 'Stratified Sampling', vouched: 'Partial', sampleChecked: '25% high-value', totalVouchers: 0, auditedAmount: 0, remarks: 'Verified against GST returns' },
-    { key: 'purchase', registerName: 'Purchase Register', samplingTechnique: 'Stratified Sampling', vouched: 'Partial', sampleChecked: '30% random + all > 50k', totalVouchers: 0, auditedAmount: 0, remarks: 'Reconciled with GSTR-2B' },
-    { key: 'journal', registerName: 'Journal Register', samplingTechnique: '100% Comprehensive Examination', vouched: 'Yes', sampleChecked: '100% all vouchers', totalVouchers: 0, auditedAmount: 0, remarks: 'Checked adjustments & provisions' },
-    { key: 'debit_credit_notes', registerName: 'Debit & Credit Notes', samplingTechnique: '100% Comprehensive Examination', vouched: 'Yes', sampleChecked: '100%', totalVouchers: 0, auditedAmount: 0, remarks: 'Matched with portal CDNR' },
-    { key: 'bank_loans', registerName: 'Bank & Loan Statements', samplingTechnique: 'Systematic Selection (Interval Sampling)', vouched: 'Yes', sampleChecked: '100% statement lines', totalVouchers: 0, auditedAmount: 0, remarks: 'BRS and interest servicing verified' }
+    { key: 'sales', registerName: 'Sales Register', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '25% high-value', totalVouchers: 0, auditedAmount: 0, remarks: '' },
+    { key: 'purchase', registerName: 'Purchase Register', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '30% random + all > 50k', totalVouchers: 0, auditedAmount: 0, remarks: '' },
+    { key: 'journal', registerName: 'Journal Register', samplingTechnique: '100% Comprehensive Examination', vouched: '', sampleChecked: '100% all vouchers', totalVouchers: 0, auditedAmount: 0, remarks: '' },
+    { key: 'debit_credit_notes', registerName: 'Debit & Credit Notes', samplingTechnique: '100% Comprehensive Examination', vouched: '', sampleChecked: '100%', totalVouchers: 0, auditedAmount: 0, remarks: '' },
+    { key: 'bank_loans', registerName: 'Bank & Loan Statements', samplingTechnique: 'Systematic Selection (Interval Sampling)', vouched: '', sampleChecked: '100% statement lines', totalVouchers: 0, auditedAmount: 0, remarks: '' }
 ];
 
 // ─── 3. Role-Based Permission & Workflow State Helpers ──────────────────────
@@ -1139,7 +1104,7 @@ export function verifyJournalAndTds(
         rectificationEntriesCount: rectificationCount,
         tds194C_MissingPanCount: transporterMissingPan,
         tds194Q_HighVolumeCount: tds194QCount,
-        tds194J_RateMismatchCount: tds194JCount,
+        tds194J_TechnicalCount: tds194JCount,
         tds194I_RentCount: tds194ICount,
         form24Q_GrossSalaryBooks: salaryInBooks,
         form24Q_DeclaredSalary: salaryIn24Q,
@@ -1232,9 +1197,9 @@ export function verifyRocAndNewLoans(
                 category: 'Secured Term Loan' as RocLoanCategory,
                 sanctionedAmount: l.amount,
                 chargeStatus: (l.daysSinceCreation > 30 ? 'Overdue > 30 Days (MCA Violation)' : 'Charge Created (CHG-1 Filed)') as RocChargeStatus,
-                mcaSrnOrChgNumber: l.daysSinceCreation > 30 ? 'Pending' : 'SRN: F12345678',
+                mcaSrnOrChgNumber: l.daysSinceCreation > 30 ? 'Pending' : 'Not entered',
                 isCashReceipt: l.isCash && l.amount >= 20000,
-                remarks: l.isCash && l.amount >= 20000 ? 'Sec 269SS cash violation' : 'MCA charge registration verified'
+                remarks: l.isCash && l.amount >= 20000 ? 'Sec 269SS cash violation' : 'Charge registration not yet checked'
             }))
             : createInitialRocLoanCharges());
 

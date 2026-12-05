@@ -3,7 +3,7 @@
  * from the desktop or another website session. Format: ./bundle.ts.
  */
 import type { Route, Tables } from './types';
-import { buildBundle, parseBundle, mergeRows, MONTHLY_AUDIT_TABLES } from './bundle';
+import { buildBundle, parseBundle, mergeRows, MONTHLY_AUDIT_TABLES, type Bundle } from './bundle';
 
 export const monthlyAuditBundleRoutes: Route[] = [
   ['GET', '/api/monthly-audits/export-bundle', async (_req, t: Tables) => {
@@ -12,7 +12,7 @@ export const monthlyAuditBundleRoutes: Route[] = [
     return buildBundle(tables);
   }],
   ['POST', '/api/monthly-audits/import-bundle', async ({ body }, t: Tables) => {
-    let bundle;
+    let bundle: Bundle;
     try {
       bundle = parseBundle(body);
     } catch (err: any) {

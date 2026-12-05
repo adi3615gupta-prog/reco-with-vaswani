@@ -11,7 +11,7 @@
  * - 5 high-density analytical verification tabs with zero-merge architecture
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
     ArrowLeft,
     CheckCircle2,
@@ -56,6 +56,7 @@ import {
     TrendingUp,
     BarChart3,
     Landmark,
+    Receipt,
     Percent,
     RotateCcw,
     Paperclip,
@@ -107,13 +108,14 @@ import {
     initializeMonthlyAudit,
     autoPopulateMonthlyAudit,
     canJuniorEdit,
-    canSubmitForReview,
     canSeniorReview,
     canReleaseToClient,
     type BankFacilityType,
     type BankMatchStatus,
     type BankFacilityItem,
     BANK_FACILITY_TYPES,
+    BANK_PART_TYPES,
+    getStatusBadgeInfo,
     BANK_MATCH_STATUSES,
     STANDARD_BANK_AUDIT_COMMENTS,
     createInitialBankFacilities,
@@ -130,28 +132,56 @@ import {
     createDefaultTdsSectionMatrix,
     calculateTdsMatrixTotals
 } from '@/lib/monthlyAuditEngine';
+import { chooseNextStep } from '@/lib/monthlyAuditNextStep';
 import {
     exportMonthlyAuditToExcel,
     generateMonthlyAuditBase64,
     type MonthlyAuditExportBundle
 } from '@/lib/monthlyAuditExcel';
+import { runMonthlyCashScan, observationsForMonth, summarizeCashObservations, fyScanWindow, type CashScanSnapshot } from '@/lib/cashScan';
+import { salesRowsFromRunSummaries, fillSalesMatrixFromRows, salesTotalsFromMatrix, formatRunDate, runRecordCount, type SavedRecoRun } from '@/lib/salesRecoSource';
+import { purchaseRowsFromRecoResults, fillPurchaseMatrixFromRows, purchaseTotalsFromMatrix } from '@/lib/purchaseRecoSource';
+import { fetchAllLedgerNames, fetchLedgerVouchers, fetchTallyMetadata, fetchFinalisationDataFromTally } from '@/lib/tallyApi';
+import { runCreditorFinalisationScrutiny } from '@/lib/auditEngine';
+import { buildExpenseAnalysis } from '@/lib/expenseAnalysis';
+import { buildIncomeAnalysis } from '@/lib/incomeAnalysis';
+import { buildTdsBooks, parse26AS, suggestTdsLedgers } from '@/lib/tdsReceivableRecon';
+import TdsReceivablePanel from '@/components/monthly-audit/TdsReceivablePanel';
+import { computeCheckStatus, openHighQueryCount } from '@/lib/monthlyAuditCrux';
+import { summarizeQueryLedgers, buildQueryObservation, buildQueryPendingPoint, sameObservation, queryObservationId, queryPendingPointId, type QueryLedgerSummary } from '@/lib/queryFollowUps';
+import { buildSalaryScan } from '@/lib/salaryScan';
+import { isUnderLoansGroup, loanFacilityType } from '@/lib/loanLedgerScan';
+import { partyLedgersFromTally, attachPartyQueries, attachTdsNotBooked, tdsIssueRows, splitTdsRunsByClient, dayAfter, ledgersAsOf, netMovementByParty, buildPartyLedgerContext, entriesFromVoucherScan } from '@/lib/partyLedgerScan';
+import { partyActivity } from '@/lib/partyBills';
+import type { ProvisionLedgerItem, CapitalLedgerItem } from '@/lib/monthlyAuditEngine';
+import { capitalExceptionsFromVouchers } from '@/lib/monthlyAuditEngine';
+import { tdsRowWarnings, tdsAggregatesFromRecoResults, fillTdsMatrixFromAggregates, autoActualTds } from '@/lib/tdsWorking';
 import {
-    exportMonthlyAuditToPdf,
-    generateMonthlyAuditPdf
+    exportMonthlyAuditToPdfAsync,
+    generateMonthlyAuditPdfAsync
 } from '@/lib/monthlyAuditPdf';
+import { releaseCopyHeader } from '@/lib/monthlyAuditRelease';
 import {
     type AuditVoucherSample,
     pullAndSampleFromTally,
     exportVoucherSamplesToExcel
 } from '@/lib/tallySampling';
 
+import StartStep from '@/components/monthly-audit/StartStep';
+import OverviewStep from '@/components/monthly-audit/OverviewStep';
+import { CHECK_DEFS } from '@/components/monthly-audit/checkDefs';
+import ProfitStep from '@/components/monthly-audit/ProfitStep';
+import VerificationStep from '@/components/monthly-audit/VerificationStep';
+import ObservationsStep from '@/components/monthly-audit/ObservationsStep';
+import CollapsibleDescription from '@/components/monthly-audit/CollapsibleDescription';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 const FINANCIAL_YEARS = ['2026-27', '2027-28', '2028-29', '2029-30', '2030-31'];
-const MONTHS = [
+export const MONTHS = [
     'April', 'May', 'June', 'July', 'August', 'September',
     'October', 'November', 'December', 'January', 'February', 'March'
 ];
 
-const PERIOD_PRESETS = [
+export const PERIOD_PRESETS = [
     { label: 'Q1 (Apr - Jun)', months: ['April', 'May', 'June'] },
     { label: 'Q2 (Jul - Sep)', months: ['July', 'August', 'September'] },
     { label: 'Q3 (Oct - Dec)', months: ['October', 'November', 'December'] },
@@ -176,6 +206,19 @@ function getLoggedInUserTitle(): string {
 interface MonthlyAuditSuiteProps {
     onBack?: () => void;
 }
+
+// Page canvas: warm paper tone, one calm glow top-right, and fine film grain on top. Fixed while scrolling.
+// Grain is an SVG turbulence tile at low alpha, so it adds texture without the blurred-blob look.
+const GRAIN_TILE = "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.09  0 0 0 0 0.11  0 0 0 0 0.16  0 0 0 0.09 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>\")";
+const SUITE_BACKGROUND: React.CSSProperties = {
+    backgroundColor: '#FAFAF7',
+    backgroundImage: [
+        GRAIN_TILE,
+        'radial-gradient(1100px 620px at 88% -8%, rgba(129,140,248,0.10), transparent 62%)'
+    ].join(', '),
+    backgroundSize: '160px 160px, auto',
+    backgroundAttachment: 'fixed'
+};
 
 export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     const confirm = useConfirm();
@@ -204,11 +247,11 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         return init;
     });
     const [registers, setRegisters] = useState<VouchingScopeRegister[]>([
-        { key: 'sales', registerName: 'Sales Register', samplingTechnique: 'Stratified Sampling', vouched: 'Partial', sampleChecked: '25% high-value', totalVouchers: 0, auditedAmount: 0, remarks: 'Verified with GST' },
-        { key: 'purchase', registerName: 'Purchase Register', samplingTechnique: 'Stratified Sampling', vouched: 'Partial', sampleChecked: '30% random + high-value', totalVouchers: 0, auditedAmount: 0, remarks: 'Reconciled with 2B' },
-        { key: 'journal', registerName: 'Journal Register', samplingTechnique: '100% Comprehensive Examination', vouched: 'Yes', sampleChecked: '100% all vouchers', totalVouchers: 0, auditedAmount: 0, remarks: 'Checked provisions' },
-        { key: 'debit_credit_notes', registerName: 'Debit & Credit Notes', samplingTechnique: '100% Comprehensive Examination', vouched: 'Yes', sampleChecked: '100%', totalVouchers: 0, auditedAmount: 0, remarks: 'Matched with CDNR' },
-        { key: 'bank_loans', registerName: 'Bank & Loan Statements', samplingTechnique: 'Systematic Selection (Interval Sampling)', vouched: 'Yes', sampleChecked: '100% statement lines', totalVouchers: 0, auditedAmount: 0, remarks: 'Interest verified' }
+        { key: 'sales', registerName: 'Sales Register', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' },
+        { key: 'purchase', registerName: 'Purchase Register', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' },
+        { key: 'journal', registerName: 'Journal Register', samplingTechnique: '100% Comprehensive Examination', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' },
+        { key: 'debit_credit_notes', registerName: 'Debit & Credit Notes', samplingTechnique: '100% Comprehensive Examination', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' },
+        { key: 'bank_loans', registerName: 'Bank & Loan Statements', samplingTechnique: 'Systematic Selection (Interval Sampling)', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' }
     ]);
     const [voucherSamples, setVoucherSamples] = useState<AuditVoucherSample[]>([]);
     const [isSamplingTally, setIsSamplingTally] = useState<boolean>(false);
@@ -278,10 +321,9 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             const jwtRole = String(claims.role || '').toLowerCase();
             const jwtDesig = String(claims.designation || '').toLowerCase();
-            const jwtUsername = String(claims.username || '').toLowerCase();
             const isAdmin = jwtRole === 'admin';
 
-            const combined = `${jwtRole} ${jwtDesig} ${jwtUsername}`;
+            const combined = `${jwtRole} ${jwtDesig}`;
 
             // Senior / Partner / Admin / Manager authority check
             return isAdmin ||
@@ -296,30 +338,33 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     }, []);
 
     const [currentRole, setCurrentRole] = useState<'junior' | 'senior'>('junior');
-    const [activeTab, setActiveTab] = useState<'scope' | 'profitability' | 'verification' | 'observations' | 'pending'>('scope');
-    const [isNavDropdownOpen, setIsNavDropdownOpen] = useState(false);
+    const [activeTab, setActiveTab] = useState<'overview' | 'scope' | 'profitability' | 'verification' | 'observations' | 'pending'>('overview');
     const [configuredFirmName, setConfiguredFirmName] = useState<string>('');
 
     const auditNavTabs = useMemo(() => [
-        { id: 'scope' as const, label: '1. Basic Details & Scope', htmlLabel: '1. Basic Details &amp; Scope', icon: Building2, color: 'text-indigo-600' },
-        { id: 'profitability' as const, label: '2. Profitability Status', htmlLabel: '2. Profitability Status', icon: TrendingUp, color: 'text-emerald-600' },
-        { id: 'verification' as const, label: '3. Core Verification Workings (3.1–3.7)', htmlLabel: '3. Core Verification Workings (3.1–3.7)', icon: FileCheck2, color: 'text-indigo-600' },
-        { id: 'observations' as const, label: '4. Current Period Observations', htmlLabel: '4. Current Period Observations', icon: AlertTriangle, color: 'text-amber-500', count: observations.length, countColor: 'bg-amber-100 text-amber-800' },
-        { id: 'pending' as const, label: '5. Previous Audit Pending Points', htmlLabel: '5. Previous Audit Pending Points', icon: Clock, color: 'text-blue-600', count: pendingPoints.filter(p => p.status !== 'Cleared').length, countColor: 'bg-blue-100 text-blue-800' },
+        { id: 'overview' as const, short: 'Overview', label: '0. Overview', htmlLabel: '0. Overview', icon: ClipboardCheck, color: 'text-indigo-600' },
+        { id: 'scope' as const, short: 'Basic details', label: '1. Basic Details & Scope', htmlLabel: '1. Basic Details &amp; Scope', icon: Building2, color: 'text-indigo-600' },
+        { id: 'profitability' as const, short: 'Profitability', label: '2. Profitability Status', htmlLabel: '2. Profitability Status', icon: TrendingUp, color: 'text-emerald-600' },
+        { id: 'verification' as const, short: 'Checks', label: '3. Core Verification Workings (3.1–3.13)', htmlLabel: '3. Core Verification Workings (3.1–3.13)', icon: FileCheck2, color: 'text-indigo-600' },
+        { id: 'observations' as const, short: 'Observations', label: '4. Current Period Observations', htmlLabel: '4. Current Period Observations', icon: AlertTriangle, color: 'text-amber-500', count: observations.length, countColor: 'bg-amber-100 text-amber-800' },
+        { id: 'pending' as const, short: 'Pending points', label: '5. Previous Audit Pending Points', htmlLabel: '5. Previous Audit Pending Points', icon: Clock, color: 'text-blue-600', count: pendingPoints.filter(p => p.status !== 'Cleared').length, countColor: 'bg-blue-100 text-blue-800' },
     ], [observations.length, pendingPoints]);
 
-    const [verificationSubTab, setVerificationSubTab] = useState<'vouching' | 'gst' | 'sales' | 'purchase' | 'journal' | 'bank' | 'roc' | 'cash' | 'labor'>('gst');
+    const [verificationSubTab, setVerificationSubTab] = useState<'vouching' | 'gst' | 'sales' | 'purchase' | 'journal' | 'bank_stmt' | 'bank_loans' | 'bank_26as' | 'roc' | 'cash' | 'fixed' | 'provisions' | 'capital' | 'labor' | 'debtors' | 'expenses' | 'incomes'>('gst');
     const [gstSubTab, setGstSubTab] = useState<'sales' | 'purchase'>('sales');
     const [isVerificationSubTabOpen, setIsVerificationSubTabOpen] = useState<boolean>(false);
 
     const isGstActive = verificationSubTab === 'gst' || verificationSubTab === 'sales' || verificationSubTab === 'purchase';
     const activeGstSubTab: 'sales' | 'purchase' = verificationSubTab === 'purchase' ? 'purchase' : (verificationSubTab === 'sales' ? 'sales' : gstSubTab);
+    const isBankActive = verificationSubTab.startsWith('bank_');
+    const bankPart: 'bank_stmt' | 'bank_loans' | 'bank_26as' = isBankActive ? verificationSubTab as 'bank_stmt' | 'bank_loans' | 'bank_26as' : 'bank_stmt';
+    const bankAddType: BankFacilityType = bankPart === 'bank_loans' ? 'Cash Credit (CC)' : 'Bank Account';
 
     const verificationSubTabs = useMemo(() => [
         { 
             id: 'vouching' as const, 
             label: '3.0 Vouching Scope', 
-            subtitle: '5 Core registers & sample checking checklist', 
+            subtitle: '4 core registers & sample checking checklist', 
             icon: Layers, 
             badge: 'Checklist', 
             color: 'text-indigo-600', 
@@ -343,14 +388,32 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             color: 'text-purple-600', 
             bg: 'bg-purple-50' 
         },
-        { 
-            id: 'bank' as const, 
-            label: '3.4 Bank, Loans & 26AS', 
-            subtitle: '269SS/T loans, 26AS & AIS tax reconciliation', 
-            icon: Landmark, 
-            badge: 'Banking', 
-            color: 'text-amber-600', 
-            bg: 'bg-amber-50' 
+        {
+            id: 'bank_stmt' as const,
+            label: '3.4.1 Bank Statements',
+            subtitle: 'Savings / current accounts, FD & BRS reconciliation',
+            icon: Landmark,
+            badge: 'Banking',
+            color: 'text-amber-600',
+            bg: 'bg-amber-50'
+        },
+        {
+            id: 'bank_loans' as const,
+            label: '3.4.2 Loan Interest & Borrowings',
+            subtitle: 'CC / OD / term loans, interest servicing & 269SS/T',
+            icon: Landmark,
+            badge: 'Loans',
+            color: 'text-amber-600',
+            bg: 'bg-amber-50'
+        },
+        {
+            id: 'bank_26as' as const,
+            label: '3.4.3 Form 26AS / AIS Reco',
+            subtitle: 'TDS credit vs books & AIS SFT checks',
+            icon: ShieldAlert,
+            badge: '26AS / AIS',
+            color: 'text-amber-600',
+            bg: 'bg-amber-50'
         },
         { 
             id: 'roc' as const, 
@@ -363,23 +426,78 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         },
         { 
             id: 'cash' as const, 
-            label: '3.6 Cash 40A(3) & FA', 
+            label: '3.6 Cash 40A(3)', 
             subtitle: '40A(3) cash limits, 269ST & Fixed Assets', 
             icon: DollarSign, 
             badge: 'Tax Audit', 
             color: 'text-rose-600', 
             bg: 'bg-rose-50' 
         },
+        {
+            id: 'fixed' as const,
+            label: '3.7 Fixed assets',
+            subtitle: 'Additions, ITC blocked u/s 17(5), double depreciation',
+            icon: Building2,
+            badge: 'Fixed assets',
+            color: 'text-slate-700',
+            bg: 'bg-slate-100'
+        },
+        {
+            id: 'provisions' as const,
+            label: '3.8 Provisions',
+            subtitle: 'Opening and closing provision balances from Tally',
+            icon: Landmark,
+            badge: 'Provisions',
+            color: 'text-amber-700',
+            bg: 'bg-amber-50'
+        },
+        {
+            id: 'capital' as const,
+            label: '3.9 Capital account',
+            subtitle: 'Only Profit & Loss entries should move the capital',
+            icon: Landmark,
+            badge: 'Capital',
+            color: 'text-indigo-700',
+            bg: 'bg-indigo-50'
+        },
         { 
             id: 'labor' as const, 
-            label: '3.7 Labor Compliances', 
+            label: '3.10 Labour Compliances', 
             subtitle: 'PF / ESI / PT challans timely deposits', 
             icon: ShieldCheck, 
             badge: 'PF / ESI', 
             color: 'text-teal-600', 
             bg: 'bg-teal-50' 
         },
+        {
+            id: 'debtors' as const,
+            label: '3.11 Debtors & creditors',
+            subtitle: 'Sundry Debtors and Creditors, balances on the wrong side',
+            icon: Landmark,
+            badge: 'Parties',
+            color: 'text-sky-700',
+            bg: 'bg-sky-50'
+        },
+        {
+            id: 'expenses' as const,
+            label: '3.12 Direct & Indirect Expenses',
+            subtitle: 'Direct vs indirect split, month-wise trend, group and journal queries',
+            icon: Receipt,
+            badge: 'Expenses',
+            color: 'text-cyan-700',
+            bg: 'bg-cyan-50'
+        },
+        {
+            id: 'incomes' as const,
+            label: '3.13 Direct & Indirect Incomes',
+            subtitle: 'Direct vs indirect income split, group check, debit balances and large receipts',
+            icon: TrendingUp,
+            badge: 'Incomes',
+            color: 'text-emerald-700',
+            bg: 'bg-emerald-50'
+        },
     ], []);
+
     const [salesMatrixViewMode, setSalesMatrixViewMode] = useState<'all' | 'books_r1' | 'books_3b' | 'drc01b'>('all');
     const [salesSelectedPeriod, setSalesSelectedPeriod] = useState<string>('active');
     const [purchaseMatrixViewMode, setPurchaseMatrixViewMode] = useState<'all' | 'books_2b' | 'books_3b' | 'drc01c'>('all');
@@ -404,6 +522,36 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     const [isTallyOnline, setIsTallyOnline] = useState<boolean>(false);
     const [isPingingTally, setIsPingingTally] = useState<boolean>(false);
     const [tallyPort, setTallyPort] = useState<number>(9000);
+    const [cashScan, setCashScan] = useState<CashScanSnapshot | null>(null);
+    const [isCashSyncing, setIsCashSyncing] = useState<boolean>(false);
+    const [isCashSaving, setIsCashSaving] = useState<boolean>(false);
+    const [cashScanUnsaved, setCashScanUnsaved] = useState<boolean>(false);
+    const [cashSyncNote, setCashSyncNote] = useState<string>('');
+    const cashCancelRef = useRef<boolean>(false);
+    const cashKeyRef = useRef<string>('');
+    const unsavedCashScansRef = useRef(new Map<string, CashScanSnapshot>());
+    const [salesRecoRuns, setSalesRecoRuns] = useState<SavedRecoRun[]>([]);
+    const [purchaseRecoOverwrite, setPurchaseRecoOverwrite] = useState<boolean>(false);
+    const [purchaseRecoSource, setPurchaseRecoSource] = useState<string>('');
+    const [isLoadingPurchaseReco, setIsLoadingPurchaseReco] = useState<boolean>(false);
+    const [isSyncingBanks, setIsSyncingBanks] = useState<boolean>(false);
+    const [isSyncingProvisions, setIsSyncingProvisions] = useState<boolean>(false);
+    const [isSyncingCapital, setIsSyncingCapital] = useState<boolean>(false);
+    const [isSyncingLoans, setIsSyncingLoans] = useState<boolean>(false);
+    const [isSyncingParties, setIsSyncingParties] = useState<boolean>(false);
+    const [isSyncingExpenses, setIsSyncingExpenses] = useState<boolean>(false);
+    const [isSyncingTds, setIsSyncingTds] = useState<boolean>(false);
+    const [isScanningTdsLedgers, setIsScanningTdsLedgers] = useState<boolean>(false);
+    const [tdsLedgerOptions, setTdsLedgerOptions] = useState<string[]>([]);
+    const [isUploadingTds, setIsUploadingTds] = useState<boolean>(false);
+    const [gstClients, setGstClients] = useState<any[]>([]);
+    const [recoClientGstin, setRecoClientGstin] = useState<string>('');
+    const [purchaseRecoRuns, setPurchaseRecoRuns] = useState<SavedRecoRun[]>([]);
+    const [selectedPurchaseRunId, setSelectedPurchaseRunId] = useState<string>('');
+    const [selectedSalesRunId, setSelectedSalesRunId] = useState<string>('');
+    const [salesRecoOverwrite, setSalesRecoOverwrite] = useState<boolean>(false);
+    const [isLoadingSalesReco, setIsLoadingSalesReco] = useState<boolean>(false);
+    const [salesRecoSource, setSalesRecoSource] = useState<string>('');
     const [tallyCompanyName, setTallyCompanyName] = useState<string>('');
     const [tallyGstin, setTallyGstin] = useState<string>('');
     const [tallyBooksFrom, setTallyBooksFrom] = useState<string>('');
@@ -633,6 +781,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             }, ...prev]);
         }
 
+        if (!isSeniorUser) { toast.error('Only a Senior CA Partner can sign off this audit.'); return; }
         const toastId = toast.loading(`Accepting & signing off ${targetClientName} (${targetMonth} ${targetFy})...`);
         setSeniorQueueModalOpen(false);
 
@@ -640,7 +789,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             const auditId = item.id || `audit_${targetGstin}_${targetFy}_${targetMonth}`.replace(/[^a-zA-Z0-9_-]/g, '_');
 
             // 1. Update SQLite backend with multiple lookup keys for guaranteed match
-            await safeApiFetch(`/api/monthly-audits/${auditId}/senior-review`, {
+            await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditId)}/senior-review`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -651,7 +800,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     fy: targetFy,
                     month: targetMonth
                 })
-            }).catch(() => {});
+            }), 'Senior review');
 
             // 2. Sync to Firebase Cloud with a 3.5s timeout guarantee so slow networks never hang
             const firebasePromise = approveAuditInFirebase({
@@ -661,8 +810,9 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 reviewedBy: seniorName,
                 seniorReviewNotes: notes
             });
-            const timeoutPromise = new Promise(resolve => setTimeout(() => resolve({ success: true, timeout: true }), 3500));
-            await Promise.race([firebasePromise, timeoutPromise]).catch(() => {});
+            const cloudState = await waitForCloud(firebasePromise);
+            await setCloudSyncState(auditId, cloudState !== 'synced');
+            if (cloudState !== 'synced') toast.warning('Signed off on this PC. Cloud sync is not confirmed yet; it will be retried.');
 
             // 3. Update header state and switch to this audit
             setSelectedClientGstin(targetGstin);
@@ -1124,6 +1274,695 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         pingTally();
     }, [pingTally]);
 
+    // ─── 3.6 Cash scan: full-year Tally sync, saved per client + FY ──────────────
+    // Synced-but-unsaved results are kept per client + FY, so switching client or FY does not lose them
+    const cashKey = (gstin: string, fy: string) => `${gstin}|${fy}`;
+
+    useEffect(() => {
+        if (!selectedClientGstin || !selectedFy) { setCashScan(null); setCashScanUnsaved(false); return; }
+        const key = cashKey(selectedClientGstin, selectedFy);
+        cashKeyRef.current = key;
+        const pending = unsavedCashScansRef.current.get(key);
+        if (pending) { setCashScan(pending); setCashScanUnsaved(true); return; }
+        setCashScanUnsaved(false);
+        let cancelled = false;
+        safeApiFetch(`/api/monthly-audit-cash-scans?client_gstin=${encodeURIComponent(selectedClientGstin)}&fy=${encodeURIComponent(selectedFy)}`)
+            .then(res => (res.ok ? res.json() : null))
+            .then(data => { if (!cancelled) setCashScan(data?.snapshot ?? null); })
+            .catch(() => { if (!cancelled) setCashScan(null); });
+        return () => { cancelled = true; };
+    }, [selectedClientGstin, selectedFy]);
+
+    const handleCashSync = async () => {
+        const toastId = 'monthly-cash-sync';
+        const key = cashKey(selectedClientGstin, selectedFy);
+        cashCancelRef.current = false;
+        setIsCashSyncing(true);
+        setCashSyncNote('Starting...');
+        toast.loading(`Syncing ${selectedFy} cash transactions from Tally...`, { id: toastId });
+        try {
+            const snap = await runMonthlyCashScan(tallyPort, selectedFy, {
+                isCancelled: () => cashCancelRef.current,
+                onProgress: (done, total, label) => {
+                    setCashSyncNote(label === 'done' ? 'Finishing...' : `Reading ${label} (${done + 1} of ${total})`);
+                }
+            });
+            unsavedCashScansRef.current.set(key, snap);
+            if (cashKeyRef.current === key) { setCashScan(snap); setCashScanUnsaved(true); }
+            toast.success(`Cash scan ready: ${snap.observations.length} exception(s). Click Save Cash Scan to keep it.`, { id: toastId });
+        } catch (err) {
+            const cancelled = String(err).includes('Cancelled');
+            if (cancelled) toast.info('Cash sync cancelled', { id: toastId });
+            else toast.error('Cash sync failed', { id: toastId, description: String(err) });
+        } finally {
+            setIsCashSyncing(false);
+            setCashSyncNote('');
+        }
+    };
+
+    const handleCashCancel = () => {
+        cashCancelRef.current = true;
+        setCashSyncNote('Cancelling...');
+    };
+
+    const handleCashSave = async () => {
+        if (!cashScan) return;
+        const key = cashKey(selectedClientGstin, selectedFy);
+        setIsCashSaving(true);
+        try {
+            const res = await safeApiFetch('/api/monthly-audit-cash-scans', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ client_gstin: selectedClientGstin, fy: selectedFy, snapshot: cashScan })
+            });
+            if (!res.ok) throw new Error(`Server returned ${res.status}`);
+            unsavedCashScansRef.current.delete(key);
+            if (cashKeyRef.current === key) setCashScanUnsaved(false);
+            toast.success('Cash scan saved to Monthly Audit');
+        } catch (err) {
+            toast.error('Cash scan save failed', { description: String(err) });
+        } finally {
+            setIsCashSaving(false);
+        }
+    };
+
+    // ─── 3.1 Sales: load the saved reco report for this client + FY ──────────────
+    useEffect(() => {
+        setSalesRecoSource('');
+        if (!selectedClientGstin || !selectedFy) { setSalesRecoRuns([]); setSelectedSalesRunId(''); return; }
+        let cancelled = false;
+        safeApiFetch(`/api/audit-storage/reco-runs/${encodeURIComponent(selectedClientGstin)}/${encodeURIComponent(selectedFy)}`)
+            .then(res => (res.ok ? res.json() : null))
+            .then(data => {
+                if (cancelled) return;
+                const runs: SavedRecoRun[] = Array.isArray(data?.runs) ? data.runs : [];
+                setSalesRecoRuns(runs);
+                setSelectedSalesRunId(runs[0]?.run_id ?? '');
+            })
+            .catch(() => { if (!cancelled) { setSalesRecoRuns([]); setSelectedSalesRunId(''); } });
+        return () => { cancelled = true; };
+    }, [selectedClientGstin, selectedFy]);
+
+    const handleLoadSalesRecoRun = async () => {
+        const run = salesRecoRuns.find(r => r.run_id === selectedSalesRunId);
+        if (!run) { toast.warning('Pick a saved reco report first'); return; }
+        setIsLoadingSalesReco(true);
+        try {
+            const res = await safeApiFetch(`/api/audit-storage/reco-runs/detail/${encodeURIComponent(run.run_id)}`);
+            if (!res.ok) throw new Error(`Server returned ${res.status}`);
+            const data = await res.json();
+            const monthly = data?.data?.metadata?.outputResults?.monthlySummaries;
+            if (!Array.isArray(monthly) || monthly.length === 0) {
+                toast.error('This saved reco report has no sales (R1 vs Books) data');
+                return;
+            }
+            const base = verification?.sales?.monthlyMatrix?.length === 12 ? verification.sales.monthlyMatrix : createInitialSales3WayMatrix();
+            const result = fillSalesMatrixFromRows(base, salesRowsFromRunSummaries(monthly), { overwrite: salesRecoOverwrite });
+            setVerification(prev => ({ ...prev, sales: { ...prev.sales, ...salesTotalsFromMatrix(result.matrix, prev.sales) } }));
+            setSalesRecoSource(`reco report ${formatRunDate(run.run_date)}`);
+            toast.success(`Loaded ${result.filled} value(s)${result.kept ? `, kept ${result.kept} existing` : ''}`);
+        } catch (err) {
+            toast.error('Could not load the saved reco report', { description: String(err) });
+        } finally {
+            setIsLoadingSalesReco(false);
+        }
+    };
+
+    // ─── 3.2 Purchase: GST client list, then that client's saved reco runs for the FY ───
+    useEffect(() => {
+        safeApiFetch('/api/reco-data/clients')
+            .then(res => (res.ok ? res.json() : null))
+            .then(data => setGstClients(Array.isArray(data?.clients) ? data.clients : []))
+            .catch(() => setGstClients([]));
+    }, []);
+
+    useEffect(() => {
+        setPurchaseRecoRuns([]);
+        setSelectedPurchaseRunId('');
+        if (!recoClientGstin || !selectedFy) return;
+        let cancelled = false;
+        // Runs are folder stamps (YYYY-MM-DD_HH-mm). Keep only those inside the selected FY (Apr to Mar).
+        const startFy = selectedFy.slice(0, 4);
+        const fyFrom = `${startFy}-04-01`;
+        const fyTo = `${Number(startFy) + 1}-03-31`;
+        safeApiFetch(`/api/reco-data/runs?client=${encodeURIComponent(recoClientGstin)}`)
+            .then(res => (res.ok ? res.json() : null))
+            .then(data => {
+                if (cancelled) return;
+                const stamps: string[] = Array.isArray(data?.runs) ? data.runs : [];
+                const runs: SavedRecoRun[] = stamps
+                    .filter(s => s.slice(0, 10) >= fyFrom && s.slice(0, 10) <= fyTo)
+                    .map(s => ({ run_id: s, run_date: s.replace('_', ' '), summary: null, metadata: null }));
+                setPurchaseRecoRuns(runs);
+                setSelectedPurchaseRunId(runs[0]?.run_id ?? '');
+            })
+            .catch(() => { if (!cancelled) { setPurchaseRecoRuns([]); setSelectedPurchaseRunId(''); } });
+        return () => { cancelled = true; };
+    }, [recoClientGstin, selectedFy]);
+
+    // ─── 3.2 Purchase: load the chosen saved reco run into the 2B matrix ───
+    const handleLoadPurchaseRecoRun = async () => {
+        const run = purchaseRecoRuns.find(r => r.run_id === selectedPurchaseRunId);
+        if (!run) { toast.warning('Pick a GST client and a saved reco report first'); return; }
+        setIsLoadingPurchaseReco(true);
+        try {
+            const res = await safeApiFetch(`/api/reco-data/run?client=${encodeURIComponent(recoClientGstin)}&stamp=${encodeURIComponent(run.run_id)}`);
+            if (!res.ok) throw new Error(`Server returned ${res.status}`);
+            const data = await res.json();
+            const matched = data?.run?.results;
+            const rows = purchaseRowsFromRecoResults(Array.isArray(matched) ? matched : []);
+            if (!rows.some(Boolean)) {
+                toast.error('This saved reco report has no purchase (2B) rows');
+                return;
+            }
+            const base = verification?.purchase?.monthlyMatrix?.length === 12 ? verification.purchase.monthlyMatrix : createInitialPurchase3WayMatrix();
+            const result = fillPurchaseMatrixFromRows(base, rows, { overwrite: purchaseRecoOverwrite });
+            setVerification(prev => ({ ...prev, purchase: { ...prev.purchase, ...purchaseTotalsFromMatrix(result.matrix, prev.purchase) } }));
+            setPurchaseRecoSource(`reco report ${formatRunDate(run.run_date)}`);
+            toast.success(`Loaded ${result.filled} value(s)${result.kept ? `, kept ${result.kept} existing` : ''}`);
+        } catch (err) {
+            toast.error('Could not load the saved reco report', { description: String(err) });
+        } finally {
+            setIsLoadingPurchaseReco(false);
+        }
+    };
+
+    // ─── 3.1 Sales: load the chosen reco folder run (organisation + run picker) into the R1 matrix ───
+    const handleLoadSalesRecoFolderRun = async () => {
+        const run = purchaseRecoRuns.find(r => r.run_id === selectedPurchaseRunId);
+        if (!run) { toast.warning('Pick an organisation and a saved reco run first'); return; }
+        setIsLoadingSalesReco(true);
+        try {
+            const res = await safeApiFetch(`/api/reco-data/run?client=${encodeURIComponent(recoClientGstin)}&stamp=${encodeURIComponent(run.run_id)}`);
+            if (!res.ok) throw new Error(`Server returned ${res.status}`);
+            const data = await res.json();
+            const monthly = data?.run?.outputResults?.monthlySummaries;
+            if (!Array.isArray(monthly) || monthly.length === 0) {
+                toast.error('This reco run has no sales (R1 vs Books) data. Run the reco again and save it.');
+                return;
+            }
+            const base = verification?.sales?.monthlyMatrix?.length === 12 ? verification.sales.monthlyMatrix : createInitialSales3WayMatrix();
+            const result = fillSalesMatrixFromRows(base, salesRowsFromRunSummaries(monthly), { overwrite: salesRecoOverwrite });
+            setVerification(prev => ({ ...prev, sales: { ...prev.sales, ...salesTotalsFromMatrix(result.matrix, prev.sales) } }));
+            setSalesRecoSource(`reco report ${run.run_date}`);
+            toast.success(`Loaded ${result.filled} value(s)${result.kept ? `, kept ${result.kept} existing` : ''}`);
+        } catch (err) {
+            toast.error('Could not load the saved reco report', { description: String(err) });
+        } finally {
+            setIsLoadingSalesReco(false);
+        }
+    };
+
+    // ─── 3.4.1 Bank Statements: connect to Tally, then pull Bank Accounts (group) with closing balances ───
+    const handleConnectTally = async () => {
+        const data = await pingTally(tallyPort || 9000);
+        if (data?.isOnline) toast.success('Connected to Tally', { description: data.companyName || undefined });
+        else toast.error('Tally is not reachable', { description: `Open TallyPrime with the company loaded (port ${tallyPort || 9000}).` });
+    };
+
+    const handleSyncBanksFromTally = async () => {
+        const toastId = 'monthly-bank-sync';
+        setIsSyncingBanks(true);
+        toast.loading('Reading Bank Accounts from Tally...', { id: toastId });
+        try {
+            const ledgers = await fetchAllLedgerNames({ host: 'localhost', port: tallyPort || 9000 });
+            const banks = ledgers.filter(l => String(l.parent || '').trim().toUpperCase() === 'BANK ACCOUNTS');
+            if (banks.length === 0) { toast.warning('No ledgers under Bank Accounts in Tally', { id: toastId }); return; }
+            const current = [...(verification?.bankLoans?.facilities || [])];
+            let added = 0;
+            let updated = 0;
+            banks.forEach(b => {
+                const balance = Number(b.signedClosingBalance ?? b.closingBalance) || 0;
+                const idx = current.findIndex(f => f.facilityType === 'Bank Account' && f.name.trim().toLowerCase() === b.name.trim().toLowerCase());
+                if (idx >= 0) { current[idx] = { ...current[idx], balance, group: b.parent }; updated++; }
+                else { current.push({ id: `bf_tally_${Date.now()}_${added}`, facilityType: 'Bank Account', name: b.name, balance, status: 'Not Matched', comment: 'From Tally: match with bank statement', group: b.parent }); added++; }
+            });
+            const bankCount = current.filter(f => f.facilityType === 'Bank Account').length;
+            const loanCount = current.filter(f => f.facilityType !== 'Bank Account' && f.facilityType !== 'Fixed Deposit (FD)').length;
+            setVerification(prev => ({ ...prev, bankLoans: { ...prev.bankLoans, facilities: current, bankAccountsCount: bankCount, loanAccountsCount: loanCount } }));
+            toast.success(`Synced ${banks.length} bank account(s) from Tally`, { id: toastId, description: `${added} added, ${updated} balance(s) updated. Match each with the bank statement.` });
+        } catch (err) {
+            toast.error('Tally bank sync failed', { id: toastId, description: String(err) });
+        } finally {
+            setIsSyncingBanks(false);
+        }
+    };
+
+    // ─── 3.7 Fixed assets: the auditor's own entries (new handler; nothing existing changes) ───
+    const handleUpdateFixedAsset = (field: 'fixedAssetAdditionsTotal' | 'fixedAssetAdditionsCount' | 'fixedAssetIneligibleItcAmount' | 'faDoubleDepreciationRisk', value: number | boolean) => {
+        setVerification(prev => ({ ...prev, cashCompliance: { ...prev.cashCompliance, [field]: value } }));
+    };
+
+    // ─── 3.8 Provisions: Tally Provisions group, opening and closing balances (credit shown positive) ───
+    const handleSyncProvisionsFromTally = async () => {
+        const toastId = 'monthly-provisions-sync';
+        setIsSyncingProvisions(true);
+        toast.loading('Reading provisions from Tally...', { id: toastId });
+        try {
+            const ledgers = await fetchAllLedgerNames({ host: 'localhost', port: tallyPort || 9000 });
+            const allRows: ProvisionLedgerItem[] = ledgers
+                .filter(l => String(l.parent || '').toUpperCase().includes('PROVISION'))
+                .map(l => ({
+                    name: l.name,
+                    parent: l.parent,
+                    remarks: (verification?.cashCompliance?.provisionLedgers || []).find((x: any) => x.name === l.name)?.remarks || '',
+                    openingBalance: -(Number(l.signedOpeningBalance) || 0),
+                    closingBalance: -(Number(l.signedClosingBalance ?? l.closingBalance) || 0),
+                }));
+            // Zero-balance provision ledgers are not shown: nothing to audit on them.
+            const rows = allRows.filter(r => r.openingBalance !== 0 || r.closingBalance !== 0);
+            if (rows.length === 0) { toast.warning('No provision ledgers with a balance found in Tally', { id: toastId }); return; }
+            const closeTotal = rows.reduce((s, r) => s + r.closingBalance, 0);
+            setVerification(prev => ({ ...prev, cashCompliance: { ...prev.cashCompliance, provisionLedgers: rows, closingProvisionsAmount: closeTotal } }));
+            toast.success(`Synced ${rows.length} provision ledger(s) from Tally`, { id: toastId, description: 'Review the balances, then tick the checks.' });
+        } catch (err) {
+            toast.error('Tally provisions sync failed', { id: toastId, description: String(err) });
+        } finally {
+            setIsSyncingProvisions(false);
+        }
+    };
+
+    const handleUpdateProvisionRemark = (name: string, remarks: string) => {
+        setVerification(prev => ({
+            ...prev,
+            cashCompliance: {
+                ...prev.cashCompliance,
+                provisionLedgers: (prev.cashCompliance?.provisionLedgers || []).map(r => (r.name === name ? { ...r, remarks } : r))
+            }
+        }));
+    };
+
+    const handleUpdateProvisionFlag = (field: 'openingProvisionsReversed' | 'closingProvisionsDone', value: boolean) => {
+        setVerification(prev => ({ ...prev, cashCompliance: { ...prev.cashCompliance, [field]: value } }));
+    };
+
+    // ─── 3.9 Capital account: capital ledgers, their FY vouchers, and entries not from Profit & Loss ───
+    const handleSyncCapitalFromTally = async () => {
+        const toastId = 'monthly-capital-sync';
+        setIsSyncingCapital(true);
+        toast.loading('Reading capital accounts from Tally...', { id: toastId });
+        try {
+            const cfg = { host: 'localhost', port: tallyPort || 9000 };
+            const ledgers = await fetchAllLedgerNames(cfg);
+            const caps = ledgers.filter(l => String(l.parent || '').trim().toUpperCase() === 'CAPITAL ACCOUNT');
+            if (caps.length === 0) { toast.warning('No ledgers under Capital Account in Tally', { id: toastId }); return; }
+            const names = caps.map(c => c.name);
+            const startYear = Number(selectedFy.slice(0, 4));
+            const entries = await fetchLedgerVouchers(names, `${startYear}-04-01`, `${startYear + 1}-03-31`, cfg);
+            const excMap = capitalExceptionsFromVouchers(entries, names);
+            const rows: CapitalLedgerItem[] = caps.map(c => ({
+                name: c.name,
+                parent: c.parent,
+                openingBalance: -(Number(c.signedOpeningBalance) || 0),
+                closingBalance: -(Number(c.signedClosingBalance ?? c.closingBalance) || 0),
+                exceptions: excMap.get(c.name.trim().toUpperCase()) || [],
+            }));
+            setVerification(prev => ({ ...prev, cashCompliance: { ...prev.cashCompliance, capitalLedgers: rows } }));
+            const exc = rows.reduce((s, r) => s + r.exceptions.length, 0);
+            toast.success(`Synced ${rows.length} capital account(s)`, { id: toastId, description: exc ? `${exc} entr${exc === 1 ? 'y' : 'ies'} not from Profit & Loss` : 'Only Profit & Loss entries found' });
+        } catch (err) {
+            toast.error('Tally capital sync failed', { id: toastId, description: String(err) });
+        } finally {
+            setIsSyncingCapital(false);
+        }
+    };
+
+    // ─── 3.4.2 Loans: every ledger under Loans (Liability), sub-groups included; rows keep their Tally group ───
+    const handleSyncLoansFromTally = async () => {
+        const toastId = 'monthly-loans-sync';
+        setIsSyncingLoans(true);
+        toast.loading('Reading loans and borrowings from Tally...', { id: toastId });
+        try {
+            const cfg = { host: 'localhost', port: tallyPort || 9000 };
+            const [ledgers, meta] = await Promise.all([fetchAllLedgerNames(cfg), fetchTallyMetadata(cfg)]);
+            const loans = ledgers.filter(l => isUnderLoansGroup(l.parent, meta.groupParentMap));
+            if (loans.length === 0) { toast.warning('No ledgers under Loans (Liability) in Tally', { id: toastId }); return; }
+            const current = [...(verification?.bankLoans?.facilities || [])];
+            let added = 0;
+            let updated = 0;
+            loans.forEach(l => {
+                // Credit balances (liabilities) are shown as positive amounts
+                const balance = -(Number(l.signedClosingBalance ?? l.closingBalance) || 0);
+                const idx = current.findIndex(f => f.facilityType !== 'Bank Account' && f.name.trim().toLowerCase() === l.name.trim().toLowerCase());
+                if (idx >= 0) { current[idx] = { ...current[idx], balance, group: l.parent }; updated++; }
+                else {
+                    current.push({ id: `bf_loan_${Date.now()}_${added}`, facilityType: loanFacilityType(l.parent), name: l.name, balance, status: 'Not Matched', comment: 'From Tally: match with loan statement', group: l.parent });
+                    added++;
+                }
+            });
+            const bankCount = current.filter(f => f.facilityType === 'Bank Account').length;
+            const loanCount = current.filter(f => f.facilityType !== 'Bank Account' && f.facilityType !== 'Fixed Deposit (FD)').length;
+            setVerification(prev => ({ ...prev, bankLoans: { ...prev.bankLoans, facilities: current, bankAccountsCount: bankCount, loanAccountsCount: loanCount } }));
+            toast.success(`Synced ${loans.length} loan ledger(s) from Tally`, { id: toastId, description: `${added} added, ${updated} balance(s) updated. Match each with the loan statement.` });
+        } catch (err) {
+            toast.error('Tally loans sync failed', { id: toastId, description: String(err) });
+        } finally {
+            setIsSyncingLoans(false);
+        }
+    };
+
+    // ─── 3.11 Debtors & creditors: Sundry Debtors and Sundry Creditors, sub-groups included ───
+    // ─── 3.11 TDS reco used for "TDS deducted, not booked" / "short deducted" ───
+    const loadPartyTdsResults = async (runId: string): Promise<any[]> => {
+        const run = tdsRecoRuns.find((r: any) => r.id === runId);
+        if (!run) return [];
+        const res = await safeApiFetch(`/api/tds/local-snapshots/${encodeURIComponent(run.id)}`);
+        if (!res.ok) throw new Error(`Server returned ${res.status}`);
+        const payload = await res.json();
+        return Array.isArray(payload?.results) ? payload.results : [];
+    };
+
+    const tdsRunLabel = (runId: string): string => {
+        const run = tdsRecoRuns.find((r: any) => r.id === runId);
+        if (!run) return '';
+        const when = run.createdAt ? new Date(run.createdAt).toLocaleString('en-IN') : 'date n/a';
+        return `${run.companyName || 'Unnamed'}, saved ${when}`;
+    };
+
+    // Applies a saved TDS reco to the creditor rows already on screen (no Tally read needed)
+    // Saves the chosen reco's TDS issues (shown in the 3.11 TDS tab, even before Sync) and, when creditor rows exist, marks them
+    const applyPartyTdsRun = async (runId: string): Promise<{ issues: number; matched: number; unmatched: string[] }> => {
+        const rows = verification?.cashCompliance?.partyLedgers || [];
+        const results = runId ? await loadPartyTdsResults(runId) : [];
+        const issues = tdsIssueRows(results);
+        const tds = rows.length > 0 ? attachTdsNotBooked(rows, results) : { rows, matched: 0, unmatched: [] as string[] };
+        const run = tdsRecoRuns.find((r: any) => r.id === runId);
+        const tdsReco = runId ? { runId, label: tdsRunLabel(runId), issues, savedAt: run?.createdAt || '' } : undefined;
+        setVerification(prev => ({
+            ...prev,
+            cashCompliance: { ...prev.cashCompliance, partyLedgers: tds.rows, tdsUnmatched: tds.unmatched, tdsReco }
+        }));
+        return { issues: issues.length, matched: tds.matched, unmatched: tds.unmatched };
+    };
+
+    // Picking a reco from the 3.11 dropdown applies it straight away
+    const handleSelectPartyTdsRun = async (runId: string) => {
+        setPartyTdsRunId(runId);
+        try {
+            const { issues, matched, unmatched } = await applyPartyTdsRun(runId);
+            if (!runId) { toast.success('TDS check cleared'); return; }
+            const matchNote = (verification?.cashCompliance?.partyLedgers || []).length > 0
+                ? ` · ${matched} creditor(s) matched${unmatched.length > 0 ? `, ${unmatched.length} not in creditors` : ''}`
+                : ' · sync Tally to match creditors';
+            toast.success(`TDS reco applied: ${issues} issue(s)`, { description: `${tdsRunLabel(runId)}${matchNote}` });
+        } catch (err) {
+            toast.error('Could not apply the TDS reco', { description: String(err) });
+        }
+    };
+
+    const handleSyncDebtorsFromTally = async () => {
+        const toastId = 'monthly-debtors-sync';
+        setIsSyncingParties(true);
+        toast.loading('Reading debtors and creditors from Tally...', { id: toastId });
+        try {
+            const cfg = { host: 'localhost', port: tallyPort || 9000 };
+            // Balance as on FY end (today, while the FY is still running); queries from the full-FY voucher scan
+            const { fromDate, fyEnd, evaluationDate } = fyScanWindow(selectedFy);
+            const [ledgers, meta, scrutinyData, afterData] = await Promise.all([
+                fetchAllLedgerNames(cfg),
+                fetchTallyMetadata(cfg),
+                fetchFinalisationDataFromTally(fromDate, fyEnd, cfg),
+                // Tally's current closing includes everything, so movements after the as-on date are taken back off
+                fetchFinalisationDataFromTally(dayAfter(evaluationDate), '2099-12-31', cfg)
+            ]);
+            const asOfLedgers = ledgersAsOf(ledgers, netMovementByParty(afterData.parties));
+            // Zero-balance parties are read too: a creditor written off to P&L ends at zero but still has FY vouchers
+            const allRows = partyLedgersFromTally(asOfLedgers, meta.groupParentMap, meta.gstinMap, true);
+            if (allRows.length === 0) { toast.warning('No ledgers under Sundry Debtors or Sundry Creditors in Tally', { id: toastId }); return; }
+            const observations = runCreditorFinalisationScrutiny(scrutinyData);
+            const withQueries = attachPartyQueries(allRows, observations);
+            // FY vouchers per party: FIFO open bills, activity count, payments for matching and write-offs
+            // Reuses the FY voucher scan above: no extra Tally request per group of ledgers
+            let withActivity = withQueries.filter(r => r.closingBalance !== 0);
+            try {
+                const partyNames = new Set(allRows.map(r => r.name.trim().toUpperCase()));
+                const entries = entriesFromVoucherScan(scrutinyData.allVouchers, partyNames, evaluationDate);
+                // Write-offs are looked for over the whole FY: a year-end journal can be dated after today
+                const fyEntries = entriesFromVoucherScan(scrutinyData.allVouchers, partyNames, fyEnd);
+                withActivity = partyActivity(withQueries, entries, fromDate, buildPartyLedgerContext(meta.ledgerParentMap, meta.groupParentMap, meta.taxMap), fyEntries)
+                    .filter(r => r.closingBalance !== 0 || (r.writeOffs || []).length > 0);
+            } catch (err) {
+                toast.warning('Party vouchers could not be read; bills not refreshed', { id: toastId, description: String(err) });
+            }
+            // TDS problems from the selected saved TDS reco (Missing in Books / Short Deducted), creditors only
+            // The TDS reco picked in 3.11 (before sync); none picked means the TDS check is skipped
+            let tdsNote = 'no TDS reco picked';
+            let tdsUnmatched: string[] = [];
+            let withTds = withActivity;
+            if (partyTdsRunId) {
+                try {
+                    const tdsResults = await loadPartyTdsResults(partyTdsRunId);
+                    const tds = attachTdsNotBooked(withActivity, tdsResults);
+                    withTds = tds.rows;
+                    tdsUnmatched = tds.unmatched;
+                    tdsNote = `${tds.matched} creditor(s) with TDS issue (reco ${tdsRunLabel(partyTdsRunId)})`;
+                } catch (err) {
+                    tdsNote = 'TDS reco could not be read';
+                }
+            }
+            // keep remarks already written against the same party
+            const oldRemarks = new Map((verification?.cashCompliance?.partyLedgers || []).map((r: any) => [r.name, r.remarks]));
+            const merged = withTds.map(r => ({ ...r, remarks: oldRemarks.get(r.name) || '' }));
+            setVerification(prev => ({ ...prev, cashCompliance: { ...prev.cashCompliance, partyLedgers: merged, scrutinyObservations: observations, tdsUnmatched } }));
+            const abn = merged.filter(r => r.abnormal).length;
+            const queryCount = merged.reduce((s, r) => s + (r.queries?.length || 0), 0);
+            const queryParties = merged.filter(r => (r.queries?.length || 0) > 0).length;
+            const unmatchedNote = tdsUnmatched.length > 0 ? ` · ${tdsUnmatched.length} TDS party not in creditors (${tdsUnmatched.slice(0, 3).join(', ')}${tdsUnmatched.length > 3 ? '…' : ''})` : '';
+            toast.success(`Synced ${merged.length} debtor and creditor ledger(s)`, { id: toastId, description: `${abn} on the wrong side · ${queryCount} query(ies) on ${queryParties} part${queryParties === 1 ? 'y' : 'ies'} · TDS: ${tdsNote}${unmatchedNote}` });
+        } catch (err) {
+            toast.error('Tally debtors and creditors sync failed', { id: toastId, description: String(err) });
+        } finally {
+            setIsSyncingParties(false);
+        }
+    };
+
+    // 3.12: one FY voucher scan plus the group map. Stored with the verification, so it survives a reload.
+    const handleSyncExpensesFromTally = async () => {
+        const toastId = 'monthly-expenses-sync';
+        setIsSyncingExpenses(true);
+        toast.loading('Reading direct and indirect expenses from Tally...', { id: toastId });
+        try {
+            const cfg = { host: 'localhost', port: tallyPort || 9000 };
+            const { fromDate, fyEnd } = fyScanWindow(selectedFy);
+            const [meta, scan] = await Promise.all([
+                fetchTallyMetadata(cfg),
+                fetchFinalisationDataFromTally(fromDate, fyEnd, cfg)
+            ]);
+            const analysis = buildExpenseAnalysis(scan.allVouchers, meta.ledgerParentMap, meta.groupParentMap);
+            // 3.13 incomes come from the same vouchers too
+            const income = buildIncomeAnalysis(scan.allVouchers, meta.ledgerParentMap, meta.groupParentMap);
+            // Salary payments use the same vouchers, so no second Tally read
+            const salary = buildSalaryScan(scan.allVouchers, meta.ledgerParentMap, meta.groupParentMap);
+            if (analysis.ledgers.length === 0) {
+                toast.warning('No ledgers under Direct or Indirect Expenses in Tally', { id: toastId });
+            }
+            setVerification(prev => ({ ...prev, cashCompliance: { ...prev.cashCompliance, expenseAnalysis: analysis, incomeAnalysis: income, salaryScan: salary } }));
+            const high = analysis.issues.filter(i => i.severity === 'High').length;
+            toast.success(`Synced ${analysis.ledgers.length} expense ledger(s)`, {
+                id: toastId,
+                description: `Direct ₹${Math.round(analysis.directTotal).toLocaleString('en-IN')} · Indirect ₹${Math.round(analysis.indirectTotal).toLocaleString('en-IN')} · ${analysis.issues.length} query(ies), ${high} high`
+            });
+        } catch (err) {
+            toast.error('Tally expenses sync failed', { id: toastId, description: String(err) });
+        } finally {
+            setIsSyncingExpenses(false);
+        }
+    };
+
+    // 3.4.3 TDS receivable: books from Tally (party-wise, FY), 26AS from an uploaded sheet
+    // Step 1: list every ledger in Tally, for the TDS ledger dropdown
+    const handleScanTdsLedgers = async () => {
+        const toastId = 'monthly-tds-scan';
+        setIsScanningTdsLedgers(true);
+        toast.loading('Scanning ledgers from Tally...', { id: toastId });
+        try {
+            const meta = await fetchTallyMetadata({ host: 'localhost', port: tallyPort || 9000 });
+            const names = suggestTdsLedgers(Array.from(meta.ledgerParentMap.keys()));
+            setTdsLedgerOptions(names);
+            toast.success(`${names.length} ledger(s) found`, { id: toastId, description: 'Pick the TDS receivable ledger' });
+        } catch (err) {
+            toast.error('Tally ledger scan failed', { id: toastId, description: String(err) });
+        } finally {
+            setIsScanningTdsLedgers(false);
+        }
+    };
+
+    // Step 2: the picked ledger's FY entries, consolidated party-wise
+    const handleSelectTdsLedger = async (ledgerName: string) => {
+        const toastId = 'monthly-tds-sync';
+        setIsSyncingTds(true);
+        toast.loading(`Reading "${ledgerName}" from Tally...`, { id: toastId });
+        try {
+            const cfg = { host: 'localhost', port: tallyPort || 9000 };
+            const { fromDate, fyEnd } = fyScanWindow(selectedFy);
+            const [meta, scan] = await Promise.all([
+                fetchTallyMetadata(cfg),
+                fetchFinalisationDataFromTally(fromDate, fyEnd, cfg)
+            ]);
+            const books = buildTdsBooks(scan.allVouchers, ledgerName, meta.ledgerParentMap, meta.groupParentMap);
+            setVerification(prev => ({
+                ...prev,
+                bankLoans: { ...prev.bankLoans, tdsRecon: { ...prev.bankLoans?.tdsRecon, books } }
+            }));
+            toast.success(`TDS per Tally (${ledgerName}): ₹${Math.round(books.total).toLocaleString('en-IN')}`, {
+                id: toastId,
+                description: `${Object.keys(books.byParty).length} party(ies) in books`
+            });
+        } catch (err) {
+            toast.error('Tally TDS load failed', { id: toastId, description: String(err) });
+        } finally {
+            setIsSyncingTds(false);
+        }
+    };
+
+    const handleUpload26AS = async (file: File) => {
+        setIsUploadingTds(true);
+        try {
+            const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+            const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
+            const as26 = parse26AS(rows);
+            setVerification(prev => ({
+                ...prev,
+                bankLoans: {
+                    ...prev.bankLoans,
+                    tdsRecon: {
+                        ...prev.bankLoans?.tdsRecon,
+                        as26: { fileName: file.name, total: as26.total, byParty: as26.byParty, uploadedAt: Date.now() }
+                    }
+                }
+            }));
+            toast.success(`26AS read: ₹${Math.round(as26.total).toLocaleString('en-IN')}`, {
+                description: `${Object.keys(as26.byParty).length} deductor(s) from ${file.name}`
+            });
+        } catch (err) {
+            toast.error('Could not read the 26AS sheet', { description: err instanceof Error ? err.message : String(err) });
+        } finally {
+            setIsUploadingTds(false);
+        }
+    };
+
+    // Remarks on expense and salary queries. Saved with the audit right away, so they survive a reload.
+    const [remarkSaveTick, setRemarkSaveTick] = useState<number>(0);
+    const handleSaveQueryRemark = (key: string, text: string) => {
+        setVerification(prev => {
+            const cleared = { ...(prev.cashCompliance?.queryCleared || {}) };
+            // A cleared query needs a remark, so removing the remark un-clears it
+            if (!text) delete cleared[key];
+            return {
+                ...prev,
+                cashCompliance: {
+                    ...prev.cashCompliance,
+                    queryRemarks: { ...(prev.cashCompliance?.queryRemarks || {}), [key]: text },
+                    queryCleared: cleared
+                }
+            };
+        });
+        setRemarkSaveTick(t => t + 1);
+    };
+
+    const handleToggleQueryCleared = (key: string, cleared: boolean) => {
+        setVerification(prev => ({
+            ...prev,
+            cashCompliance: {
+                ...prev.cashCompliance,
+                queryCleared: { ...(prev.cashCompliance?.queryCleared || {}), [key]: cleared }
+            }
+        }));
+        setRemarkSaveTick(t => t + 1);
+    };
+
+    // Open 3.12 / 3.13 queries become observations (this audit) and pending points (carried to later months).
+    // One item per ledger, with a stable id, so a later sync updates the same item instead of adding a copy.
+    const syncQueryFollowUps = async (summaries: QueryLedgerSummary[]) => {
+        let failed = 0;
+        for (const s of summaries) {
+            const existing = observations.find(o => o.id === queryObservationId(auditHeader.id, s));
+            if (!existing && s.openCount === 0) continue;
+            const next = buildQueryObservation(s, { auditId: auditHeader.id, clientGstin: selectedClientGstin }, existing);
+            if (existing && sameObservation(existing, next)) continue;
+            try {
+                await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/observations`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        ...next,
+                        obsId: next.id,
+                        client_gstin: next.clientGstin,
+                        section_key: next.sectionKey,
+                        risk_category: next.riskCategory,
+                        financial_exposure: next.financialExposure,
+                        auditor_recommendation: next.auditorRecommendation,
+                        management_response: next.managementResponse || ''
+                    })
+                });
+                setObservations(prev => (existing ? prev.map(o => (o.id === next.id ? next : o)) : [next, ...prev]));
+            } catch {
+                failed++;
+            }
+        }
+        for (const s of summaries) {
+            if (s.openCount === 0) continue;
+            // Already carried (in any month): leave it alone, so a cleared status is never reset
+            if (pendingPoints.some(p => p.id === queryPendingPointId(selectedClientGstin, selectedFy, s))) continue;
+            const item = buildQueryPendingPoint(s, { clientGstin: selectedClientGstin, clientName: activeClient.legalName, auditId: auditHeader.id, fy: selectedFy, month: selectedMonth });
+            try {
+                await safeApiFetch('/api/audit-pending-points', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        ...item,
+                        client_gstin: item.clientGstin,
+                        client_name: item.clientName,
+                        origin_audit_id: item.originAuditId,
+                        origin_fy: item.originFy,
+                        origin_month: item.originMonth,
+                        point_title: item.pointTitle,
+                        point_description: item.pointDescription,
+                        assigned_to: item.assignedTo,
+                        target_date: item.targetDate,
+                        resolution_remarks: ''
+                    })
+                });
+                setPendingPoints(prev => [item, ...prev]);
+            } catch {
+                failed++;
+            }
+        }
+        if (failed > 0) toast.warning(`${failed} query follow-up(s) could not be saved`);
+    };
+
+    // Re-run the sync when the query results or the ticks change. The first look only records a baseline,
+    // so opening a saved audit does not re-write its observations.
+    const followUpSigRef = useRef<string | null>(null);
+    const queryCc = verification?.cashCompliance;
+    useEffect(() => {
+        if (!auditHeader?.id || !queryCc) return;
+        const cleared = queryCc.queryCleared || {};
+        const summaries = [
+            ...summarizeQueryLedgers(queryCc.expenseAnalysis, 'expense', cleared, 'expenses', '3.12 Expenses'),
+            ...summarizeQueryLedgers(queryCc.incomeAnalysis, 'income', cleared, 'incomes', '3.13 Incomes')
+        ];
+        const sig = summaries.map(s => `${s.prefix}|${s.ledger}|${s.openCount}|${Math.round(s.openAmount)}`).join(';');
+        if (followUpSigRef.current === null) {
+            followUpSigRef.current = sig;
+            return;
+        }
+        if (sig === followUpSigRef.current) return;
+        followUpSigRef.current = sig;
+        const locked = auditHeader.auditStatus === 'APPROVED' || auditHeader.auditStatus === 'RELEASED';
+        if (!locked) setTimeout(() => { void syncQueryFollowUps(summaries); }, 800);
+    }, [queryCc?.expenseAnalysis, queryCc?.incomeAnalysis, queryCc?.queryCleared, auditHeader?.id]);
+
+    const handleUpdatePartyRemark = (name: string, remarks: string) => {
+        setVerification(prev => ({
+            ...prev,
+            cashCompliance: {
+                ...prev.cashCompliance,
+                partyLedgers: (prev.cashCompliance?.partyLedgers || []).map(r => (r.name === name ? { ...r, remarks } : r))
+            }
+        }));
+    };
+
     // ─── Fetch Monthly Audit & Pending Points ──────────────────────────────────
     const loadAudit = useCallback(async () => {
         if (!selectedClientGstin) return;
@@ -1199,6 +2038,8 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                         releasedBy: found.released_by || '',
                         releasedAt: found.released_at,
                         releaseChannel: found.release_channel || '',
+                        juniorSectionNotes: parsedMeta.juniorSectionNotes || {},
+                        partnerReleaseNote: parsedMeta.partnerReleaseNote || '',
                         metadata: parsedMeta,
                         createdAt: found.created_at,
                         updatedAt: found.updated_at
@@ -2312,8 +3153,8 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             facilityType: facilityType || 'Bank Account',
             name: '',
             balance: 0,
-            status: 'Match',
-            comment: 'BRS verified - Zero discrepancy'
+            status: 'Not Matched',
+            comment: ''
         };
 
         setVerification(prev => {
@@ -2409,14 +3250,35 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         toast.info('Bank & facility accounts reset to standard firm template');
     };
 
+    // 26AS inputs: mismatch is recomputed here so the card stays in sync with the two entered values.
+    const handleUpdate26AS = (field: 'form26AS_TdsCreditBooks' | 'form26AS_TdsCreditPortal', value: string) => {
+        setVerification(prev => {
+            const entered = Number(value) || 0;
+            const books = field === 'form26AS_TdsCreditBooks' ? entered : (Number(prev.bankLoans?.form26AS_TdsCreditBooks) || 0);
+            const portal = field === 'form26AS_TdsCreditPortal' ? entered : (Number(prev.bankLoans?.form26AS_TdsCreditPortal) || 0);
+            return {
+                ...prev,
+                bankLoans: {
+                    ...prev.bankLoans,
+                    [field]: entered,
+                    form26AS_MismatchAmount: Math.abs(books - portal)
+                }
+            };
+        });
+    };
+
     const bankFacilitiesData = useMemo(() => {
         return verification?.bankLoans?.facilities && verification.bankLoans.facilities.length > 0
             ? verification.bankLoans.facilities
             : createInitialBankFacilities();
     }, [verification?.bankLoans?.facilities]);
 
+    const bankPartFacilities = useMemo(() => {
+        return bankFacilitiesData.filter(f => BANK_PART_TYPES[bankPart].includes(f.facilityType));
+    }, [bankFacilitiesData, bankPart]);
+
     const bankFacilitiesTotals = useMemo(() => {
-        const list = bankFacilitiesData;
+        const list = bankPartFacilities;
         let totalBalance = 0;
         let matchCount = 0;
         let notMatchedCount = 0;
@@ -2437,7 +3299,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             selfCommentCount,
             isAllMatched: list.length > 0 && notMatchedCount === 0 && selfCommentCount === 0
         };
-    }, [bankFacilitiesData]);
+    }, [bankPartFacilities]);
 
     // ─── 3.5 ROC Charges & Loans Mapping Handlers ────────────────────────────
     const handleAddRocLoan = (category?: RocLoanCategory) => {
@@ -2652,6 +3514,80 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         return calculateTdsMatrixTotals(tdsSectionMatrixData);
     }, [tdsSectionMatrixData]);
 
+    // ─── 3.3 TDS: load a saved Statutory TDS reconciliation for this FY ─────────
+    const [tdsRecoRuns, setTdsRecoRuns] = useState<any[]>([]);
+    const [selectedTdsRunId, setSelectedTdsRunId] = useState<string>('');
+    const [tdsRecoOverwrite, setTdsRecoOverwrite] = useState<boolean>(false);
+    const [isLoadingTdsReco, setIsLoadingTdsReco] = useState<boolean>(false);
+    const [tdsRecoSource, setTdsRecoSource] = useState<string>('');
+
+    useEffect(() => {
+        setTdsRecoSource('');
+        let cancelled = false;
+        safeApiFetch('/api/tds/local-snapshots')
+            .then(res => (res.ok ? res.json() : []))
+            .then(list => {
+                if (cancelled) return;
+                const runs = (Array.isArray(list) ? list : [])
+                    .filter((r: any) => r.moduleType === 'tds-reco' && r.financialYear === selectedFy)
+                    .sort((a: any, b: any) => String(b.createdTime || b.createdAt || '').localeCompare(String(a.createdTime || a.createdAt || '')));
+                setTdsRecoRuns(runs);
+                const legal = (activeClient?.legalName || '').trim().toLowerCase();
+                const tally = (activeClient?.tallyCompanyName || '').trim().toLowerCase();
+                const match = runs.find((r: any) => {
+                    const c = String(r.companyName || '').trim().toLowerCase();
+                    return c !== '' && (c === legal || c === tally);
+                });
+                setSelectedTdsRunId((match || runs[0])?.id ?? '');
+            })
+            .catch(() => { if (!cancelled) { setTdsRecoRuns([]); setSelectedTdsRunId(''); } });
+        return () => { cancelled = true; };
+    }, [selectedFy, activeClient?.legalName, activeClient?.tallyCompanyName]);
+
+    // 3.11 TDS reco picker: defaults to this client's latest saved reco; resets when the client changes
+    const [partyTdsRunId, setPartyTdsRunId] = useState<string>('');
+    const partyTdsClientKey = `${activeClient?.legalName || ''}|${activeClient?.tallyCompanyName || ''}`;
+    const lastPartyTdsClientKey = useRef<string>('');
+    useEffect(() => {
+        const { clientRuns } = splitTdsRunsByClient(tdsRecoRuns, activeClient?.legalName, activeClient?.tallyCompanyName);
+        const clientChanged = lastPartyTdsClientKey.current !== partyTdsClientKey;
+        lastPartyTdsClientKey.current = partyTdsClientKey;
+        setPartyTdsRunId(cur => (!clientChanged && cur && tdsRecoRuns.some((r: any) => r.id === cur) ? cur : (clientRuns[0]?.id ?? '')));
+    }, [tdsRecoRuns, partyTdsClientKey]);
+
+    // Rows saved before this reco was picked get its TDS issues as soon as both are available
+    const partyRowCount = verification?.cashCompliance?.partyLedgers?.length ?? 0;
+    const partyTdsAppliedKey = useRef<string>('');
+    useEffect(() => {
+        if (!partyTdsRunId) return;
+        const key = `${partyTdsRunId}|${partyRowCount}|${partyTdsClientKey}`;
+        if (partyTdsAppliedKey.current === key) return;
+        partyTdsAppliedKey.current = key;
+        applyPartyTdsRun(partyTdsRunId).catch(err => toast.error('Could not apply the TDS reco', { description: String(err) }));
+    }, [partyTdsRunId, partyRowCount, partyTdsClientKey]);
+
+    const handleLoadTdsReco = async () => {
+        const run = tdsRecoRuns.find((r: any) => r.id === selectedTdsRunId);
+        if (!run) { toast.warning('Pick a saved TDS reco first'); return; }
+        setIsLoadingTdsReco(true);
+        try {
+            const res = await safeApiFetch(`/api/tds/local-snapshots/${encodeURIComponent(run.id)}`);
+            if (!res.ok) throw new Error(`Server returned ${res.status}`);
+            const payload = await res.json();
+            const results = Array.isArray(payload?.results) ? payload.results : [];
+            if (results.length === 0) { toast.error('This saved TDS reco has no results'); return; }
+            const result = fillTdsMatrixFromAggregates(tdsSectionMatrixData, tdsAggregatesFromRecoResults(results), { overwrite: tdsRecoOverwrite });
+            setVerification(prev => ({ ...prev, journal: { ...(prev.journal as any), tdsSectionMatrix: result.matrix } }));
+            const when = payload?.timestamp ? new Date(payload.timestamp).toLocaleString('en-IN') : '';
+            setTdsRecoSource(`TDS reco ${run.companyName || ''} ${when}`.trim());
+            toast.success(`Loaded ${result.filled} value(s)` + (result.added ? `, added ${result.added} section(s)` : '') + (result.kept ? `, kept ${result.kept} existing` : ''));
+        } catch (err) {
+            toast.error('Could not load the saved TDS reco', { description: String(err) });
+        } finally {
+            setIsLoadingTdsReco(false);
+        }
+    };
+
     const handleUpdateTdsSectionRow = (id: string, field: keyof TdsSectionWorkingRow, value: any) => {
         setVerification(prev => {
             const list = prev.journal?.tdsSectionMatrix && prev.journal.tdsSectionMatrix.length > 0
@@ -2671,9 +3607,9 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 [field]: parsedVal
             };
 
-            // Auto-compute suggested actualTds if actualTaxable was modified and rate is positive
+            // Suggested actualTds follows the taxable amount only while it is still the auto value (typed TDS is kept)
             if (field === 'actualTaxable' && updatedRow.rate > 0) {
-                updatedRow.actualTds = Math.round((Number(parsedVal) * updatedRow.rate) / 100);
+                updatedRow.actualTds = autoActualTds(list[idx], Number(parsedVal));
             }
 
             list[idx] = updatedRow;
@@ -2932,6 +3868,100 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     };
 
     // ─── Save Working Paper (SQLite & Direct Client Directory Auto-Save) ────────
+    // The role comes from the signed-in token; there is no role switch on screen (phase 50.2)
+    useEffect(() => {
+        setCurrentRole(isSeniorUser ? 'senior' : 'junior');
+    }, [isSeniorUser]);
+
+    // Escape closes the top-most open modal
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            if (isTallyModalOpen) setIsTallyModalOpen(false);
+            else if (isAddClientModalOpen) setIsAddClientModalOpen(false);
+            else if (resolveModalOpen) setResolveModalOpen(false);
+            else if (releaseModalOpen) setReleaseModalOpen(false);
+            else if (seniorQueueModalOpen) setSeniorQueueModalOpen(false);
+            else if (revisionModalOpen) setRevisionModalOpen(false);
+            else if (submitReviewModalOpen) setSubmitReviewModalOpen(false);
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [isTallyModalOpen, isAddClientModalOpen, resolveModalOpen, releaseModalOpen, seniorQueueModalOpen, revisionModalOpen, submitReviewModalOpen]);
+
+
+    // Cloud approval counts as synced only when Firebase confirms; a timeout or an error is "pending", never success
+    const waitForCloud = async (p: Promise<{ success: boolean }>): Promise<'synced' | 'pending'> => {
+        const timer = new Promise<'pending'>(resolve => setTimeout(() => resolve('pending'), 3500));
+        const done = p.then(r => (r?.success ? 'synced' as const : 'pending' as const)).catch(() => 'pending' as const);
+        return Promise.race([done, timer]);
+    };
+
+    // A failed request must stop the flow and show why, instead of reporting success
+    const requireOk = async (res: Response, label: string): Promise<Response> => {
+        if (res.ok) return res;
+        const data: any = await res.json().catch(() => ({}));
+        throw new Error(`${label} failed (${res.status})${data?.error ? `: ${data.error}` : ''}`);
+    };
+
+    // Client and GSTIN for a release or PDF export. No fallback to another client; returns null (and tells the user) when missing.
+    const releaseParties = (): { clientName: string; gstin: string; partner: string } | null => {
+        const isRealName = (n?: string) => !!n && !['Selected Client', 'No Client Selected', 'Client Entity', 'admin'].includes(n.trim());
+        const clientName = isRealName(activeClient?.legalName) ? activeClient!.legalName : (isRealName(auditHeader.clientName) ? auditHeader.clientName : '');
+        const gstin = (activeClient?.gstin || auditHeader.clientGstin || '').trim();
+        if (!clientName || !gstin) {
+            toast.error('Select a client with a GSTIN before releasing or exporting this report.');
+            return null;
+        }
+        const partner = isRealName(auditHeader.reviewedBy) ? auditHeader.reviewedBy! : (isRealName(auditHeader.auditorName) ? auditHeader.auditorName! : 'Engagement Partner');
+        return { clientName, gstin, partner };
+    };
+
+    // Records on the server whether an approval still needs its cloud copy confirmed
+    const setCloudSyncState = async (auditId: string, pending: boolean) => {
+        try {
+            await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditId)}/cloud-sync-state`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pending })
+            }), 'Cloud sync state');
+        } catch (err) {
+            toast.error('Could not record the cloud sync state', { description: String(err) });
+        }
+    };
+
+    // Approvals whose cloud copy is not confirmed yet are retried when the suite opens and every 60 seconds
+    const retryCloudApprovals = useCallback(async () => {
+        if (!selectedClientGstin || !selectedFy) return;
+        try {
+            const res = await safeApiFetch(`/api/monthly-audits/cloud-sync-pending?client_gstin=${encodeURIComponent(selectedClientGstin)}&fy=${encodeURIComponent(selectedFy)}`);
+            if (!res.ok) return;
+            const data = await res.json();
+            for (const item of (Array.isArray(data?.pending) ? data.pending : [])) {
+                const state = await waitForCloud(approveAuditInFirebase({
+                    clientGstin: selectedClientGstin,
+                    fy: item.fy,
+                    month: item.month,
+                    reviewedBy: item.reviewed_by || '',
+                    seniorReviewNotes: item.senior_review_notes || undefined
+                }));
+                if (state === 'synced') {
+                    await setCloudSyncState(item.id, false);
+                    toast.success(`Cloud copy confirmed for ${item.month} ${item.fy}`);
+                }
+            }
+        } catch (err) {
+            // Offline or server not reachable: the next tick tries again
+            console.warn('[MonthlyAudit] cloud retry skipped:', err);
+        }
+    }, [selectedClientGstin, selectedFy]);
+
+    useEffect(() => {
+        retryCloudApprovals();
+        const timer = setInterval(retryCloudApprovals, 60000);
+        return () => clearInterval(timer);
+    }, [retryCloudApprovals]);
+
     const handleSaveAudit = async (showNotification = true, statusOverride?: AuditWorkflowStatus) => {
         setIsSaving(true);
         try {
@@ -3000,70 +4030,50 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     firmRegistrationNo: auditHeader.firmRegistrationNo,
                     membershipNo: auditHeader.membershipNo,
                     engagementRef: auditHeader.engagementRef,
+                    juniorSectionNotes: auditHeader.juniorSectionNotes || {},
+                    partnerReleaseNote: auditHeader.partnerReleaseNote || '',
                     profitability
                 }
             };
 
-            await safeApiFetch('/api/monthly-audits', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(headerPayload)
-            });
-
-            if (checklists.length > 0) {
-                const normalizedChecklists = checklists.map(c => ({
-                    id: c.id,
-                    section_key: c.sectionKey,
-                    sectionKey: c.sectionKey,
-                    item_key: c.itemKey,
-                    itemKey: c.itemKey,
-                    item_title: c.itemTitle,
-                    itemTitle: c.itemTitle,
-                    status: c.status,
-                    sample_checked: c.sampleChecked,
-                    sampleChecked: c.sampleChecked,
-                    remarks: c.remarks || '',
-                    amount_involved: c.amountInvolved || 0,
-                    amountInvolved: c.amountInvolved || 0
-                }));
-                await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/checklists/batch`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ items: normalizedChecklists })
-                });
-            }
-
-            if (voucherSamples.length > 0) {
-                await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/samples/batch`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        samples: voucherSamples.map(s => ({
-                            id: s.id,
-                            register_key: s.registerKey,
-                            registerKey: s.registerKey,
-                            voucher_id: s.voucherId,
-                            voucher_type: s.voucherType,
-                            voucher_number: s.voucherNumber,
-                            date: s.date,
-                            party_name: s.partyName,
-                            amount: s.amount,
-                            sampling_rule: s.samplingRule,
-                            stratum: s.stratum,
-                            status: s.status,
-                            auditor_remarks: s.auditorRemarks,
-                            supporting_doc_ref: s.supportingDocRef,
-                            verified_by: s.verifiedBy,
-                            verified_at: s.verifiedAt
-                        }))
-                    })
-                });
-            }
-
-            await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/save-verification-data`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
+            // One request for the whole working paper: header, checklists, samples and verification commit together or not at all
+            const normalizedChecklists = checklists.map(c => ({
+                id: c.id,
+                section_key: c.sectionKey,
+                sectionKey: c.sectionKey,
+                item_key: c.itemKey,
+                itemKey: c.itemKey,
+                item_title: c.itemTitle,
+                itemTitle: c.itemTitle,
+                status: c.status,
+                sample_checked: c.sampleChecked,
+                sampleChecked: c.sampleChecked,
+                remarks: c.remarks || '',
+                amount_involved: c.amountInvolved || 0,
+                amountInvolved: c.amountInvolved || 0
+            }));
+            const workingPaper = {
+                header: headerPayload,
+                checklists: normalizedChecklists,
+                samples: voucherSamples.map(s => ({
+                    id: s.id,
+                    register_key: s.registerKey,
+                    registerKey: s.registerKey,
+                    voucher_id: s.voucherId,
+                    voucher_type: s.voucherType,
+                    voucher_number: s.voucherNumber,
+                    date: s.date,
+                    party_name: s.partyName,
+                    amount: s.amount,
+                    sampling_rule: s.samplingRule,
+                    stratum: s.stratum,
+                    status: s.status,
+                    auditor_remarks: s.auditorRemarks,
+                    supporting_doc_ref: s.supportingDocRef,
+                    verified_by: s.verifiedBy,
+                    verified_at: s.verifiedAt
+                })),
+                verification: {
                     sales: verification.sales,
                     sales_reco_data: verification.sales,
                     purchase: verification.purchase,
@@ -3078,8 +4088,13 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     cash_compliance_data: verification.cashCompliance,
                     labor: verification.labor,
                     statutory_compliance_data: verification.labor
-                })
-            });
+                }
+            };
+            await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/save-working-paper`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(workingPaper)
+            }), 'Working paper save');
 
             const exportBundle: MonthlyAuditExportBundle = {
                 header: auditHeader,
@@ -3091,12 +4106,12 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 profitability
             };
 
-            const base64Payload = generateMonthlyAuditBase64(exportBundle);
-            const dirRes = await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/save-directory`, {
+            const base64Payload = generateMonthlyAuditBase64(exportBundle, { checkExtras });
+            const dirRes = await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/save-directory`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(base64Payload)
-            });
+            }), 'Client folder save');
 
             if (dirRes.ok && showNotification) {
                 const dirData = await dirRes.json();
@@ -3109,16 +4124,24 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             setMonthStatuses(prev => ({
                 ...prev,
-                [selectedMonth]: auditHeader.auditStatus
+                [selectedMonth]: targetStatus
             }));
+            return true;
         } catch (err: any) {
             if (showNotification) {
                 toast.error(`Error saving working paper: ${err.message}`);
             }
+            return false;
         } finally {
             setIsSaving(false);
         }
     };
+
+    // Saves the audit after a remark change; runs after the render that holds the new remark
+    useEffect(() => {
+        if (remarkSaveTick > 0) handleSaveAudit(true);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [remarkSaveTick]);
 
     // ─── Global Ctrl+S Hotkey Handler ──────────────────────────────────────────
     useEffect(() => {
@@ -3184,7 +4207,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             const juniorName = auditHeader.preparedBy || 'Junior Article';
 
             // 1. Update Local Backend (SQLite)
-            const res = await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/submit-review`, {
+            const res = await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/submit-review`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -3193,7 +4216,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     notes: submissionNotes,
                     priority: reviewPriority
                 })
-            });
+            }), 'Submit for review');
 
             // 2. Broadcast to Firebase Cloud Firestore for Remote Senior Notification
             await submitAuditForSeniorReviewInFirebase({
@@ -3230,11 +4253,14 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     };
 
     const handleApprove = async () => {
+        if (!isSeniorUser) { toast.error('Only a Senior CA Partner can sign off this audit.'); return; }
         const toastId = toast.loading('Accepting & signing off audit...');
         try {
             const apiBase = getApiBase();
             const seniorName = auditHeader.reviewedBy || selectedSenior || (activeSeniorReviewer !== 'ALL' ? activeSeniorReviewer : '') || 'Senior CA Partner';
             const notes = 'Audit working papers verified and approved for client release.';
+            // Reviewer identity is the signed-in user, the same name the server records
+            const sessionUser = String(getSessionUserFromToken()?.username || '').trim() || seniorName;
 
             const targetGstin = (selectedClientGstin || auditHeader.clientGstin || '').trim();
             const targetFy = (selectedFy || auditHeader.fy || '2026-27').trim();
@@ -3245,8 +4271,8 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 return;
             }
 
-            // 1. Update Local SQLite Backend with fallback identifiers
-            await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/senior-review`, {
+            // 1. Update Local SQLite Backend (must succeed before the audit is marked approved)
+            await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/senior-review`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -3257,7 +4283,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     fy: targetFy,
                     month: targetMonth
                 })
-            }).catch(() => {});
+            }), 'Senior review');
 
             // 2. Sync Approval to Firebase Cloud with a 3.5s timeout guarantee
             const fbPromise = approveAuditInFirebase({
@@ -3267,13 +4293,13 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 reviewedBy: seniorName,
                 seniorReviewNotes: notes
             });
-            const timeoutPromise = new Promise(resolve => setTimeout(() => resolve({ success: true, timeout: true }), 3500));
-            await Promise.race([fbPromise, timeoutPromise]).catch(() => {});
+            const cloudState = await waitForCloud(fbPromise);
+            await setCloudSyncState(auditHeader.id, cloudState !== 'synced');
 
             setAuditHeader(prev => ({
                 ...prev,
                 auditStatus: 'APPROVED',
-                reviewedBy: seniorName,
+                reviewedBy: sessionUser,
                 reviewedAt: Date.now()
             }));
 
@@ -3286,7 +4312,11 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 )
             ));
 
-            toast.success('Audit working paper Accepted & Signed Off in Cloud & Local DB!', { id: toastId });
+            if (cloudState === 'synced') {
+                toast.success('Accepted & signed off: saved in the cloud and on this PC.', { id: toastId });
+            } else {
+                toast.warning('Signed off on this PC. Cloud sync is not confirmed, so the cloud copy may be out of date.', { id: toastId });
+            }
             await handleSaveAudit(false, 'APPROVED');
         } catch (err: any) {
             toast.error(`Approval failed: ${err.message}`, { id: toastId });
@@ -3294,7 +4324,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     };
 
     const handleRequestRevision = async () => {
-        if (!isSeniorUser && currentRole !== 'senior') {
+        if (!isSeniorUser) {
             toast.error('Permission Denied: Only designated Senior CA Partners can request revisions.');
             return;
         }
@@ -3304,7 +4334,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             const finalNotes = `[${revisionSeverity.toUpperCase()}] [${revisionSection}]\n${revisionNotes.trim()}`;
 
             // 1. Update Local SQLite Backend
-            const res = await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/senior-review`, {
+            const res = await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/senior-review`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -3315,7 +4345,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     seniorReviewNotes: finalNotes,
                     senior_review_notes: finalNotes
                 })
-            });
+            }), 'Revision request');
 
             // 2. Sync Revision Request to Firebase Cloud
             await requestRevisionInFirebase({
@@ -3343,24 +4373,25 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     };
 
     const handleReleaseToClient = async () => {
+        if (!isSeniorUser) { toast.error('Only a Senior CA Partner can release this report.'); return; }
         try {
             const apiBase = getApiBase();
-            const resolvedClientName = activeClient?.legalName && activeClient.legalName !== 'Selected Client' && activeClient.legalName !== 'No Client Selected'
-                ? activeClient.legalName
-                : (auditHeader.clientName && auditHeader.clientName !== 'Client Entity' ? auditHeader.clientName : (activeClient?.gstin ? `Client (${activeClient.gstin})` : 'DYP INFRAPROJECTS PRIVATE LIMITED'));
-            const resolvedGstin = activeClient?.gstin || auditHeader.clientGstin || '27AAGCD4105L1ZO';
-            const resolvedPartner = (auditHeader.reviewedBy && auditHeader.reviewedBy !== 'admin' && !auditHeader.reviewedBy.includes('Vaswani'))
-                ? auditHeader.reviewedBy
-                : (auditHeader.auditorName && auditHeader.auditorName !== 'admin' && !auditHeader.auditorName.includes('Vaswani')
-                    ? auditHeader.auditorName 
-                    : 'Engagement Article (Audit Lead)');
+            const parties = releaseParties();
+            if (!parties) return;
+            const resolvedClientName = parties.clientName;
+            const resolvedGstin = parties.gstin;
+            const resolvedPartner = parties.partner;
 
+            // Save first (still APPROVED) so the server release check and the PDF read the same data
+            if (!(await handleSaveAudit(false))) { toast.error('Release stopped: the working paper could not be saved.'); return; }
+
+            // Release copy: drawn as released; Reviewed by stays the stored reviewer
+            const releasedHeader = releaseCopyHeader(auditHeader, String(getSessionUserFromToken()?.username || ''));
             const exportBundle: MonthlyAuditExportBundle = {
                 header: {
-                    ...auditHeader,
+                    ...releasedHeader,
                     clientName: resolvedClientName,
                     clientGstin: resolvedGstin,
-                    reviewedBy: resolvedPartner,
                     auditorName: resolvedPartner
                 },
                 registers,
@@ -3370,10 +4401,10 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 pendingPoints,
                 profitability
             };
-            const base64Data = generateMonthlyAuditBase64(exportBundle);
-            const pdfData = generateMonthlyAuditPdf(exportBundle, { autoDownload: false });
+            const base64Data = generateMonthlyAuditBase64(exportBundle, { checkExtras });
+            const pdfData = await generateMonthlyAuditPdfAsync(exportBundle, { autoDownload: false, checkExtras });
 
-            const res = await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/release-client`, {
+            const res = await requireOk(await safeApiFetch(`/api/monthly-audits/${encodeURIComponent(auditHeader.id)}/release-client`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -3391,7 +4422,16 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     fy: selectedFy,
                     month: selectedMonth
                 })
-            });
+            }), 'Release to client');
+
+            // The server has written RELEASED: mark the page now, so a hung cloud call cannot leave it APPROVED
+            setAuditHeader(prev => ({
+                ...prev,
+                auditStatus: 'RELEASED',
+                releasedAt: releasedHeader.releasedAt,
+                releasedBy: releasedHeader.releasedBy,
+                releaseChannel
+            }));
 
             // Sync to Firebase Cloud
             await releaseAuditInFirebase({
@@ -3407,14 +4447,8 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 toast.success('Monthly Audit Report released to client in Cloud & Local Archive!', {
                     description: `Auto-saved to: ${data.savedPath || 'Client Directory'}`
                 });
-                setAuditHeader(prev => ({
-                    ...prev,
-                    auditStatus: 'RELEASED',
-                    releasedAt: Date.now(),
-                    releaseChannel
-                }));
                 setReleaseModalOpen(false);
-                await handleSaveAudit(false);
+                await handleSaveAudit(false, 'RELEASED');
             }
         } catch (err: any) {
             toast.error(`Release failed: ${err.message}`);
@@ -3603,6 +4637,51 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         }
     };
 
+    // Website data file: the same bundle the desktop app can import (monthly_audit_routes.js import-bundle).
+    const handleExportDataFile = async () => {
+        try {
+            const res = await safeApiFetch('/api/monthly-audits/export-bundle');
+            if (!res.ok) throw new Error(`Export failed (${res.status})`);
+            const blob = new Blob([JSON.stringify(await res.json(), null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `finpulse-monthly-audit-${new Date().toISOString().slice(0, 10)}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            toast.success('Data file exported');
+        } catch (err: any) {
+            toast.error(err.message || 'Export failed');
+        }
+    };
+
+    const handleImportDataFile = async (file: File) => {
+        try {
+            const body = JSON.parse(await file.text());
+            const res = await safeApiFetch('/api/monthly-audits/import-bundle', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.success) throw new Error(data.error || `Import failed (${res.status})`);
+            toast.success('Data file imported');
+        } catch (err: any) {
+            toast.error(err.message || 'This file could not be imported');
+        }
+    };
+
+    const pickDataFile = () => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.json,application/json';
+        input.onchange = () => {
+            const file = input.files?.[0];
+            if (file) void handleImportDataFile(file);
+        };
+        input.click();
+    };
+
     // ─── Instant Zero-Merge Excel Export ────────────────────────────────────────
     const handleDownloadExcel = () => {
         const bundle: MonthlyAuditExportBundle = {
@@ -3614,28 +4693,23 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             pendingPoints,
             profitability
         };
-        exportMonthlyAuditToExcel(bundle);
+        exportMonthlyAuditToExcel(bundle, undefined, { checkExtras });
         toast.success('Zero-Merge Excel Working Paper downloaded!');
     };
 
     // ─── Professional Corporate PDF Export ─────────────────────────────────────
-    const handleDownloadPdf = () => {
-        const resolvedClientName = activeClient?.legalName && activeClient.legalName !== 'Selected Client' && activeClient.legalName !== 'No Client Selected'
-            ? activeClient.legalName
-            : (auditHeader.clientName && auditHeader.clientName !== 'Client Entity' ? auditHeader.clientName : (activeClient?.gstin ? `Client (${activeClient.gstin})` : 'DYP INFRAPROJECTS PRIVATE LIMITED'));
-        const resolvedGstin = activeClient?.gstin || auditHeader.clientGstin || '27AAGCD4105L1ZO';
-        const resolvedPartner = (auditHeader.reviewedBy && auditHeader.reviewedBy !== 'admin' && !auditHeader.reviewedBy.includes('Vaswani'))
-            ? auditHeader.reviewedBy
-            : (auditHeader.auditorName && auditHeader.auditorName !== 'admin' && !auditHeader.auditorName.includes('Vaswani')
-                ? auditHeader.auditorName 
-                : 'Engagement Article (Audit Lead)');
+    const handleDownloadPdf = async () => {
+        const parties = releaseParties();
+        if (!parties) return;
+        const resolvedClientName = parties.clientName;
+        const resolvedGstin = parties.gstin;
+        const resolvedPartner = parties.partner;
 
         const bundle: MonthlyAuditExportBundle = {
             header: {
                 ...auditHeader,
                 clientName: resolvedClientName,
                 clientGstin: resolvedGstin,
-                reviewedBy: resolvedPartner,
                 auditorName: resolvedPartner
             },
             registers,
@@ -3645,8 +4719,12 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             pendingPoints,
             profitability
         };
-        exportMonthlyAuditToPdf(bundle);
-        toast.success('Corporate Executive Audit Report (PDF) downloaded!');
+        try {
+            await exportMonthlyAuditToPdfAsync(bundle, { checkExtras });
+            toast.success('Corporate Executive Audit Report (PDF) downloaded!');
+        } catch {
+            toast.error('Could not generate the PDF report. Please try again.');
+        }
     };
 
     // ─── Tally SA 530 Voucher Sampling Handlers (Approach A) ───────────────────
@@ -3832,9 +4910,10 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
     // ─── 5 Core Registers Vouching Scope Checklist Section Renderer ────────────
     const renderVouchingScopeSection = () => {
-        const totalPopCount = registers.reduce((sum, r) => sum + (Number(r.totalVouchers) || 0), 0);
+        const shownRegisters = registers.filter(r => r.key !== 'bank_loans');
+        const totalPopCount = shownRegisters.reduce((sum, r) => sum + (Number(r.totalVouchers) || 0), 0);
         const totalSampleCount = voucherSamples.length;
-        const totalAuditedVal = registers.reduce((sum, r) => sum + (Number(r.auditedAmount) || 0), 0);
+        const totalAuditedVal = shownRegisters.reduce((sum, r) => sum + (Number(r.auditedAmount) || 0), 0);
         const totalVerifiedCount = voucherSamples.filter(s => s.status === 'Verified').length;
         const totalQueryCount = voucherSamples.filter(s => s.status === 'Query Raised').length;
         const totalDocMissingCount = voucherSamples.filter(s => s.status === 'Document Missing').length;
@@ -3858,10 +4937,10 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     <div>
                         <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
                             <Layers className="w-4 h-4 text-indigo-600" />
-                            <span>3. 5 Core Registers Vouching Scope Checklist</span>
+                            <span>3. 4 Core Registers Vouching Scope Checklist</span>
                         </h2>
                         <p className="text-xs text-slate-500 mt-0.5">
-                            Substantive audit sampling framework under ICAI Standards (SA 530) across 5 core business registers
+                            Substantive audit sampling framework under ICAI Standards (SA 530) across 4 core business registers
                         </p>
                     </div>
                     <div className="flex items-center gap-2 flex-wrap">
@@ -3953,7 +5032,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                         <span>All 5 Registers (Overview)</span>
                         <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-slate-200/70 text-slate-700">5</span>
                     </button>
-                    {registers.map(r => {
+                    {shownRegisters.map(r => {
                         const count = voucherSamples.filter(s => s.registerKey === r.key).length;
                         const verified = voucherSamples.filter(s => s.registerKey === r.key && s.status === 'Verified').length;
                         const queries = voucherSamples.filter(s => s.registerKey === r.key && s.status === 'Query Raised').length;
@@ -3998,7 +5077,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
-                                {registers.map((r, idx) => {
+                                {shownRegisters.map((r, idx) => {
                                     const regSamples = voucherSamples.filter(s => s.registerKey === r.key);
                                     const regVerifiedCount = regSamples.filter(s => s.status === 'Verified').length;
                                     const regQueryCount = regSamples.filter(s => s.status === 'Query Raised').length;
@@ -4021,12 +5100,12 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     disabled={!isJuniorAllowedToEdit}
                                                     value={r.samplingTechnique || (r.vouched === 'Yes' ? '100% Comprehensive Examination' : 'Stratified Sampling')}
                                                     onChange={(e) => {
-                                                        const updated = [...registers];
+                                                        const updated = [...shownRegisters];
                                                         updated[idx].samplingTechnique = e.target.value;
                                                         updated[idx].vouched = e.target.value.includes('100%') ? 'Yes' : 'Partial';
                                                         setRegisters(updated);
                                                     }}
-                                                    className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 font-semibold focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition cursor-pointer max-w-[280px]"
+                                                    className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 font-semibold focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition cursor-pointer max-w-full sm:w-[280px]"
                                                 >
                                                     <option value="Random Selection (Simple Random Sampling)">
                                                         Random Selection (Simple Random Sampling)
@@ -4054,7 +5133,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     disabled={!isJuniorAllowedToEdit}
                                                     value={r.sampleChecked}
                                                     onChange={(e) => {
-                                                        const updated = [...registers];
+                                                        const updated = [...shownRegisters];
                                                         updated[idx].sampleChecked = e.target.value;
                                                         setRegisters(updated);
                                                     }}
@@ -4067,7 +5146,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     disabled={!isJuniorAllowedToEdit}
                                                     value={r.totalVouchers}
                                                     onChange={(e) => {
-                                                        const updated = [...registers];
+                                                        const updated = [...shownRegisters];
                                                         updated[idx].totalVouchers = Number(e.target.value) || 0;
                                                         setRegisters(updated);
                                                     }}
@@ -4080,7 +5159,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     disabled={!isJuniorAllowedToEdit}
                                                     value={r.auditedAmount}
                                                     onChange={(e) => {
-                                                        const updated = [...registers];
+                                                        const updated = [...shownRegisters];
                                                         updated[idx].auditedAmount = Number(e.target.value) || 0;
                                                         setRegisters(updated);
                                                     }}
@@ -4118,7 +5197,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     disabled={!isJuniorAllowedToEdit}
                                                     value={r.remarks}
                                                     onChange={(e) => {
-                                                        const updated = [...registers];
+                                                        const updated = [...shownRegisters];
                                                         updated[idx].remarks = e.target.value;
                                                         setRegisters(updated);
                                                     }}
@@ -4136,8 +5215,8 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                 {/* TAB CONTENT 2: SPECIFIC REGISTER FOCUSED WORKING PAPER VIEW */}
                 {activeVouchingRegisterTab !== 'all' && (() => {
-                    const activeReg = registers.find(r => r.key === activeVouchingRegisterTab) || registers[0];
-                    const activeRegIdx = registers.findIndex(r => r.key === activeVouchingRegisterTab);
+                    const activeReg = shownRegisters.find(r => r.key === activeVouchingRegisterTab) || shownRegisters[0];
+                    const activeRegIdx = shownRegisters.findIndex(r => r.key === activeVouchingRegisterTab);
                     const regVouchers = voucherSamples.filter(s => s.registerKey === activeVouchingRegisterTab);
                     const regVerified = regVouchers.filter(s => s.status === 'Verified').length;
                     const regQueries = regVouchers.filter(s => s.status === 'Query Raised').length;
@@ -4196,7 +5275,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             disabled={!isJuniorAllowedToEdit}
                                             value={activeReg.samplingTechnique || 'Stratified Sampling'}
                                             onChange={(e) => {
-                                                const updated = [...registers];
+                                                const updated = [...shownRegisters];
                                                 if (activeRegIdx >= 0) {
                                                     updated[activeRegIdx].samplingTechnique = e.target.value;
                                                     updated[activeRegIdx].vouched = e.target.value.includes('100%') ? 'Yes' : 'Partial';
@@ -4221,7 +5300,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             disabled={!isJuniorAllowedToEdit}
                                             value={activeReg.sampleChecked}
                                             onChange={(e) => {
-                                                const updated = [...registers];
+                                                const updated = [...shownRegisters];
                                                 if (activeRegIdx >= 0) {
                                                     updated[activeRegIdx].sampleChecked = e.target.value;
                                                     setRegisters(updated);
@@ -4238,7 +5317,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             disabled={!isJuniorAllowedToEdit}
                                             value={activeReg.totalVouchers}
                                             onChange={(e) => {
-                                                const updated = [...registers];
+                                                const updated = [...shownRegisters];
                                                 if (activeRegIdx >= 0) {
                                                     updated[activeRegIdx].totalVouchers = Number(e.target.value) || 0;
                                                     setRegisters(updated);
@@ -4255,7 +5334,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             disabled={!isJuniorAllowedToEdit}
                                             value={activeReg.auditedAmount}
                                             onChange={(e) => {
-                                                const updated = [...registers];
+                                                const updated = [...shownRegisters];
                                                 if (activeRegIdx >= 0) {
                                                     updated[activeRegIdx].auditedAmount = Number(e.target.value) || 0;
                                                     setRegisters(updated);
@@ -4272,7 +5351,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             disabled={!isJuniorAllowedToEdit}
                                             value={activeReg.remarks}
                                             onChange={(e) => {
-                                                const updated = [...registers];
+                                                const updated = [...shownRegisters];
                                                 if (activeRegIdx >= 0) {
                                                     updated[activeRegIdx].remarks = e.target.value;
                                                     setRegisters(updated);
@@ -4356,7 +5435,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                 className="bg-white rounded-xl border border-slate-200/90 shadow-2xs p-3 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:border-indigo-300 transition"
                                             >
                                                 {/* Voucher Metadata */}
-                                                <div className="space-y-1 min-w-[220px] flex-1">
+                                                <div className="space-y-1 min-w-0 sm:min-w-[220px] flex-1">
                                                     <div className="flex items-center gap-2 flex-wrap">
                                                         <span className="font-mono text-[11px] font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                                                             {sample.voucherNumber}
@@ -4384,7 +5463,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                 </div>
 
                                                 {/* Inputs: Remarks & Doc Ref */}
-                                                <div className="flex-1 space-y-1.5 min-w-[200px]">
+                                                <div className="flex-1 space-y-1.5 min-w-0 sm:min-w-[200px]">
                                                     <input
                                                         type="text"
                                                         placeholder="Auditor scrutiny remarks / findings..."
@@ -4550,7 +5629,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 >
                                     All Registers ({voucherSamples.length})
                                 </button>
-                                {registers.map(r => {
+                                {shownRegisters.map(r => {
                                     const count = voucherSamples.filter(s => s.registerKey === r.key).length;
                                     return (
                                         <button
@@ -4571,7 +5650,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                             {/* Toolbar: Search, Status Filter & Bulk Actions */}
                             <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-white shrink-0">
-                                <div className="flex items-center gap-2 flex-1 min-w-[260px]">
+                                <div className="flex items-center gap-2 flex-1 min-w-0 sm:min-w-[260px]">
                                     <div className="relative flex-1">
                                         <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
                                         <input
@@ -4654,7 +5733,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             className="bg-white rounded-xl border border-slate-200/90 shadow-2xs p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:border-indigo-300 transition"
                                         >
                                             {/* Voucher Metadata */}
-                                            <div className="space-y-1 min-w-[240px] flex-1">
+                                            <div className="space-y-1 min-w-0 sm:min-w-[240px] flex-1">
                                                 <div className="flex items-center gap-2 flex-wrap">
                                                     <span className="font-mono text-[11px] font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                                                         {sample.voucherNumber}
@@ -4682,7 +5761,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             </div>
 
                                             {/* Inputs: Auditor Remarks & Supporting Doc */}
-                                            <div className="flex-1 space-y-1.5 min-w-[220px]">
+                                            <div className="flex-1 space-y-1.5 min-w-0 sm:min-w-[220px]">
                                                 <input
                                                     type="text"
                                                     placeholder="Auditor scrutiny remarks / findings..."
@@ -4776,11 +5855,81 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         );
     };
 
+    // Status of each verification check, from data already entered (phase 50.3).
+    // Default bank and ROC rows are not counted as entered data.
+    // Same inputs feed the PDF glance cards (handleReleaseToClient, handleDownloadPdf)
+    const checkExtras = {
+        vouchingStarted: voucherSamples.length > 0,
+        tdsStarted: tdsSectionMatrixData.some(r => r.booksTaxable > 0 || r.actualTds > 0 || r.returnTds > 0),
+        tdsIssue: tdsSectionMatrixData.some(r => tdsRowWarnings(r).length > 0),
+        cashLoaded: !!cashScan,
+        cashIssue: (cashScan?.observations?.length || 0) > 0,
+    };
+    const checkStatus: Record<string, 'todo' | 'started' | 'issue'> = computeCheckStatus(verification, checkExtras);
+    const startedChecks = Object.values(checkStatus).filter(v => v !== 'todo').length;
+
+    // "Mark as done" is stored as a checklist item (section 'checks'), so the existing save writes it.
+    const CHECK_SECTION = 'checks';
+    const checkDone = useMemo(() => {
+        const done: Record<string, boolean> = {};
+        checklists.forEach(c => {
+            if (c.sectionKey === CHECK_SECTION) done[c.itemKey] = c.status === 'Verified';
+        });
+        return done;
+    }, [checklists]);
+    const handleJuniorNoteChange = (checkId: string, note: string) =>
+        setAuditHeader(prev => ({ ...prev, juniorSectionNotes: { ...(prev.juniorSectionNotes || {}), [checkId]: note } }));
+    // Release is refused while any High query in 3.12 or 3.13 is open (the server checks the same)
+    const openHighCount = useMemo(() => openHighQueryCount(verification), [verification]);
+    const handleToggleCheckDone = (checkId: string, done: boolean) => {
+        const def = CHECK_DEFS.find(d => d.id === checkId);
+        const itemId = `${auditHeader.id}_${CHECK_SECTION}_${checkId}`;
+        const status = done ? 'Verified' : 'Pending';
+        setChecklists(prev => {
+            if (prev.some(c => c.id === itemId)) {
+                return prev.map(c => (c.id === itemId ? { ...c, status } : c));
+            }
+            return [...prev, { id: itemId, sectionKey: CHECK_SECTION, itemKey: checkId, itemTitle: def?.title || checkId, status, sampleChecked: '', remarks: '', amountInvolved: 0 }];
+        });
+    };
+
+    // Plain-language hint under each step title (phase 51: full redesign)
+    const STEP_HINTS: Record<string, string> = {
+        scope: 'Confirm the client, the period and the team. Then move to the checks.',
+        profitability: 'Enter the profit and loss figures, or load them from a file.',
+        verification: 'Work through each check. Each one shows its status. Load data where a button says so.',
+        observations: 'Write down what you found. Every observation needs a severity and a recommendation.',
+        pending: 'Points from earlier months that are still open. Clear them before sign-off.',
+    };
+    const currentStep = auditNavTabs.find(t => t.id === activeTab) || auditNavTabs[0];
+    const currentStepName = currentStep.label.replace(/^\d+\.\s*/, '');
+    // One status pill for the whole audit (phase 51)
+    const statusPill = (() => {
+        const st = auditHeader.auditStatus;
+        if (st === 'RELEASED') return { label: 'Released to client', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' };
+        if (st === 'APPROVED') return { label: 'Approved', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' };
+        if (st === 'SUBMITTED_FOR_REVIEW') return { label: 'Waiting for senior review', cls: 'bg-amber-50 text-amber-900 border-amber-200' };
+        if (st === 'REVISION_REQUESTED') return { label: 'Changes requested', cls: 'bg-rose-50 text-rose-800 border-rose-200' };
+        return { label: 'Draft', cls: 'bg-slate-100 text-slate-700 border-slate-200' };
+    })();
+
+    // One main action for this audit, chosen by role and status (phase 51, pure logic in lib/monthlyAuditNextStep)
+    // Motion: short and subtle; off when the user has asked for reduced motion (phase 51)
+    const reduceMotion = useReducedMotion();
+    const motionProps = (y: number) => (reduceMotion ? {} : { initial: { opacity: 0, y }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0 }, transition: { duration: 0.2, ease: 'easeOut' as const } });
+    const nextStep = chooseNextStep(auditHeader.auditStatus, isSeniorUser);
+    const nextStepOnClick = {
+        release: () => setReleaseModalOpen(true),
+        approve: handleApprove as (() => void),
+        submit: handleOpenSubmitReviewModal as (() => void),
+        none: undefined,
+    }[nextStep.action];
     return (
-        <div className="min-h-screen w-full bg-[#F8FAFC] text-slate-900 font-sans pb-16 animate-fade-in">
+        <div className="min-h-screen w-full text-slate-900 font-sans pb-16 animate-fade-in" style={SUITE_BACKGROUND}>
             {/* ─── TOP ELEVATED NAVBAR (Refined Executive Style) ─────────────────── */}
-            <header className={`relative px-4 sm:px-6 pt-1 pb-1 bg-[#F8FAFC] ${isClientDropdownOpen ? 'z-50' : 'z-20'}`}>
-                <div className={`max-w-[1520px] mx-auto min-h-16 bg-white/95 backdrop-blur-xl shadow-[0_4px_24px_rgba(0,0,0,0.06)] rounded-2xl px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 border border-slate-200/80 relative ${isClientDropdownOpen ? 'z-50' : 'z-10'}`}>
+            {activeTab === 'overview' && (
+            <header className={`sticky top-0 px-4 sm:px-6 pt-1 pb-2 border-b border-slate-200/70 shadow-[0_10px_30px_-18px_rgba(15,23,42,0.35)] backdrop-blur-xl ${isClientDropdownOpen ? 'z-50' : 'z-30'}`} style={{ backgroundColor: 'rgba(250,250,247,0.82)', backgroundImage: 'linear-gradient(90deg, rgba(129,140,248,0.05), rgba(255,255,255,0) 60%)' }}>
+                <div className={`w-full min-h-16 bg-white/95 backdrop-blur-xl shadow-[0_4px_24px_rgba(0,0,0,0.06)] rounded-2xl px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 border border-slate-200/80 relative ${isClientDropdownOpen ? 'z-50' : 'z-10'}`}>
                     {/* Client Info (ALL CAPS, enlarged, prominent) */}
                     <div className="flex items-center gap-3 min-w-0">
                         {onBack && (
@@ -4818,9 +5967,6 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                         </button>
                                     )
                                 )}
-                                <span className="text-[10px] font-mono text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200 font-bold uppercase tracking-wider shrink-0">
-                                    Suite 08 · Monthly Audit
-                                </span>
                                 <span className={`text-[10px] font-mono px-2 py-0.5 rounded border font-bold uppercase tracking-wider shrink-0 ${
                                     auditHeader.auditStatus === 'RELEASED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
                                     auditHeader.auditStatus === 'APPROVED' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' :
@@ -4838,7 +5984,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                         {auditHeader.periodMode === 'multiple'
                                             ? `Multi-Month (${(auditHeader.selectedMonths || [selectedMonth]).length}M: ${(auditHeader.selectedMonths || [selectedMonth]).map(m => m.slice(0, 3)).join(', ')}) ${selectedFy}`
                                             : `${selectedMonth} ${selectedFy}`}
-                                    </strong> | Standardized CA Firm Format &amp; Working Paper
+                                    </strong>
                                 </span>
                             </div>
                         </div>
@@ -5018,79 +6164,84 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             <ChevronDown className="w-3.5 h-3.5 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
                         </div>
 
-                        {/* Tally Port 9000 Ping */}
-                        <button
-                            type="button"
-                            onClick={() => setIsTallyModalOpen(true)}
-                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
-                                isTallyOnline
-                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100 shadow-2xs'
-                                    : 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
-                            }`}
-                            title="Tally Port 9000 XML Connection & Client Sync"
-                        >
-                            <span className={`w-2.5 h-2.5 rounded-full ${isTallyOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
-                            <span className="hidden sm:inline">Tally Port 9000:</span>
-                            <span className="font-bold">{isTallyOnline ? 'Online' : 'Offline'}</span>
-                            {isTallyOnline && tallyCompanyName && (
-                                <span className="hidden md:inline-block max-w-[130px] truncate text-[11px] font-mono font-bold bg-emerald-200/70 text-emerald-950 px-1.5 py-0.5 rounded">
-                                    {tallyCompanyName}
-                                </span>
-                            )}
-                            <RefreshCw className={`w-3 h-3 ${isPingingTally ? 'animate-spin' : ''}`} />
-                        </button>
-
-                        {/* 1-Click Auto-Populate Button */}
-                        <button
-                            type="button"
-                            onClick={handleAutoPopulate}
-                            disabled={isAutoPopulating}
-                            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition shadow-xs disabled:opacity-50 cursor-pointer"
-                        >
-                            <Sparkles className={`w-3.5 h-3.5 ${isAutoPopulating ? 'animate-spin' : ''}`} />
-                            <span>Auto-Populate</span>
-                        </button>
-
+                        {/* Month: a single select instead of twelve pills (multi-month is set in the Scope step) */}
+                        <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                            <span className="hidden sm:inline">Month</span>
+                            <select
+                                value={selectedMonth}
+                                disabled={auditHeader.periodMode === 'multiple'}
+                                title={auditHeader.periodMode === 'multiple' ? 'Multi-month audit: pick the months in the Start step' : undefined}
+                                onChange={(e) => {
+                                    const m = e.target.value;
+                                    setSelectedMonth(m);
+                                    setAuditHeader(prev => ({ ...prev, periodMode: 'single', selectedMonths: [m] }));
+                                }}
+                                className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                            >
+                                {MONTHS.map(m => {
+                                    const st = monthStatuses[m];
+                                    const label = st === 'RELEASED' ? 'Released' : st === 'APPROVED' ? 'Approved' : st === 'SUBMITTED_FOR_REVIEW' ? 'In review' : (st === 'DRAFT' || st === 'REVISION_REQUESTED') ? 'Draft' : '';
+                                    return <option key={m} value={m}>{label ? `${m} (${label})` : m}</option>;
+                                })}
+                            </select>
+                        </label>
                         {/* Save Working Sheet (Ctrl+S) */}
                         <button
                             type="button"
                             onClick={() => handleSaveAudit(true)}
                             disabled={isSaving}
-                            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 transition shadow-2xs cursor-pointer"
+                            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 transition shadow-2xs cursor-pointer disabled:opacity-50"
                             title="Save Working Sheet (Ctrl+S)"
                         >
                             <Save className={`w-3.5 h-3.5 text-slate-600 ${isSaving ? 'animate-spin' : ''}`} />
                             <span className="hidden sm:inline">Save</span>
-                            <span className="text-[10px] font-mono text-slate-500">(Ctrl+S)</span>
                         </button>
 
-                        {/* Zero-Merge Excel Export */}
-                        <button
-                            type="button"
-                            onClick={handleDownloadExcel}
-                            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
-                            title="Export Zero-Merge Multi-Tab Analytical Excel"
-                        >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Zero-Merge Excel</span>
-                        </button>
-
-                        {/* Professional Corporate PDF Export */}
-                        <button
-                            type="button"
-                            onClick={handleDownloadPdf}
-                            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
-                            title="Export Professional Corporate Client Audit PDF Report"
-                        >
-                            <FileText className="w-3.5 h-3.5" />
-                            <span>Executive PDF</span>
-                        </button>
+                        {/* Secondary actions in one menu: keeps the top bar to Switch Client, Save and More */}
+                        <details className="relative">
+                            <summary className="list-none flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 rounded-xl text-xs font-bold cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-indigo-600">
+                                <span>More</span>
+                                <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                            </summary>
+                            <div className="absolute right-0 top-full mt-2 w-64 bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 z-50 flex flex-col gap-1">
+                                <button
+                                    type="button"
+                                    onClick={handleAutoPopulate}
+                                    disabled={isAutoPopulating}
+                                    className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-600"
+                                >
+                                    Auto-Populate from Tally and saved data
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setIsTallyModalOpen(true)}
+                                    className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                                    title="Tally Port 9000 XML Connection & Client Sync"
+                                >
+                                    <span>Tally connection</span>
+                                    <span className={`text-[11px] font-bold ${isTallyOnline ? 'text-emerald-700' : 'text-slate-500'}`}>{isTallyOnline ? 'Online' : 'Offline'}</span>
+                                </button>
+                                <div className="my-1 border-t border-slate-100" />
+                                <button type="button" onClick={handleDownloadExcel} className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-600">
+                                    Working paper (Excel, multi-tab)
+                                </button>
+                                <button type="button" onClick={handleDownloadPdf} className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-600">
+                                    Export client report (PDF)
+                                </button>
+                                <button type="button" onClick={() => void handleExportDataFile()} className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-500">
+                                    Export data file (JSON)
+                                </button>
+                                <button type="button" onClick={pickDataFile} className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-500">
+                                    Import data file (JSON)
+                                </button>
+                            </div>
+                        </details>
                     </div>
                 </div>
 
                 {/* Empty State Banner if no clients exist */}
                 {clients.length === 0 && (
-                    <div className="max-w-[1520px] mx-auto mt-2 p-3.5 bg-gradient-to-r from-amber-500/10 via-indigo-500/10 to-transparent border border-amber-200/80 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs shadow-2xs animate-fade-in">
+                    <div className="w-full mt-2 p-3.5 bg-gradient-to-r from-amber-500/10 via-indigo-500/10 to-transparent border border-amber-200/80 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs shadow-2xs animate-fade-in">
                         <div className="flex items-center gap-2.5">
                             <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
                                 <Building2 className="w-4 h-4 text-amber-700" />
@@ -5121,408 +6272,91 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                     </div>
                 )}
 
-                {/* 12-Month Navigation & Period Scope Control Bar */}
-                <div className="max-w-[1520px] mx-auto mt-2 bg-white/95 backdrop-blur-md px-4 py-2 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between gap-3 flex-wrap">
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 shrink-0">
-                            <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-                            <span>Period Scope:</span>
-                        </div>
+            </header>
+            )}
 
-                        {/* Two Period Modes Switcher */}
-                        <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200 text-xs">
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setAuditHeader(prev => ({
-                                        ...prev,
-                                        periodMode: 'single',
-                                        selectedMonths: [selectedMonth]
-                                    }));
-                                }}
-                                className={`px-2.5 py-1 rounded-lg font-semibold transition cursor-pointer ${
-                                    (auditHeader.periodMode || 'single') === 'single'
-                                        ? 'bg-white text-slate-900 shadow-2xs font-bold'
-                                        : 'text-slate-600 hover:text-slate-900'
-                                }`}
-                                title="Single Month Focus"
-                            >
-                                Single Month
+            <div className="w-full mt-4 grid gap-4 grid-cols-[minmax(0,1fr)] lg:grid-cols-[196px_minmax(0,1fr)] items-start">
+                <aside aria-label="Audit steps" className={`space-y-4 lg:sticky lg:overflow-y-auto min-w-0 ${activeTab === 'overview' ? 'lg:top-[132px] lg:max-h-[calc(100vh-148px)]' : 'lg:top-4 lg:max-h-[calc(100vh-32px)]'}`}>
+                    <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-2">
+                        <div className="text-[10px] uppercase tracking-wider font-bold text-slate-500">Next step</div>
+                        <button
+                            type="button"
+                            onClick={nextStepOnClick}
+                            disabled={nextStep.disabled}
+                            className={`w-full min-h-[38px] px-3 py-2 rounded-xl text-xs font-bold transition active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-indigo-600 ${nextStep.disabled ? 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer'}`}
+                        >
+                            <AnimatePresence mode="wait" initial={false}>
+                                <motion.span key={nextStep.label} className="inline-block" {...motionProps(4)}>{nextStep.label}</motion.span>
+                            </AnimatePresence>
+                        </button>
+                        {nextStep.askForChanges && (
+                            <button type="button" onClick={() => setRevisionModalOpen(true)} className="w-full px-4 py-2 rounded-xl text-sm font-semibold border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer">
+                                Ask for changes
                             </button>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setAuditHeader(prev => ({
-                                        ...prev,
-                                        periodMode: 'multiple',
-                                        selectedMonths: prev.selectedMonths && prev.selectedMonths.length > 0 ? prev.selectedMonths : [selectedMonth]
-                                    }));
-                                }}
-                                className={`px-2.5 py-1 rounded-lg font-semibold transition cursor-pointer flex items-center gap-1 ${
-                                    auditHeader.periodMode === 'multiple'
-                                        ? 'bg-white text-slate-900 shadow-2xs font-bold'
-                                        : 'text-slate-600 hover:text-slate-900'
-                                }`}
-                                title="Multiple Months Consolidated Scope"
-                            >
-                                <span>Multi-Month</span>
-                                {auditHeader.periodMode === 'multiple' && (
-                                    <span className="bg-indigo-100 text-indigo-700 font-bold px-1.5 py-0.2 rounded-full text-[10px]">
-                                        {auditHeader.selectedMonths?.length || 1}M
-                                    </span>
-                                )}
+                        )}
+                        {isSeniorUser && pendingReviewsQueue.length > 0 && (
+                            <button type="button" onClick={() => setSeniorQueueModalOpen(true)} className="w-full px-4 py-2 rounded-xl text-sm font-semibold border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 cursor-pointer">
+                                Review requests ({pendingReviewsQueue.length})
                             </button>
-                        </div>
-
-                        {auditHeader.periodMode === 'multiple' && (
-                            <span className="text-[11px] font-mono text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-lg font-bold">
-                                {auditHeader.selectedMonths?.length || 1} Months in Scope
-                            </span>
                         )}
                     </div>
+                    <nav aria-label="Steps" className="bg-white rounded-2xl border border-slate-200 p-2">
+                        <ol className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible">
+                            {auditNavTabs.map((tab, i) => {
+                                const isActive = activeTab === tab.id;
+                                const name = (tab as { short?: string }).short ?? tab.label.replace(/^\d+\.\s*/, '');
+                                const detail = tab.id === 'verification' ? `${startedChecks}/${CHECK_DEFS.length}` : (tab.count !== undefined ? String(tab.count) : '');
+                                return (
+                                    <li key={tab.id} className="shrink-0 lg:shrink">
+                                        <button
+                                            type="button"
+                                            onClick={() => setActiveTab(tab.id as any)}
+                                            aria-current={isActive ? 'step' : undefined}
+                                            className={`relative w-full min-h-[32px] flex items-center gap-2 px-2 py-1 rounded-lg text-left text-[12px] font-semibold transition cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-600 ${isActive ? 'text-white' : 'text-slate-700 hover:bg-slate-100'}`}
+                                        >
+                                            {isActive && <motion.span layoutId="audit-step-active" className="absolute inset-0 rounded-xl bg-indigo-600" transition={reduceMotion ? { duration: 0 } : { type: 'spring', stiffness: 500, damping: 40 }} aria-hidden="true" />}
+                                            <span className={`relative w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0 ${isActive ? 'bg-white text-indigo-700' : 'bg-slate-100 text-slate-600'}`}>{i + 1}</span>
+                                            <span className="relative flex-1 min-w-0 leading-snug">{name}</span>
+                                            {detail && <span className={`relative shrink-0 whitespace-nowrap text-[11px] font-mono ${isActive ? 'text-indigo-100' : 'text-slate-500'}`}>{detail}</span>}
+                                        </button>
+                                    </li>
+                                );
+                            })}
+                        </ol>
+                    </nav>
+                </aside>
 
-                    {/* Timeline Month Pills */}
-                    <div className="flex items-center gap-1 overflow-x-auto scrollbar-none py-0.5 flex-1 justify-end">
-                        {MONTHS.map(m => {
-                            const isSingleSelected = (auditHeader.periodMode || 'single') === 'single' && selectedMonth === m;
-                            const isMultiSelected = auditHeader.periodMode === 'multiple' && (auditHeader.selectedMonths || []).includes(m);
-                            const isSelected = (auditHeader.periodMode || 'single') === 'single' ? isSingleSelected : isMultiSelected;
-                            const status = monthStatuses[m];
-                            const isReleased = status === 'RELEASED';
-                            const isApproved = status === 'APPROVED';
-                            const isUnderReview = status === 'SUBMITTED_FOR_REVIEW';
-                            const isDraft = status === 'DRAFT' || status === 'REVISION_REQUESTED';
-
-                            let statusDot = 'bg-slate-300';
-                            if (isReleased) statusDot = 'bg-emerald-500';
-                            else if (isApproved) statusDot = 'bg-indigo-500';
-                            else if (isUnderReview) statusDot = 'bg-amber-500';
-                            else if (isDraft) statusDot = 'bg-blue-400';
-
-                            return (
-                                <button
-                                    key={m}
-                                    type="button"
-                                    onClick={() => {
-                                        if (auditHeader.periodMode === 'multiple') {
-                                            handleToggleMonthInMultiMode(m);
-                                        } else {
-                                            setSelectedMonth(m);
-                                            setAuditHeader(prev => ({
-                                                ...prev,
-                                                periodMode: 'single',
-                                                selectedMonths: [m]
-                                            }));
-                                        }
-                                    }}
-                                    className={`px-3 py-1 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer ${
-                                        isSelected
-                                            ? 'bg-indigo-600 text-white shadow-xs font-bold scale-102'
-                                            : isReleased
-                                            ? 'text-emerald-700 hover:text-emerald-900 bg-emerald-50/70 border border-emerald-200'
-                                            : isApproved
-                                            ? 'text-indigo-700 hover:text-indigo-900 bg-indigo-50/70 border border-indigo-200'
-                                            : isUnderReview
-                                            ? 'text-amber-700 hover:text-amber-900 bg-amber-50/70 border border-amber-200'
-                                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 bg-slate-50 border border-slate-200/60'
-                                    }`}
-                                    title={auditHeader.periodMode === 'multiple' ? `Click to toggle ${m} in audit scope` : `Switch to ${m}`}
-                                >
-                                    <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : statusDot}`} />
-                                    <span>{m.slice(0, 3)}</span>
-                                    {auditHeader.periodMode === 'multiple' && isSelected && (
-                                        <Check className="w-3 h-3 text-slate-900 stroke-[3]" />
-                                    )}
+                <main className="min-w-0 space-y-5">
+                    <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-xl font-bold tracking-tight text-slate-900">{auditNavTabs.findIndex(t => t.id === activeTab) + 1}. {currentStepName}</h2>
+                            <motion.span key={statusPill.label} initial={reduceMotion ? false : { opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.2 }} className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${statusPill.cls}`}>{statusPill.label}</motion.span>
+                            {activeTab !== 'overview' && (
+                                <button type="button" onClick={() => handleSaveAudit(true)} disabled={isSaving} title="Save Working Sheet (Ctrl+S)" className="ml-auto flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 shadow-2xs disabled:opacity-50 cursor-pointer">
+                                    <Save className="w-3.5 h-3.5" />
+                                    <span>Save</span>
                                 </button>
-                            );
-                        })}
-                    </div>
-                </div>
-
-                {/* ─── Maker-Checker Review Stepper & Role Control Bar ────────────── */}
-                <div className="max-w-[1520px] mx-auto mt-2 bg-white/95 backdrop-blur-md rounded-2xl border border-slate-200/80 shadow-2xs px-5 py-2.5 flex flex-wrap items-center justify-between gap-4">
-                    {/* Stepper Visualization */}
-                    <div className="flex items-center gap-3">
-                        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                            Workflow Stage:
-                        </span>
-                        <div className="flex items-center gap-2 text-xs">
-                            {/* Step 1: Draft */}
-                            <span className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition ${
-                                auditHeader.auditStatus === 'DRAFT' || auditHeader.auditStatus === 'REVISION_REQUESTED'
-                                    ? 'bg-blue-50 text-blue-800 border border-blue-200 shadow-2xs'
-                                    : 'bg-slate-50 text-slate-500 border border-slate-200/50'
-                            }`}>
-                                <FileText className="w-3.5 h-3.5" /> 1. Draft
-                            </span>
-
-                            <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-
-                            {/* Step 2: Under Review */}
-                            <span className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition ${
-                                auditHeader.auditStatus === 'SUBMITTED_FOR_REVIEW'
-                                    ? 'bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs'
-                                    : 'bg-slate-50 text-slate-500 border border-slate-200/50'
-                            }`}>
-                                <Clock className="w-3.5 h-3.5" /> 2. Senior Review
-                            </span>
-
-                            <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-
-                            {/* Step 3: Approved */}
-                            <span className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition ${
-                                auditHeader.auditStatus === 'APPROVED'
-                                    ? 'bg-indigo-50 text-indigo-800 border border-indigo-200 shadow-2xs'
-                                    : 'bg-slate-50 text-slate-500 border border-slate-200/50'
-                            }`}>
-                                <CheckCircle2 className="w-3.5 h-3.5" /> 3. Approved
-                            </span>
-
-                            <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-
-                            {/* Step 4: Released */}
-                            <span className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition ${
-                                auditHeader.auditStatus === 'RELEASED'
-                                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-2xs'
-                                    : 'bg-slate-50 text-slate-500 border border-slate-200/50'
-                            }`}>
-                                <Send className="w-3.5 h-3.5" /> 4. Released to Client
-                            </span>
-
+                            )}
                             {isCloudLive && (
-                                <span className="ml-2 flex items-center gap-1 text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full shadow-2xs">
-                                    <Cloud className="w-2.5 h-2.5 text-sky-500 animate-pulse" />
+                                <span className="flex items-center gap-1 text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full">
+                                    <Cloud className="w-2.5 h-2.5 text-sky-500" />
                                     <span>Firebase Live</span>
                                 </span>
                             )}
                         </div>
-                    </div>
-
-                    {/* Role Switcher & Workflow Trigger Buttons */}
-                    <div className="flex items-center gap-3 flex-wrap">
-                        {/* Senior Review Requests Queue Trigger (Visible in Senior mode or for senior users) */}
-                        {currentRole === 'senior' && (
-                            <button
-                                type="button"
-                                onClick={() => setSeniorQueueModalOpen(true)}
-                                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer border ${
-                                    pendingReviewsQueue.length > 0
-                                        ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 ring-2 ring-amber-400/20'
-                                        : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
-                                }`}
-                                title="Open Senior Review Requests Inbox"
-                            >
-                                <Inbox className="w-3.5 h-3.5 text-amber-600" />
-                                <span>Review Requests</span>
-                                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
-                                    pendingReviewsQueue.length > 0
-                                        ? 'bg-amber-600 text-white animate-pulse'
-                                        : 'bg-slate-200 text-slate-700'
-                                }`}>
-                                    {pendingReviewsQueue.length}
-                                </span>
-                            </button>
-                        )}
-
-                        {/* Role Switcher */}
-                        <div className="flex items-center bg-slate-100 border border-slate-200 rounded-xl p-0.5 text-xs">
-                            <button
-                                type="button"
-                                onClick={() => setCurrentRole('junior')}
-                                className={`px-3 py-1 rounded-lg font-semibold transition flex items-center gap-1.5 cursor-pointer ${
-                                    currentRole === 'junior'
-                                        ? 'bg-white text-blue-900 shadow-xs font-bold border border-slate-200/60'
-                                        : 'text-slate-600 hover:text-slate-900'
-                                }`}
-                            >
-                                <User className="w-3 h-3 text-blue-600" />
-                                <span>Junior Article</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setCurrentRole('senior')}
-                                className={`px-3 py-1 rounded-lg font-semibold transition flex items-center gap-1.5 cursor-pointer ${
-                                    currentRole === 'senior'
-                                        ? 'bg-white text-indigo-900 shadow-xs font-bold border border-slate-200/60'
-                                        : 'text-slate-600 hover:text-slate-900'
-                                }`}
-                            >
-                                <UserCheck className="w-3 h-3 text-indigo-600" />
-                                <span>Senior CA Partner</span>
-                            </button>
-                        </div>
-
-                        {/* Audit Verification Sections Dropdown Menu (Beside Junior Article / Senior CA Partner) */}
-                        <div className="relative">
-                            <button
-                                type="button"
-                                onClick={() => setIsNavDropdownOpen(prev => !prev)}
-                                className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 hover:border-indigo-300 text-slate-800 font-bold text-xs shadow-2xs transition cursor-pointer group"
-                                title="Select Audit Section"
-                            >
-                                {(() => {
-                                    const currentTab = auditNavTabs.find(t => t.id === activeTab) || auditNavTabs[0];
-                                    const TabIcon = currentTab.icon;
-                                    return (
-                                        <>
-                                            <TabIcon className={`w-4 h-4 ${currentTab.color}`} />
-                                            <span className="text-slate-900">{currentTab.label}</span>
-                                            {currentTab.count !== undefined && (
-                                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${currentTab.countColor}`}>
-                                                    {currentTab.count}
-                                                </span>
-                                            )}
-                                            <ChevronDown className={`w-3.5 h-3.5 text-slate-500 group-hover:text-slate-600 transition-transform duration-200 ${isNavDropdownOpen ? 'rotate-180' : ''}`} />
-                                        </>
-                                    );
-                                })()}
-                            </button>
-
-                            {isNavDropdownOpen && (
-                                <>
-                                    <div className="fixed inset-0 z-40" onClick={() => setIsNavDropdownOpen(false)} />
-                                    <div className="absolute right-0 top-full mt-2 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 z-50 animate-pop-in ring-1 ring-slate-200">
-                                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-1.5 border-b border-slate-100 flex items-center justify-between">
-                                            <span>Audit Sections &amp; Workings</span>
-                                            <span className="text-[9px] font-mono font-normal text-slate-500">5 Sections</span>
-                                        </div>
-                                        <div className="py-1 flex flex-col gap-0.5">
-                                            {auditNavTabs.map(tab => {
-                                                const Icon = tab.icon;
-                                                const isSelected = activeTab === tab.id;
-                                                return (
-                                                    <button
-                                                        key={tab.id}
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setActiveTab(tab.id as any);
-                                                            setIsNavDropdownOpen(false);
-                                                        }}
-                                                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer text-left ${
-                                                            isSelected
-                                                                ? 'bg-indigo-50 text-indigo-900 font-bold border border-indigo-200/80 shadow-2xs'
-                                                                : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50'
-                                                        }`}
-                                                    >
-                                                        <div className="flex items-center gap-2.5 truncate">
-                                                            <Icon className={`w-4 h-4 shrink-0 ${tab.color}`} />
-                                                            <span className="truncate">{tab.label}</span>
-                                                        </div>
-                                                        {tab.count !== undefined && (
-                                                            <span className={`ml-2 px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold shrink-0 ${tab.countColor}`}>
-                                                                {tab.count}
-                                                            </span>
-                                                        )}
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-                                </>
-                            )}
-                        </div>
-
-                        {/* Junior Actions */}
-                        {currentRole === 'junior' && (
-                            <div className="flex items-center gap-2 flex-wrap">
-                                <button
-                                    type="button"
-                                    onClick={handleOpenSubmitReviewModal}
-                                    disabled={!canSubmitForReview(auditHeader.auditStatus)}
-                                    className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition shadow-xs ${
-                                        canSubmitForReview(auditHeader.auditStatus)
-                                            ? 'bg-amber-600 hover:bg-amber-700 text-white cursor-pointer'
-                                            : 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
-                                    }`}
-                                >
-                                    <Send className="w-3.5 h-3.5" />
-                                    <span>Submit for Senior Review</span>
-                                </button>
-                            </div>
-                        )}
-
-                        {/* Senior Actions */}
-                        {currentRole === 'senior' && (
-                            <div className="flex items-center gap-2 flex-wrap">
-                                {/* Active Senior Reviewer Identity Selector */}
-                                <div className="flex items-center gap-1.5 bg-indigo-50/90 border border-indigo-200/90 rounded-xl px-2.5 py-1 text-xs shadow-2xs">
-                                    <UserCheck className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
-                                    <div className="flex flex-col">
-                                        <span className="text-[8px] font-bold uppercase tracking-wider text-indigo-900 leading-none">
-                                            Reviewing As:
-                                        </span>
-                                        <select
-                                            value={activeSeniorReviewer}
-                                            onChange={(e) => {
-                                                const val = e.target.value;
-                                                setActiveSeniorReviewer(val);
-                                                if (val !== 'ALL') {
-                                                    setSelectedSenior(val);
-                                                    setAuditHeader(prev => ({ ...prev, reviewedBy: val }));
-                                                }
-                                            }}
-                                            className="bg-transparent font-bold text-indigo-950 text-xs focus:outline-none cursor-pointer max-w-[170px] truncate"
-                                            title="Select which Senior CA Partner you are reviewing as"
-                                        >
-                                            <option value="ALL">🌟 All Partners (Master)</option>
-                                            {availableSeniorOptions.map(opt => (
-                                                <option key={opt} value={opt}>{opt}</option>
-                                            ))}
-                                        </select>
-                                    </div>
+                        <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">{STEP_HINTS[activeTab]}</p>
+                        {activeTab === 'verification' && (
+                            <div className="mt-3 max-w-md">
+                                <div className="flex justify-between text-xs font-semibold text-slate-600 mb-1"><span>Checks started</span><span>{startedChecks} of {CHECK_DEFS.length}</span></div>
+                                <div role="progressbar" aria-label="Checks started" aria-valuemin={0} aria-valuemax={CHECK_DEFS.length} aria-valuenow={startedChecks} className="h-2 rounded-full bg-slate-200 overflow-hidden">
+                                    <motion.div className="h-full rounded-full bg-indigo-600" initial={false} animate={{ width: `${Math.round((startedChecks / CHECK_DEFS.length) * 100)}%` }} transition={{ duration: reduceMotion ? 0 : 0.4, ease: 'easeOut' }} />
                                 </div>
-
-                                <button
-                                    type="button"
-                                    onClick={handleApprove}
-                                    disabled={auditHeader.auditStatus === 'APPROVED'}
-                                    className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition shadow-xs ${
-                                        auditHeader.auditStatus !== 'APPROVED'
-                                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
-                                            : 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
-                                    }`}
-                                >
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    <span>{auditHeader.auditStatus === 'APPROVED' ? 'Approved & Signed' : 'Accept & Sign-Off'}</span>
-                                    {/* Approve &amp; Sign-Off */}
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={() => setRevisionModalOpen(true)}
-                                    disabled={auditHeader.auditStatus === 'APPROVED'}
-                                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                                        auditHeader.auditStatus !== 'APPROVED'
-                                            ? 'bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 cursor-pointer'
-                                            : 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
-                                    }`}
-                                >
-                                    <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
-                                    <span>Request Revision</span>
-                                </button>
                             </div>
                         )}
-
-                        {/* Release Action */}
-                        <button
-                            type="button"
-                            onClick={() => setReleaseModalOpen(true)}
-                            disabled={!isReleaseAllowed}
-                            className={`flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition shadow-sm ${
-                                isReleaseAllowed
-                                    ? 'bg-gradient-to-r from-indigo-600 to-indigo-600 hover:from-indigo-500 hover:to-indigo-500 text-white shadow-indigo-200 cursor-pointer animate-pulse'
-                                    : 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
-                            }`}
-                        >
-                            <Send className="w-3.5 h-3.5" />
-                            <span>Release Report to Client</span>
-                        </button>
                     </div>
-                </div>
-
                 {/* ─── Remote Review Notification Banners ─────────────────────────── */}
                 {currentRole === 'senior' && auditHeader.auditStatus === 'SUBMITTED_FOR_REVIEW' && (
-                    <div className="max-w-[1520px] mx-auto mt-2 bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 border border-amber-300 rounded-2xl p-4 shadow-xs flex items-center justify-between flex-wrap gap-3 animate-in fade-in">
+                    <div className="w-full mt-2 bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 border border-amber-300 rounded-2xl p-4 shadow-xs flex items-center justify-between flex-wrap gap-3 animate-in fade-in">
                         <div className="flex items-start gap-3">
                             <div className="p-2.5 bg-amber-200/70 text-amber-900 rounded-xl">
                                 <Clock className="w-5 h-5 text-amber-800 animate-pulse" />
@@ -5573,7 +6407,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 )}
 
                 {currentRole === 'junior' && auditHeader.auditStatus === 'SUBMITTED_FOR_REVIEW' && (
-                    <div className="max-w-[1520px] mx-auto mt-2 bg-blue-50/80 border border-blue-200 rounded-2xl p-3 shadow-2xs flex items-center justify-between flex-wrap gap-2 text-xs">
+                    <div className="w-full mt-2 bg-blue-50/80 border border-blue-200 rounded-2xl p-3 shadow-2xs flex items-center justify-between flex-wrap gap-2 text-xs">
                         <div className="flex items-center gap-2.5">
                             <div className="p-1.5 bg-blue-100 text-blue-700 rounded-lg">
                                 <Cloud className="w-4 h-4 text-blue-600" />
@@ -5591,7 +6425,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 )}
 
                 {auditHeader.auditStatus === 'REVISION_REQUESTED' && (
-                    <div className="max-w-[1520px] mx-auto mt-2 bg-gradient-to-r from-rose-50 via-pink-50 to-rose-50 border border-rose-300 rounded-2xl p-4 shadow-xs space-y-3 animate-in fade-in">
+                    <div className="w-full mt-2 bg-gradient-to-r from-rose-50 via-pink-50 to-rose-50 border border-rose-300 rounded-2xl p-4 shadow-xs space-y-3 animate-in fade-in">
                         <div className="flex items-start justify-between flex-wrap gap-3">
                             <div className="flex items-start gap-3">
                                 <div className="p-2.5 bg-rose-200/70 text-rose-900 rounded-xl">
@@ -5666,4794 +6500,38 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                         </div>
                     </div>
                 )}
-            </header>
+                {activeTab === 'overview' && (
+                    <OverviewStep
+                        periodLabel={`${selectedMonth} ${selectedFy}`}
+                        statusLabel={getStatusBadgeInfo(auditHeader.auditStatus).label}
+                        startedChecks={startedChecks}
+                        issueChecks={Object.values(checkStatus).filter(v => v === 'issue').length}
+                        openObservations={observations.filter(o => o.status === 'Open').length}
+                        openPendingPoints={pendingPoints.filter(p => p.status !== 'Cleared').length}
+                        onGoTo={target => setActiveTab(target)}
+                    />
+                )}
 
-            {/* ─── STANDALONE MAIN WORKSPACE CANVAS ─────────────────────────────── */}
-            <main className="max-w-[1520px] mx-auto px-4 sm:px-6 mt-4 space-y-5">
                 {/* ─── TAB 1: Basic Details & Scope ─────────────────────────────────── */}
+                <AnimatePresence mode="wait" initial={false}>
+                <motion.div key={activeTab} className="space-y-5" {...motionProps(8)}>
                 {activeTab === 'scope' && (
-                    <div className="space-y-5">
-                        {/* ─── 1. AUDITOR DETAILS & ENGAGEMENT PROFILE (Form-like Structure) ─── */}
-                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6">
-                            <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-                                <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                                    <Building2 className="w-4 h-4 text-indigo-600" />
-                                    <span>1. Auditor Details &amp; Engagement Profile</span>
-                                </h2>
-                                <span className="text-[11px] font-mono text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200 font-bold uppercase tracking-wider">
-                                    ICAI Standards (SA 210 / SQC-1)
-                                </span>
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-                                <div>
-                                    <label className="block text-slate-600 font-semibold mb-1.5">Engagement Article / Auditor</label>
-                                    <input
-                                        type="text"
-                                        disabled={!isJuniorAllowedToEdit}
-                                        value={auditHeader.auditorName || ''}
-                                        onChange={(e) => setAuditHeader(prev => ({ ...prev, auditorName: e.target.value }))}
-                                        className="w-full bg-slate-50 hover:bg-white focus:bg-white text-slate-900 font-medium border border-slate-200 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition"
-                                        placeholder="Engagement Article Assistant Name"
-                                    />
-                                </div>
-
-                                <div>
-                                    <label className="block text-slate-600 font-semibold mb-1.5">Chartered Accountants Firm Name</label>
-                                    <input
-                                        type="text"
-                                        disabled={!isJuniorAllowedToEdit}
-                                        value={auditHeader.firmName || ''}
-                                        onChange={(e) => setAuditHeader(prev => ({ ...prev, firmName: e.target.value }))}
-                                        className="w-full bg-slate-50 hover:bg-white focus:bg-white text-slate-900 font-medium border border-slate-200 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition"
-                                        placeholder="e.g. Chartered Accountants Firm Name"
-                                    />
-                                </div>
-
-                                <div>
-                                    <label className="block text-slate-600 font-semibold mb-1.5">Firm Registration No. (FRN)</label>
-                                    <input
-                                        type="text"
-                                        disabled={!isJuniorAllowedToEdit}
-                                        value={auditHeader.firmRegistrationNo || ''}
-                                        onChange={(e) => setAuditHeader(prev => ({ ...prev, firmRegistrationNo: e.target.value }))}
-                                        className="w-full bg-slate-50 hover:bg-white focus:bg-white text-slate-900 font-mono font-medium border border-slate-200 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition"
-                                        placeholder="e.g. 123456W"
-                                    />
-                                </div>
-
-                                <div>
-                                    <label className="block text-slate-600 font-semibold mb-1.5">Audit Engagement Type</label>
-                                    <select
-                                        disabled={!isJuniorAllowedToEdit}
-                                        value={auditHeader.auditType}
-                                        onChange={(e) => setAuditHeader(prev => ({ ...prev, auditType: e.target.value }))}
-                                        className="w-full bg-slate-50 hover:bg-white focus:bg-white text-slate-900 font-medium border border-slate-200 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition cursor-pointer"
-                                    >
-                                        <option value="Monthly Statutory Audit">Monthly Statutory Audit</option>
-                                        <option value="Concurrent Audit">Concurrent Audit</option>
-                                        <option value="Internal Audit">Internal Audit</option>
-                                        <option value="Quarterly Review">Quarterly Review</option>
-                                        <option value="GST Verification &amp; Reco">GST Verification &amp; Reco</option>
-                                        <option value="Tax Audit Pre-Scrutiny">Tax Audit Pre-Scrutiny</option>
-                                    </select>
-                                </div>
-
-                                <div>
-                                    <label className="block text-slate-600 font-semibold mb-1.5">Engagement Ref / UDIN</label>
-                                    <input
-                                        type="text"
-                                        disabled={!isJuniorAllowedToEdit}
-                                        value={auditHeader.engagementRef || ''}
-                                        onChange={(e) => setAuditHeader(prev => ({ ...prev, engagementRef: e.target.value }))}
-                                        className="w-full bg-slate-50 hover:bg-white focus:bg-white text-slate-900 font-mono font-medium border border-slate-200 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition"
-                                        placeholder="e.g. EL/2026-27/01 or UDIN"
-                                    />
-                                </div>
-
-                                <div>
-                                    <label className="block text-slate-600 font-semibold mb-1.5">Fieldwork Start Date</label>
-                                    <input
-                                        type="date"
-                                        disabled={!isJuniorAllowedToEdit}
-                                        value={auditHeader.auditStartDate || ''}
-                                        onChange={(e) => setAuditHeader(prev => ({ ...prev, auditStartDate: e.target.value }))}
-                                        className="w-full bg-slate-50 hover:bg-white focus:bg-white text-slate-900 font-medium border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition"
-                                    />
-                                </div>
-
-                                <div>
-                                    <label className="block text-slate-600 font-semibold mb-1.5">Fieldwork End Date</label>
-                                    <input
-                                        type="date"
-                                        disabled={!isJuniorAllowedToEdit}
-                                        value={auditHeader.auditEndDate || ''}
-                                        onChange={(e) => setAuditHeader(prev => ({ ...prev, auditEndDate: e.target.value }))}
-                                        className="w-full bg-slate-50 hover:bg-white focus:bg-white text-slate-900 font-medium border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* ─── DESIGNATED SENIOR CA REVIEWER (MAKER-CHECKER ASSIGNMENT) ─── */}
-                            <div className="mt-5 p-4 rounded-xl border border-indigo-200/90 bg-gradient-to-r from-indigo-50/70 via-slate-50 to-white flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                                <div className="flex items-center gap-3">
-                                    <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-                                        <ShieldCheck className="w-5 h-5" />
-                                    </div>
-                                    <div>
-                                        <div className="flex items-center gap-2">
-                                            <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                                                Designated Senior Reviewer (Maker-Checker Assignment)
-                                            </h3>
-                                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200">
-                                                Strict Exclusivity
-                                            </span>
-                                        </div>
-                                        <p className="text-[11px] text-slate-500 mt-0.5">
-                                            When submitted, this review request routes <strong>strictly and exclusively</strong> to this Senior Partner's review queue.
-                                        </p>
-                                    </div>
-                                </div>
-
-                                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">
-                                    <select
-                                        disabled={!isJuniorAllowedToEdit}
-                                        value={selectedSenior}
-                                        onChange={(e) => {
-                                            const val = e.target.value;
-                                            setSelectedSenior(val);
-                                            setAuditHeader(prev => ({ ...prev, reviewedBy: val }));
-                                        }}
-                                        className="bg-white border-2 border-indigo-300 text-slate-900 font-bold text-xs rounded-xl px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer shadow-2xs min-w-[260px] disabled:cursor-not-allowed"
-                                        title="Select which Senior CA Partner will review and sign-off on this monthly audit"
-                                    >
-                                        {availableSeniorOptions.length > 0 ? (
-                                            availableSeniorOptions.map((opt) => (
-                                                <option key={opt} value={opt}>{opt}</option>
-                                            ))
-                                        ) : (
-                                            <option value="" disabled>-- No Senior Auditors Configured --</option>
-                                        )}
-                                        <option value="__custom__">➕ Other Senior Partner...</option>
-                                    </select>
-
-                                    {selectedSenior === '__custom__' && (
-                                        <input
-                                            type="text"
-                                            disabled={!isJuniorAllowedToEdit}
-                                            value={customSeniorName}
-                                            onChange={(e) => {
-                                                const val = e.target.value;
-                                                setCustomSeniorName(val);
-                                                setAuditHeader(prev => ({ ...prev, reviewedBy: val }));
-                                            }}
-                                            placeholder="Enter Senior Partner Name..."
-                                            className="bg-white border border-indigo-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 min-w-[200px]"
-                                        />
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* ─── AUDIT ENGAGEMENT TEAM ROSTER & FIELDWORK ALLOCATION ─── */}
-                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6">
-                            <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-                                <div className="flex items-center gap-2">
-                                    <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                                        <Users className="w-4 h-4 text-indigo-600" />
-                                        <span>Audit Engagement Team &amp; Fieldwork Allocation</span>
-                                    </h2>
-                                    <span className="text-[10px] font-mono font-bold bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full border border-indigo-200">
-                                        {normalizedTeamMembers.length} Members
-                                    </span>
-                                </div>
-
-                                {isJuniorAllowedToEdit && (
-                                    <button
-                                        type="button"
-                                        onClick={handleAddTeamMember}
-                                        className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs rounded-xl border border-indigo-200 transition cursor-pointer shadow-2xs"
-                                    >
-                                        <Plus className="w-3.5 h-3.5" />
-                                        <span>Add Team Member</span>
-                                    </button>
-                                )}
-                            </div>
-
-                            <div className="overflow-x-auto rounded-xl border border-slate-200">
-                                <table className="w-full text-left text-xs">
-                                    <thead className="bg-slate-50 text-slate-500 font-bold uppercase text-[11px] border-b border-slate-200">
-                                        <tr>
-                                            <th className="py-2.5 px-3 w-12 text-center">#</th>
-                                            <th className="py-2.5 px-3 w-64">Team Member Name</th>
-                                            <th className="py-2.5 px-3 w-56">Engagement Role</th>
-                                            <th className="py-2.5 px-3">Assigned Audit Areas</th>
-                                            <th className="py-2.5 px-3 w-16 text-center">Action</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-100">
-                                        {normalizedTeamMembers.map((member, idx) => (
-                                            <tr key={member.id || idx} className="hover:bg-slate-50/80 transition-colors">
-                                                <td className="py-2.5 px-3 text-center text-slate-500 font-mono font-bold">
-                                                    {idx + 1}
-                                                </td>
-                                                <td className="py-2.5 px-3">
-                                                    <input
-                                                        type="text"
-                                                        disabled={!isJuniorAllowedToEdit}
-                                                        value={member.name}
-                                                        onChange={(e) => handleUpdateTeamMember(idx, 'name', e.target.value)}
-                                                        placeholder="e.g. Article Assistant / Team Member Name"
-                                                        className="w-full bg-transparent hover:bg-slate-50 focus:bg-white text-slate-900 font-semibold border border-transparent focus:border-indigo-400 rounded-lg px-2 py-1 text-xs outline-none transition"
-                                                    />
-                                                </td>
-                                                <td className="py-2.5 px-3">
-                                                    <select
-                                                        disabled={!isJuniorAllowedToEdit}
-                                                        value={member.role}
-                                                        onChange={(e) => handleUpdateTeamMember(idx, 'role', e.target.value)}
-                                                        className="w-full bg-slate-50 hover:bg-white focus:bg-white text-slate-800 font-medium border border-slate-200 rounded-lg px-2 py-1 text-xs outline-none focus:border-indigo-500 transition cursor-pointer"
-                                                    >
-                                                        <option value="Engagement Partner">Engagement Partner</option>
-                                                        <option value="Senior CA Reviewer">Senior CA Reviewer</option>
-                                                        <option value="Lead Article Assistant">Lead Article Assistant</option>
-                                                        <option value="Audit Assistant">Audit Assistant</option>
-                                                        <option value="Tax / GST Specialist">Tax / GST Specialist</option>
-                                                        <option value="IT Systems Auditor">IT Systems Auditor</option>
-                                                    </select>
-                                                </td>
-                                                <td className="py-2.5 px-3">
-                                                    <input
-                                                        type="text"
-                                                        disabled={!isJuniorAllowedToEdit}
-                                                        value={member.assignedAreas || ''}
-                                                        onChange={(e) => handleUpdateTeamMember(idx, 'assignedAreas', e.target.value)}
-                                                        placeholder="e.g. Sales Reco, Purchase & 2B Matching, BRS, Labor Laws"
-                                                        className="w-full bg-transparent hover:bg-slate-50 focus:bg-white text-slate-700 border border-transparent focus:border-indigo-400 rounded-lg px-2 py-1 text-xs outline-none transition"
-                                                    />
-                                                </td>
-                                                <td className="py-2.5 px-3 text-center">
-                                                    {isJuniorAllowedToEdit && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleRemoveTeamMember(idx)}
-                                                            className="p-1 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                                            title="Remove Team Member"
-                                                        >
-                                                            <Trash2 className="w-3.5 h-3.5" />
-                                                        </button>
-                                                    )}
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-
-                            <div className="mt-3 bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-[11px] text-slate-600 flex items-start gap-2">
-                                <UserCheck className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                                <div>
-                                    <strong className="text-slate-800">Maker-Checker Operational Hierarchy:</strong> Article assistants and junior audit team members populate substantive evidence, register verifications, and draft observations. Senior CA Reviewers and Engagement Partners verify audit findings, approve sign-offs, or request revisions before report release to the client.
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* ─── 2. AUDIT PERIOD MODE & COVERED MONTHS CONFIGURATION ─── */}
-                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6">
-                            <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-                                <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                                    <Calendar className="w-4 h-4 text-indigo-600" />
-                                    <span>2. Audit Period Mode &amp; Covered Months Configuration</span>
-                                </h2>
-                                <span className={`text-[11px] font-mono px-2.5 py-1 rounded-lg border font-bold uppercase tracking-wider ${
-                                    auditHeader.periodMode === 'multiple'
-                                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                                        : 'bg-blue-50 text-blue-700 border-blue-200'
-                                }`}>
-                                    {auditHeader.periodMode === 'multiple' ? 'Multi-Month Audit' : 'Single Month Audit'}
-                                </span>
-                            </div>
-
-                            {/* Mode Selection Cards */}
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setAuditHeader(prev => ({
-                                            ...prev,
-                                            periodMode: 'single',
-                                            selectedMonths: [selectedMonth]
-                                        }));
-                                    }}
-                                    className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
-                                        (auditHeader.periodMode || 'single') === 'single'
-                                            ? 'bg-indigo-50/70 border-indigo-300 ring-2 ring-indigo-500/20 shadow-xs'
-                                            : 'bg-slate-50/60 border-slate-200 hover:bg-slate-50 hover:border-slate-300'
-                                    }`}
-                                >
-                                    <div className="flex items-center justify-between mb-1.5">
-                                        <span className="font-bold text-xs text-slate-900 flex items-center gap-2">
-                                            <Calendar className="w-4 h-4 text-indigo-600" />
-                                            <span>Mode 1: Single Month Audit</span>
-                                        </span>
-                                        {(auditHeader.periodMode || 'single') === 'single' && (
-                                            <span className="w-2 h-2 rounded-full bg-indigo-600" />
-                                        )}
-                                    </div>
-                                    <p className="text-[11px] text-slate-500 leading-relaxed">
-                                        In-depth monthly statutory audit focusing on one specific calendar month ({selectedMonth} {selectedFy}) with detailed voucher and register sampling.
-                                    </p>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setAuditHeader(prev => ({
-                                            ...prev,
-                                            periodMode: 'multiple',
-                                            selectedMonths: prev.selectedMonths && prev.selectedMonths.length > 0 ? prev.selectedMonths : [selectedMonth]
-                                        }));
-                                    }}
-                                    className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
-                                        auditHeader.periodMode === 'multiple'
-                                            ? 'bg-indigo-50/70 border-indigo-300 ring-2 ring-indigo-500/20 shadow-xs'
-                                            : 'bg-slate-50/60 border-slate-200 hover:bg-slate-50 hover:border-slate-300'
-                                    }`}
-                                >
-                                    <div className="flex items-center justify-between mb-1.5">
-                                        <span className="font-bold text-xs text-slate-900 flex items-center gap-2">
-                                            <Layers className="w-4 h-4 text-indigo-600" />
-                                            <span>Mode 2: Multiple Months Audit</span>
-                                        </span>
-                                        {auditHeader.periodMode === 'multiple' && (
-                                            <span className="w-2 h-2 rounded-full bg-indigo-600" />
-                                        )}
-                                    </div>
-                                    <p className="text-[11px] text-slate-500 leading-relaxed">
-                                        Consolidated audit review across a custom multi-month period (e.g. Q1, Q2, H1, or custom months) consolidating turnover, returns, and compliance.
-                                    </p>
-                                </button>
-                            </div>
-
-                            {/* Single Month Configuration */}
-                            {(auditHeader.periodMode || 'single') === 'single' ? (
-                                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-                                    <div className="flex items-center justify-between flex-wrap gap-2">
-                                        <span className="text-xs font-bold text-slate-700">Select Audit Month:</span>
-                                        <span className="text-xs font-mono font-bold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded border border-indigo-200">
-                                            Active Scope: {selectedMonth} FY {selectedFy}
-                                        </span>
-                                    </div>
-
-                                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2">
-                                        {MONTHS.map(m => {
-                                            const isSelected = selectedMonth === m;
-                                            return (
-                                                <button
-                                                    key={m}
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setSelectedMonth(m);
-                                                        setAuditHeader(prev => ({
-                                                            ...prev,
-                                                            periodMode: 'single',
-                                                            selectedMonths: [m]
-                                                        }));
-                                                    }}
-                                                    className={`py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                                                        isSelected
-                                                            ? 'bg-indigo-600 text-white shadow-xs'
-                                                            : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
-                                                    }`}
-                                                >
-                                                    <span>{m}</span>
-                                                    {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                            ) : (
-                                /* Multiple Months Configuration */
-                                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-4">
-                                    {/* Quick Presets */}
-                                    <div>
-                                        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-2">
-                                            Quick Period Presets:
-                                        </span>
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            {PERIOD_PRESETS.map(preset => (
-                                                <button
-                                                    key={preset.label}
-                                                    type="button"
-                                                    onClick={() => handleApplyPreset(preset.months, preset.label)}
-                                                    className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 transition cursor-pointer shadow-2xs"
-                                                >
-                                                    {preset.label}
-                                                </button>
-                                            ))}
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setAuditHeader(prev => ({
-                                                        ...prev,
-                                                        selectedMonths: [...MONTHS]
-                                                    }));
-                                                    toast.info('All 12 months selected in audit scope');
-                                                }}
-                                                className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 transition cursor-pointer shadow-2xs"
-                                            >
-                                                Select All (12M)
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    {/* Interactive Month Checklist Pills */}
-                                    <div>
-                                        <div className="flex items-center justify-between mb-2">
-                                            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                                                Select Months in Scope (Click to Toggle):
-                                            </span>
-                                            <span className="text-xs font-mono font-bold text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded">
-                                                {(auditHeader.selectedMonths || []).length} of 12 Months Selected
-                                            </span>
-                                        </div>
-
-                                        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2">
-                                            {MONTHS.map(m => {
-                                                const isChecked = (auditHeader.selectedMonths || []).includes(m);
-                                                return (
-                                                    <button
-                                                        key={m}
-                                                        type="button"
-                                                        onClick={() => handleToggleMonthInMultiMode(m)}
-                                                        className={`py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer border ${
-                                                            isChecked
-                                                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                                                                : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
-                                                        }`}
-                                                    >
-                                                        <span>{m}</span>
-                                                        <span className={`w-4 h-4 rounded flex items-center justify-center ${
-                                                            isChecked ? 'bg-white/20 text-slate-900' : 'border border-slate-300'
-                                                        }`}>
-                                                            {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
-                                                        </span>
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-
-                                    {/* Multi-Month Scope Summary Badge Card */}
-                                    <div className="bg-white border border-indigo-200 rounded-xl p-3 flex items-center justify-between flex-wrap gap-2">
-                                        <div className="flex items-center gap-2">
-                                            <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600 shrink-0">
-                                                <Calendar className="w-4 h-4" />
-                                            </div>
-                                            <div>
-                                                <div className="text-xs font-bold text-slate-900">
-                                                    {(auditHeader.selectedMonths || []).length} Months Covered in Multi-Month Audit
-                                                </div>
-                                                <div className="text-[11px] font-mono text-slate-500">
-                                                    Scope: {(auditHeader.selectedMonths || []).join(', ') || 'No months selected'} (FY {selectedFy})
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* 3. 5 Core Registers Vouching Scope Quick Access Banner */}
-                        <div className="p-5 rounded-2xl border border-indigo-200/80 bg-gradient-to-r from-indigo-50/70 via-slate-50 to-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-2xs">
-                            <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-                                    <Layers className="w-5 h-5" />
-                                </div>
-                                <div>
-                                    <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                                        <span>3. 5 Core Registers Vouching Scope Checklist</span>
-                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200">
-                                            SA 530
-                                        </span>
-                                    </h3>
-                                    <p className="text-[11px] text-slate-500 mt-0.5">
-                                        Vouching scope and audit sampling framework shifted to <strong>Audit Sections &amp; Workings</strong> for focused working paper execution.
-                                    </p>
-                                </div>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('vouching')}
-                                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5 shrink-0"
-                            >
-                                <span>Open Vouching Scope</span>
-                                <ChevronRight className="w-3.5 h-3.5" />
-                            </button>
-                        </div>
-                    </div>
+                    <StartStep auditHeader={auditHeader} availableSeniorOptions={availableSeniorOptions} customSeniorName={customSeniorName} handleAddTeamMember={handleAddTeamMember} handleApplyPreset={handleApplyPreset} handleRemoveTeamMember={handleRemoveTeamMember} handleToggleMonthInMultiMode={handleToggleMonthInMultiMode} handleUpdateTeamMember={handleUpdateTeamMember} isJuniorAllowedToEdit={isJuniorAllowedToEdit} normalizedTeamMembers={normalizedTeamMembers} observations={observations} selectedFy={selectedFy} selectedMonth={selectedMonth} selectedSenior={selectedSenior} setActiveTab={setActiveTab} setAuditHeader={setAuditHeader} setCustomSeniorName={setCustomSeniorName} setSelectedMonth={setSelectedMonth} setSelectedSenior={setSelectedSenior} />
                 )}
 
                 {/* ─── TAB 2: Profitability Status (Schedule III P&L) ────────── */}
                 {activeTab === 'profitability' && (
-                    <div className="space-y-5 animate-in fade-in-50 duration-200">
-                        {/* Company & Statement Banner Card */}
-                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-5">
-                            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                                <div className="space-y-1">
-                                    <div className="flex items-center gap-2.5 flex-wrap">
-                                        <h2 className="text-lg font-black text-slate-900 tracking-tight">
-                                            {profitability.companyName || activeClient.legalName || 'Statement of Profit & Loss'}
-                                        </h2>
-                                        {profitability.cin && (
-                                            <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                                                CIN: {profitability.cin}
-                                            </span>
-                                        )}
-                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
-                                            <ShieldCheck className="w-3.5 h-3.5" />
-                                            <span>Schedule III Part II Compliant</span>
-                                        </span>
-                                    </div>
-                                    {profitability.registeredAddress && (
-                                        <p className="text-xs text-slate-500 font-medium">
-                                            {profitability.registeredAddress}
-                                        </p>
-                                    )}
-                                    <div className="flex items-center gap-2 pt-1 text-xs text-slate-700 font-bold">
-                                        <FileSpreadsheet className="w-4 h-4 text-indigo-600" />
-                                        <span>Statement of Profit and Loss for period ended {profitability.periodEndedDate || `${selectedMonth} ${selectedFy}`}</span>
-                                    </div>
-                                </div>
-
-                                {/* File Path, Reload & Reset Bar */}
-                                <div className="flex flex-wrap items-center gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
-                                    <div className="flex items-center gap-1.5 px-2">
-                                        <FileText className="w-4 h-4 text-slate-500" />
-                                        <input
-                                            type="text"
-                                            value={profitabilityFilePath}
-                                            onChange={(e) => setProfitabilityFilePath(e.target.value)}
-                                            placeholder="e.g. C:\Financials\P_and_L.xlsx"
-                                            className="bg-transparent border-0 text-xs font-mono font-semibold text-slate-800 focus:outline-none w-32 sm:w-40"
-                                            title="Source Excel file path"
-                                        />
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => handleLoadProfitabilityFromFile(profitabilityFilePath)}
-                                        disabled={loadingProfitability}
-                                        className="py-1.5 px-3 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-                                        title="Auto-fill figures from Excel file"
-                                    >
-                                        <RefreshCw className={`w-3.5 h-3.5 ${loadingProfitability ? 'animate-spin' : ''}`} />
-                                        <span>{loadingProfitability ? 'Reading...' : 'Load from Excel'}</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={handleResetProfitability}
-                                        className="py-1.5 px-3 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 shadow-2xs flex items-center justify-center gap-1.5 transition cursor-pointer"
-                                        title="Reset amounts to 0 for junior manual entry"
-                                    >
-                                        <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
-                                        <span>Reset to Blank (Junior Entry)</span>
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Junior Working Paper Callout */}
-                            <div className="mt-4 p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs text-indigo-900 flex items-start gap-2.5">
-                                <Sparkles className="w-4 h-4 text-indigo-600 mt-0.5 shrink-0" />
-                                <div className="space-y-0.5">
-                                    <span className="font-bold block text-indigo-950">
-                                        Junior Working Paper — Schedule III Statement of Profit &amp; Loss Particulars:
-                                    </span>
-                                    <span className="text-indigo-800">
-                                        All statutory Schedule III Part II line items (Particulars) are mentioned below. Juniors should fill up the amounts directly from the client's draft books/trial balance. Subtotals, Total Income, Total Expenses, PBT, EBITDA, and analytical ratios calculate automatically in real-time. Click <strong>Load from Excel</strong> if you want to import directly from a Profit &amp; Loss workbook (e.g. Book1.xlsx).
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* 5 High-Impact Metric Cards */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-                            <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs flex flex-col justify-between">
-                                <div className="flex items-center justify-between text-xs text-slate-500 font-semibold mb-2">
-                                    <span>Revenue from Operations</span>
-                                    <span className="p-1 rounded-lg bg-emerald-50 text-emerald-600">
-                                        <TrendingUp className="w-4 h-4" />
-                                    </span>
-                                </div>
-                                <div>
-                                    <div className="text-xl font-black text-slate-900 tracking-tight font-mono">
-                                        ₹{profitability.revenueFromOperations.toLocaleString('en-IN')}
-                                    </div>
-                                    <div className="text-[11px] text-slate-500 mt-1 flex items-center gap-1">
-                                        <span className="font-semibold text-emerald-700">Note 18</span> • Core Operating Turnover
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs flex flex-col justify-between">
-                                <div className="flex items-center justify-between text-xs text-slate-500 font-semibold mb-2">
-                                    <span>Total Income (I + II)</span>
-                                    <span className="p-1 rounded-lg bg-blue-50 text-blue-600">
-                                        <Landmark className="w-4 h-4" />
-                                    </span>
-                                </div>
-                                <div>
-                                    <div className="text-xl font-black text-slate-900 tracking-tight font-mono">
-                                        ₹{profitability.totalIncome.toLocaleString('en-IN')}
-                                    </div>
-                                    <div className="text-[11px] text-slate-500 mt-1">
-                                        Includes Other Income ₹{profitability.otherIncome.toLocaleString('en-IN')} (Note 19)
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs flex flex-col justify-between">
-                                <div className="flex items-center justify-between text-xs text-slate-500 font-semibold mb-2">
-                                    <span>Total Expenses (IV)</span>
-                                    <span className="p-1 rounded-lg bg-slate-100 text-slate-600">
-                                        <FileSpreadsheet className="w-4 h-4" />
-                                    </span>
-                                </div>
-                                <div>
-                                    <div className="text-xl font-black text-slate-900 tracking-tight font-mono">
-                                        ₹{profitability.totalExpenses.toLocaleString('en-IN')}
-                                    </div>
-                                    <div className="text-[11px] text-slate-500 mt-1">
-                                        Material ({profitability.materialConsumptionPct}%) + Staff ({profitability.employeeCostPct}%)
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs flex flex-col justify-between">
-                                <div className="flex items-center justify-between text-xs text-slate-500 font-semibold mb-2">
-                                    <span>EBITDA (Operating Profit)</span>
-                                    <span className="p-1 rounded-lg bg-indigo-50 text-indigo-600">
-                                        <Activity className="w-4 h-4" />
-                                    </span>
-                                </div>
-                                <div>
-                                    <div className="text-xl font-black text-indigo-900 tracking-tight font-mono">
-                                        ₹{profitability.ebitda.toLocaleString('en-IN')}
-                                    </div>
-                                    <div className="text-[11px] text-indigo-700 font-semibold mt-1">
-                                        Operating Margin: {profitability.ebitdaMarginPct}%
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className={`rounded-2xl border p-4 shadow-2xs flex flex-col justify-between ${
-                                profitability.profitBeforeTax >= 0
-                                    ? 'bg-gradient-to-br from-emerald-50 to-teal-50/50 border-emerald-200/80 text-emerald-950'
-                                    : 'bg-gradient-to-br from-rose-50 to-red-50/50 border-rose-200/80 text-rose-950'
-                            }`}>
-                                <div className="flex items-center justify-between text-xs font-semibold mb-2">
-                                    <span>Profit Before Tax (PBT)</span>
-                                    <span className={`p-1 rounded-lg ${profitability.profitBeforeTax >= 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
-                                        <ShieldCheck className="w-4 h-4" />
-                                    </span>
-                                </div>
-                                <div>
-                                    <div className="text-xl font-black tracking-tight font-mono">
-                                        ₹{profitability.profitBeforeTax.toLocaleString('en-IN')}
-                                    </div>
-                                    <div className="text-[11px] font-bold mt-1">
-                                        Net PBT Margin: {profitability.pbtMarginPct}%
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Interactive Schedule III Statement Table for Juniors */}
-                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
-                            <div className="px-5 py-4 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50/50">
-                                <div>
-                                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                                        <BarChart3 className="w-4 h-4 text-indigo-600" />
-                                        <span>Schedule III Part II Statement of Profit and Loss Particulars</span>
-                                    </h3>
-                                    <p className="text-xs text-slate-500 mt-0.5">
-                                        Juniors fill up the amounts &amp; audit remarks against each particular below. Auto-calculates live.
-                                    </p>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <span className="text-[11px] font-mono text-slate-500 bg-white px-2.5 py-1 rounded-lg border border-slate-200">
-                                        Working Paper: {profitability.sourceFilePath || 'Manual / Blank'}
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-left text-xs border-collapse">
-                                    <thead>
-                                        <tr className="bg-slate-100/80 text-slate-700 font-bold border-b border-slate-200">
-                                            <th className="py-3 px-4 w-[34%]">Particulars (Schedule III Line Items)</th>
-                                            <th className="py-3 px-4 text-center w-[8%]">Note No.</th>
-                                            <th className="py-3 px-4 text-right w-[20%]">Current Period Amount (₹)</th>
-                                            <th className="py-3 px-4 text-right w-[10%]">% of Revenue</th>
-                                            <th className="py-3 px-4 w-[28%]">Audit Vouching &amp; Scrutiny Remarks</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-100">
-                                        {/* I. Revenue from Operations */}
-                                        <tr className="hover:bg-slate-50/60 transition">
-                                            <td className="py-3 px-4 font-bold text-slate-900">
-                                                I. Revenue from Operations
-                                            </td>
-                                            <td className="py-3 px-4 text-center font-mono font-bold text-indigo-700">
-                                                18
-                                            </td>
-                                            <td className="py-3 px-4 text-right">
-                                                <input
-                                                    type="number"
-                                                    value={profitability.revenueFromOperations === 0 ? '' : profitability.revenueFromOperations}
-                                                    onChange={(e) => handleUpdateProfitabilityItem('revenueFromOperations', e.target.value)}
-                                                    placeholder="0.00"
-                                                    className="w-full text-right font-mono font-bold text-slate-900 bg-white hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 border border-slate-200 rounded px-2.5 py-1 transition"
-                                                />
-                                            </td>
-                                            <td className="py-3 px-4 text-right font-mono font-bold text-slate-700">
-                                                {profitability.revenueFromOperations > 0 ? '100.00%' : '0.00%'}
-                                            </td>
-                                            <td className="py-3 px-4">
-                                                <input
-                                                    type="text"
-                                                    value={profitability.remarks?.revenue ?? 'Vouched against Sales Register & GSTR-1 Table 4/5'}
-                                                    onChange={(e) => handleUpdateProfitabilityRemark('revenue', e.target.value)}
-                                                    placeholder="Vouching notes..."
-                                                    className="w-full text-xs text-slate-700 bg-transparent hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 rounded px-2 py-1 transition border border-transparent hover:border-slate-200"
-                                                />
-                                            </td>
-                                        </tr>
-
-                                        {/* II. Other Income */}
-                                        <tr className="hover:bg-slate-50/60 transition">
-                                            <td className="py-3 px-4 font-bold text-slate-900">
-                                                II. Other Income
-                                            </td>
-                                            <td className="py-3 px-4 text-center font-mono font-bold text-indigo-700">
-                                                19
-                                            </td>
-                                            <td className="py-3 px-4 text-right">
-                                                <input
-                                                    type="number"
-                                                    value={profitability.otherIncome === 0 ? '' : profitability.otherIncome}
-                                                    onChange={(e) => handleUpdateProfitabilityItem('otherIncome', e.target.value)}
-                                                    placeholder="0.00"
-                                                    className="w-full text-right font-mono font-bold text-slate-900 bg-white hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 border border-slate-200 rounded px-2.5 py-1 transition"
-                                                />
-                                            </td>
-                                            <td className="py-3 px-4 text-right font-mono text-slate-600">
-                                                {((profitability.otherIncome / (profitability.revenueFromOperations || 1)) * 100).toFixed(2)}%
-                                            </td>
-                                            <td className="py-3 px-4">
-                                                <input
-                                                    type="text"
-                                                    value={profitability.remarks?.otherIncome ?? 'Interest income & non-operating receipts verified with Form 26AS/AIS'}
-                                                    onChange={(e) => handleUpdateProfitabilityRemark('otherIncome', e.target.value)}
-                                                    placeholder="Vouching notes..."
-                                                    className="w-full text-xs text-slate-700 bg-transparent hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 rounded px-2 py-1 transition border border-transparent hover:border-slate-200"
-                                                />
-                                            </td>
-                                        </tr>
-
-                                        {/* III. Total Income */}
-                                        <tr className="bg-slate-50 font-black text-slate-900 border-y border-slate-200">
-                                            <td className="py-3 px-4">
-                                                III. Total Income (I + II)
-                                            </td>
-                                            <td className="py-3 px-4 text-center">—</td>
-                                            <td className="py-3 px-4 text-right font-mono text-sm text-blue-900">
-                                                ₹{profitability.totalIncome.toLocaleString('en-IN')}
-                                            </td>
-                                            <td className="py-3 px-4 text-right font-mono">
-                                                {((profitability.totalIncome / (profitability.revenueFromOperations || 1)) * 100).toFixed(2)}%
-                                            </td>
-                                            <td className="py-3 px-4 text-slate-600 font-semibold italic text-[11px]">
-                                                [Auto-Sum] Gross turnover &amp; other business receipts recognized
-                                            </td>
-                                        </tr>
-
-                                        {/* IV. Expenses Category */}
-                                        <tr className="bg-slate-100/50 font-bold text-slate-800">
-                                            <td colSpan={5} className="py-2.5 px-4 text-xs uppercase tracking-wider text-slate-600">
-                                                IV. Expenses (Notes 20 to 25)
-                                            </td>
-                                        </tr>
-
-                                        {/* Cost of Material Consumed */}
-                                        <tr className="hover:bg-slate-50/60 transition">
-                                            <td className="py-2.5 px-4 pl-8 text-slate-800 font-medium">
-                                                (a) Cost of Material Consumed
-                                            </td>
-                                            <td className="py-2.5 px-4 text-center font-mono font-bold text-indigo-700">
-                                                20
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right">
-                                                <input
-                                                    type="number"
-                                                    value={profitability.costOfMaterialsConsumed === 0 ? '' : profitability.costOfMaterialsConsumed}
-                                                    onChange={(e) => handleUpdateProfitabilityItem('costOfMaterialsConsumed', e.target.value)}
-                                                    placeholder="0.00"
-                                                    className="w-full text-right font-mono font-semibold text-slate-900 bg-white hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 border border-slate-200 rounded px-2.5 py-1 transition"
-                                                />
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right font-mono text-slate-600">
-                                                {profitability.materialConsumptionPct}%
-                                            </td>
-                                            <td className="py-2.5 px-4">
-                                                <input
-                                                    type="text"
-                                                    value={profitability.remarks?.material ?? 'Purchase Register substantive vouching & store physical stock sheets'}
-                                                    onChange={(e) => handleUpdateProfitabilityRemark('material', e.target.value)}
-                                                    placeholder="Vouching notes..."
-                                                    className="w-full text-xs text-slate-700 bg-transparent hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 rounded px-2 py-1 transition border border-transparent hover:border-slate-200"
-                                                />
-                                            </td>
-                                        </tr>
-
-                                        {/* Change in Inventories */}
-                                        <tr className="hover:bg-slate-50/60 transition">
-                                            <td className="py-2.5 px-4 pl-8 text-slate-800 font-medium">
-                                                (b) Change in Inventories of Work in Progress and Finished Goods
-                                            </td>
-                                            <td className="py-2.5 px-4 text-center font-mono font-bold text-indigo-700">
-                                                21
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right">
-                                                <input
-                                                    type="number"
-                                                    value={profitability.changeInInventories === 0 ? '' : profitability.changeInInventories}
-                                                    onChange={(e) => handleUpdateProfitabilityItem('changeInInventories', e.target.value)}
-                                                    placeholder="0.00 (negative for accretion)"
-                                                    className="w-full text-right font-mono font-semibold text-slate-900 bg-white hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 border border-slate-200 rounded px-2.5 py-1 transition"
-                                                />
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right font-mono text-slate-600">
-                                                {((profitability.changeInInventories / (profitability.revenueFromOperations || 1)) * 100).toFixed(2)}%
-                                            </td>
-                                            <td className="py-2.5 px-4">
-                                                <input
-                                                    type="text"
-                                                    value={profitability.remarks?.inventory ?? 'Accretion / De-accretion of site work in progress & contracts'}
-                                                    onChange={(e) => handleUpdateProfitabilityRemark('inventory', e.target.value)}
-                                                    placeholder="Vouching notes..."
-                                                    className="w-full text-xs text-slate-700 bg-transparent hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 rounded px-2 py-1 transition border border-transparent hover:border-slate-200"
-                                                />
-                                            </td>
-                                        </tr>
-
-                                        {/* Employee Benefit Expenses */}
-                                        <tr className="hover:bg-slate-50/60 transition">
-                                            <td className="py-2.5 px-4 pl-8 text-slate-800 font-medium">
-                                                (c) Employee Benefit Expenses
-                                            </td>
-                                            <td className="py-2.5 px-4 text-center font-mono font-bold text-indigo-700">
-                                                22
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right">
-                                                <input
-                                                    type="number"
-                                                    value={profitability.employeeBenefitExpenses === 0 ? '' : profitability.employeeBenefitExpenses}
-                                                    onChange={(e) => handleUpdateProfitabilityItem('employeeBenefitExpenses', e.target.value)}
-                                                    placeholder="0.00"
-                                                    className="w-full text-right font-mono font-semibold text-slate-900 bg-white hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 border border-slate-200 rounded px-2.5 py-1 transition"
-                                                />
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right font-mono text-slate-600">
-                                                {profitability.employeeCostPct}%
-                                            </td>
-                                            <td className="py-2.5 px-4">
-                                                <input
-                                                    type="text"
-                                                    value={profitability.remarks?.employee ?? 'Salary sheets, PF/ESIC timely deposits (Sec 36(1)(va)) & Form 24Q'}
-                                                    onChange={(e) => handleUpdateProfitabilityRemark('employee', e.target.value)}
-                                                    placeholder="Vouching notes..."
-                                                    className="w-full text-xs text-slate-700 bg-transparent hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 rounded px-2 py-1 transition border border-transparent hover:border-slate-200"
-                                                />
-                                            </td>
-                                        </tr>
-
-                                        {/* Finance Costs */}
-                                        <tr className="hover:bg-slate-50/60 transition">
-                                            <td className="py-2.5 px-4 pl-8 text-slate-800 font-medium">
-                                                (d) Finance Costs
-                                            </td>
-                                            <td className="py-2.5 px-4 text-center font-mono font-bold text-indigo-700">
-                                                23
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right">
-                                                <input
-                                                    type="number"
-                                                    value={profitability.financeCosts === 0 ? '' : profitability.financeCosts}
-                                                    onChange={(e) => handleUpdateProfitabilityItem('financeCosts', e.target.value)}
-                                                    placeholder="0.00"
-                                                    className="w-full text-right font-mono font-semibold text-slate-900 bg-white hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 border border-slate-200 rounded px-2.5 py-1 transition"
-                                                />
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right font-mono text-slate-600">
-                                                {profitability.financeCostPct}%
-                                            </td>
-                                            <td className="py-2.5 px-4">
-                                                <input
-                                                    type="text"
-                                                    value={profitability.remarks?.finance ?? 'Bank term loan interest, CC limit interest & servicing charges'}
-                                                    onChange={(e) => handleUpdateProfitabilityRemark('finance', e.target.value)}
-                                                    placeholder="Vouching notes..."
-                                                    className="w-full text-xs text-slate-700 bg-transparent hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 rounded px-2 py-1 transition border border-transparent hover:border-slate-200"
-                                                />
-                                            </td>
-                                        </tr>
-
-                                        {/* Depreciation and Amortization */}
-                                        <tr className="hover:bg-slate-50/60 transition">
-                                            <td className="py-2.5 px-4 pl-8 text-slate-800 font-medium">
-                                                (e) Depreciation and Amortization Expenses
-                                            </td>
-                                            <td className="py-2.5 px-4 text-center font-mono font-bold text-indigo-700">
-                                                24
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right">
-                                                <input
-                                                    type="number"
-                                                    value={profitability.depreciationAmortization === 0 ? '' : profitability.depreciationAmortization}
-                                                    onChange={(e) => handleUpdateProfitabilityItem('depreciationAmortization', e.target.value)}
-                                                    placeholder="0.00"
-                                                    className="w-full text-right font-mono font-semibold text-slate-900 bg-white hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 border border-slate-200 rounded px-2.5 py-1 transition"
-                                                />
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right font-mono text-slate-600">
-                                                {((profitability.depreciationAmortization / (profitability.revenueFromOperations || 1)) * 100).toFixed(2)}%
-                                            </td>
-                                            <td className="py-2.5 px-4">
-                                                <input
-                                                    type="text"
-                                                    value={profitability.remarks?.depreciation ?? 'Fixed asset register depreciation working (Companies Act vs IT Act)'}
-                                                    onChange={(e) => handleUpdateProfitabilityRemark('depreciation', e.target.value)}
-                                                    placeholder="Vouching notes..."
-                                                    className="w-full text-xs text-slate-700 bg-transparent hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 rounded px-2 py-1 transition border border-transparent hover:border-slate-200"
-                                                />
-                                            </td>
-                                        </tr>
-
-                                        {/* Other Expenses */}
-                                        <tr className="hover:bg-slate-50/60 transition">
-                                            <td className="py-2.5 px-4 pl-8 text-slate-800 font-medium">
-                                                (f) Other Expenses
-                                            </td>
-                                            <td className="py-2.5 px-4 text-center font-mono font-bold text-indigo-700">
-                                                25
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right">
-                                                <input
-                                                    type="number"
-                                                    value={profitability.otherExpenses === 0 ? '' : profitability.otherExpenses}
-                                                    onChange={(e) => handleUpdateProfitabilityItem('otherExpenses', e.target.value)}
-                                                    placeholder="0.00"
-                                                    className="w-full text-right font-mono font-semibold text-slate-900 bg-white hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 border border-slate-200 rounded px-2.5 py-1 transition"
-                                                />
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right font-mono text-slate-600">
-                                                {((profitability.otherExpenses / (profitability.revenueFromOperations || 1)) * 100).toFixed(2)}%
-                                            </td>
-                                            <td className="py-2.5 px-4">
-                                                <input
-                                                    type="text"
-                                                    value={profitability.remarks?.otherExpenses ?? 'Administrative, site overheads & Sec 40A(3) cash check'}
-                                                    onChange={(e) => handleUpdateProfitabilityRemark('otherExpenses', e.target.value)}
-                                                    placeholder="Vouching notes..."
-                                                    className="w-full text-xs text-slate-700 bg-transparent hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 rounded px-2 py-1 transition border border-transparent hover:border-slate-200"
-                                                />
-                                            </td>
-                                        </tr>
-
-                                        {/* Total Expenses */}
-                                        <tr className="bg-slate-50 font-black text-slate-900 border-y border-slate-200">
-                                            <td className="py-3 px-4">
-                                                Total Expenses (a to f)
-                                            </td>
-                                            <td className="py-3 px-4 text-center">—</td>
-                                            <td className="py-3 px-4 text-right font-mono text-sm text-slate-900">
-                                                ₹{profitability.totalExpenses.toLocaleString('en-IN')}
-                                            </td>
-                                            <td className="py-3 px-4 text-right font-mono">
-                                                {((profitability.totalExpenses / (profitability.revenueFromOperations || 1)) * 100).toFixed(2)}%
-                                            </td>
-                                            <td className="py-3 px-4 text-slate-600 font-semibold italic text-[11px]">
-                                                [Auto-Sum] Total operational, finance &amp; depreciation charges
-                                            </td>
-                                        </tr>
-
-                                        {/* V. Profit / (Loss) Before Tax */}
-                                        <tr className={`font-black border-t-2 ${
-                                            profitability.profitBeforeTax >= 0
-                                                ? 'bg-emerald-50/80 text-emerald-950 border-emerald-400'
-                                                : 'bg-rose-50/80 text-rose-950 border-rose-400'
-                                        }`}>
-                                            <td className="py-3.5 px-4 text-sm">
-                                                V. Profit / (Loss) Before Tax (III - Total Expenses)
-                                            </td>
-                                            <td className="py-3.5 px-4 text-center font-mono">
-                                                PBT
-                                            </td>
-                                            <td className="py-3.5 px-4 text-right font-mono text-base">
-                                                ₹{profitability.profitBeforeTax.toLocaleString('en-IN')}
-                                            </td>
-                                            <td className="py-3.5 px-4 text-right font-mono">
-                                                {profitability.pbtMarginPct}%
-                                            </td>
-                                            <td className="py-3.5 px-4 font-bold text-xs">
-                                                Statutory net profit before provision for income tax
-                                            </td>
-                                        </tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-
-                        {/* Schedule III Notes Guidance Dropdown Feature (Hidden by Default) */}
-                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden transition-all">
-                            <button
-                                type="button"
-                                onClick={() => setShowNotesGuidance(prev => !prev)}
-                                className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-slate-50/80 transition cursor-pointer"
-                            >
-                                <div className="flex items-center gap-2.5">
-                                    <div className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600">
-                                        <FileText className="w-4 h-4" />
-                                    </div>
-                                    <div>
-                                        <span className="text-sm font-bold text-slate-900 block">
-                                            Schedule III Part II Notes Guidance for Junior Auditors
-                                        </span>
-                                        <span className="text-[11px] text-slate-500">
-                                            Click to {showNotesGuidance ? 'collapse & hide' : 'expand & view'} reference definitions for Notes 18 to 25
-                                        </span>
-                                    </div>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <span className="text-xs font-semibold text-slate-500">
-                                        {showNotesGuidance ? 'Hide Notes Guidance' : 'Show Notes Guidance (8 Notes)'}
-                                    </span>
-                                    {showNotesGuidance ? (
-                                        <ChevronDown className="w-4 h-4 text-slate-500" />
-                                    ) : (
-                                        <ChevronRight className="w-4 h-4 text-slate-500" />
-                                    )}
-                                </div>
-                            </button>
-
-                            {showNotesGuidance && (
-                                <div className="p-5 pt-2 border-t border-slate-100 animate-in fade-in-50 duration-150">
-                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs text-slate-600">
-                                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                                            <span className="font-bold text-slate-900 block">Note 18: Revenue from Operations</span>
-                                            <span>Sale of products, contract services, project execution receipts minus GST, matched with GSTR-1 &amp; Sales Register.</span>
-                                        </div>
-                                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                                            <span className="font-bold text-slate-900 block">Note 19: Other Income</span>
-                                            <span>Bank FD interest, interest on income tax refund, scrap sales, dividend receipts, verified with Form 26AS/AIS.</span>
-                                        </div>
-                                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                                            <span className="font-bold text-slate-900 block">Note 20: Cost of Material</span>
-                                            <span>Opening stock of raw materials + inward purchases during period - closing stock. Reconciled with GSTR-2B.</span>
-                                        </div>
-                                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                                            <span className="font-bold text-slate-900 block">Note 21: Change in Inventories</span>
-                                            <span>Opening WIP/FG minus closing WIP/FG. Positive means consumption; negative (bracketed) means production accretion.</span>
-                                        </div>
-                                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                                            <span className="font-bold text-slate-900 block">Note 22: Employee Benefits</span>
-                                            <span>Gross salaries, wages, bonus, staff welfare, employer PF &amp; ESIC contribution, verified with timely deposit dates.</span>
-                                        </div>
-                                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                                            <span className="font-bold text-slate-900 block">Note 23: Finance Costs</span>
-                                            <span>Term loan interest, working capital CC interest, processing fees, LC charges, cross-verified with bank loan statements.</span>
-                                        </div>
-                                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                                            <span className="font-bold text-slate-900 block">Note 24: Depreciation</span>
-                                            <span>Depreciation on tangible assets and amortization of intangible assets as per Companies Act 2013 Schedule II useful lives.</span>
-                                        </div>
-                                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                                            <span className="font-bold text-slate-900 block">Note 25: Other Expenses</span>
-                                            <span>Rent, rates, audit fees, site running overheads, insurance, professional charges, check u/s 40A(3) for cash payments &gt; ₹10k.</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* Analytical Financial Ratios & Benchmark Comparison */}
-                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-5">
-                            <h3 className="text-sm font-bold text-slate-900 mb-4 flex items-center gap-2">
-                                <Percent className="w-4 h-4 text-indigo-600" />
-                                <span>Key Financial Ratios &amp; Statutory Analytical Review</span>
-                            </h3>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1">
-                                    <div className="text-xs font-semibold text-slate-500">Operating Margin (EBITDA / Revenue)</div>
-                                    <div className="text-lg font-black font-mono text-indigo-700">{profitability.ebitdaMarginPct}%</div>
-                                    <div className="text-[11px] text-slate-500">Benchmark: 8-12% for infrastructure contracts</div>
-                                </div>
-
-                                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1">
-                                    <div className="text-xs font-semibold text-slate-500">Net PBT Margin (PBT / Revenue)</div>
-                                    <div className="text-lg font-black font-mono text-emerald-700">{profitability.pbtMarginPct}%</div>
-                                    <div className="text-[11px] text-slate-500">Statutory earnings before tax provision</div>
-                                </div>
-
-                                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1">
-                                    <div className="text-xs font-semibold text-slate-500">Material Cost Ratio (Note 20 / Revenue)</div>
-                                    <div className="text-lg font-black font-mono text-blue-700">{profitability.materialConsumptionPct}%</div>
-                                    <div className="text-[11px] text-slate-500">Direct contract consumption intensity</div>
-                                </div>
-
-                                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1">
-                                    <div className="text-xs font-semibold text-slate-500">Employee Cost Ratio (Note 22 / Revenue)</div>
-                                    <div className="text-lg font-black font-mono text-amber-700">{profitability.employeeCostPct}%</div>
-                                    <div className="text-[11px] text-slate-500">Staff, labor wages &amp; statutory welfare</div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+                    <ProfitStep activeClient={activeClient} handleLoadProfitabilityFromFile={handleLoadProfitabilityFromFile} handleResetProfitability={handleResetProfitability} handleUpdateProfitabilityItem={handleUpdateProfitabilityItem} handleUpdateProfitabilityRemark={handleUpdateProfitabilityRemark} loadingProfitability={loadingProfitability} profitability={profitability} profitabilityFilePath={profitabilityFilePath} selectedFy={selectedFy} selectedMonth={selectedMonth} setProfitabilityFilePath={setProfitabilityFilePath} setShowNotesGuidance={setShowNotesGuidance} showNotesGuidance={showNotesGuidance} />
                 )}
 
-                {/* ─── TAB 3: Core Verification Workings (3.1–3.7) ────────────────── */}
+                {/* ─── TAB 3: Core Verification Workings (3.1–3.13) ────────────────── */}
                 {activeTab === 'verification' && (
-                    <div className="space-y-5">
-                        {/* Sub-working Navigation Dropdown Menu */}
-                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-2.5 flex items-center justify-between gap-3 flex-wrap">
-                            <div className="flex items-center gap-3">
-                                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 pl-1 hidden sm:inline">
-                                    Working Paper:
-                                </span>
-                                <div className="relative">
-                                    {(() => {
-                                        let currentIcon = Layers;
-                                        let currentLabel = '3.0 Vouching Scope';
-                                        let currentBadge = 'Checklist';
-                                        let currentColor = 'text-indigo-600';
-                                        let currentBg = 'bg-indigo-50';
-
-                                        if (isGstActive) {
-                                            currentIcon = FileSpreadsheet;
-                                            currentLabel = 'GST Workings';
-                                            currentBadge = 'GSTR-1 & 2B';
-                                            currentColor = 'text-blue-600';
-                                            currentBg = 'bg-blue-50';
-                                        } else {
-                                            const found = verificationSubTabs.find(t => t.id === verificationSubTab) || verificationSubTabs[0];
-                                            currentIcon = found.icon;
-                                            currentLabel = found.label;
-                                            currentBadge = found.badge;
-                                            currentColor = found.color;
-                                            currentBg = found.bg;
-                                        }
-                                        const SubIcon = currentIcon;
-                                        return (
-                                            <>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setIsVerificationSubTabOpen(prev => !prev)}
-                                                    className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 hover:border-indigo-300 text-slate-900 font-bold text-xs shadow-2xs transition cursor-pointer group"
-                                                    title="Select Verification Working"
-                                                >
-                                                    <div className={`p-1 rounded-lg ${currentBg} ${currentColor} shrink-0`}>
-                                                        <SubIcon className="w-3.5 h-3.5" />
-                                                    </div>
-                                                    <span className="font-extrabold">{currentLabel}</span>
-                                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${currentBg} ${currentColor} border border-slate-200/60`}>
-                                                        {currentBadge}
-                                                    </span>
-                                                    <ChevronDown className={`w-3.5 h-3.5 text-slate-500 group-hover:text-slate-600 transition-transform duration-200 ${isVerificationSubTabOpen ? 'rotate-180' : ''}`} />
-                                                </button>
-
-                                                {isVerificationSubTabOpen && (
-                                                    <>
-                                                        <div className="fixed inset-0 z-40" onClick={() => setIsVerificationSubTabOpen(false)} />
-                                                        <div className="absolute left-0 top-full mt-2 w-76 sm:w-80 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 z-50 animate-pop-in ring-1 ring-slate-200">
-                                                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between">
-                                                                <span>Core Verification Workings</span>
-                                                                <span className="text-[9px] font-mono font-normal text-slate-500">7 Modules</span>
-                                                            </div>
-                                                            <div className="py-1 flex flex-col gap-0.5 max-h-[300px] overflow-y-auto">
-                                                                {verificationSubTabs.map(tab => {
-                                                                    const Icon = tab.icon;
-                                                                    const isSelected = tab.id === 'gst' ? isGstActive : verificationSubTab === tab.id;
-                                                                    return (
-                                                                        <button
-                                                                            key={tab.id}
-                                                                            type="button"
-                                                                            onClick={() => {
-                                                                                setVerificationSubTab(tab.id as any);
-                                                                                setIsVerificationSubTabOpen(false);
-                                                                            }}
-                                                                            title={tab.subtitle}
-                                                                            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer text-left ${
-                                                                                isSelected
-                                                                                    ? 'bg-indigo-50 text-indigo-950 font-bold border border-indigo-200/90 shadow-2xs'
-                                                                                    : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
-                                                                            }`}
-                                                                        >
-                                                                            <div className="flex items-center gap-2.5 min-w-0">
-                                                                                <div className={`p-1 rounded-lg ${tab.bg} ${tab.color} shrink-0`}>
-                                                                                    <Icon className="w-3.5 h-3.5" />
-                                                                                </div>
-                                                                                <span className="font-bold text-slate-800 truncate text-xs">{tab.label}</span>
-                                                                            </div>
-                                                                            <span className={`ml-2 px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold shrink-0 ${tab.bg} ${tab.color} border border-slate-200/60`}>
-                                                                                {tab.badge}
-                                                                            </span>
-                                                                        </button>
-                                                                    );
-                                                                })}
-                                                            </div>
-                                                        </div>
-                                                    </>
-                                                )}
-                                            </>
-                                        );
-                                    })()}
-                                </div>
-                            </div>
-
-                            {/* Previous & Next Stepper Controls */}
-                            {(() => {
-                                const STEPPER_STEPS = [
-                                    { id: 'vouching', label: '3.0 Vouching Scope' },
-                                    { id: 'gst', label: 'GST Workings' },
-                                    { id: 'journal', label: '3.3 TDS Working' },
-                                    { id: 'bank', label: '3.4 Bank, Loans & 26AS' },
-                                    { id: 'roc', label: '3.5 ROC Charges' },
-                                    { id: 'cash', label: '3.6 Cash 40A(3) & FA' },
-                                    { id: 'labor', label: '3.7 Labor Compliances' }
-                                ] as const;
-
-                                const currentStepIndex = (() => {
-                                    if (verificationSubTab === 'vouching') return 0;
-                                    if (isGstActive) return 1;
-                                    if (verificationSubTab === 'journal') return 2;
-                                    if (verificationSubTab === 'bank') return 3;
-                                    if (verificationSubTab === 'roc') return 4;
-                                    if (verificationSubTab === 'cash') return 5;
-                                    if (verificationSubTab === 'labor') return 6;
-                                    return 1;
-                                })();
-
-                                const handleStep = (targetIdx: number) => {
-                                    const target = STEPPER_STEPS[targetIdx];
-                                    if (!target) return;
-                                    setVerificationSubTab(target.id as any);
-                                };
-
-                                return (
-                                    <div className="flex items-center gap-1.5 text-xs">
-                                        <button
-                                            type="button"
-                                            disabled={currentStepIndex <= 0}
-                                            onClick={() => handleStep(currentStepIndex - 1)}
-                                            className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold flex items-center gap-1 transition shadow-2xs cursor-pointer"
-                                            title="Previous Working"
-                                        >
-                                            <ChevronLeft className="w-3.5 h-3.5" />
-                                            <span className="hidden sm:inline">Prev</span>
-                                        </button>
-                                        <span className="text-[11px] font-mono text-slate-500 px-1 font-bold">
-                                            {currentStepIndex + 1} / {STEPPER_STEPS.length}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            disabled={currentStepIndex >= STEPPER_STEPS.length - 1}
-                                            onClick={() => handleStep(currentStepIndex + 1)}
-                                            className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold flex items-center gap-1 transition shadow-2xs cursor-pointer"
-                                            title="Next Working"
-                                        >
-                                            <span className="hidden sm:inline">Next</span>
-                                            <ChevronRight className="w-3.5 h-3.5" />
-                                        </button>
-                                    </div>
-                                );
-                            })()}
-                        </div>
-
-                        {/* 3.0 Vouching Scope Checklist View */}
-                        {verificationSubTab === 'vouching' && renderVouchingScopeSection()}
-
-                        {/* ─── 3.1 & 3.2 GST Workings (Merged Container) ────────────────────────── */}
-                        {isGstActive && (
-                            <div className="space-y-4 animate-in fade-in-50 duration-200">
-                                {/* GST Sub-Module Switcher Bar */}
-                                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-2.5 flex items-center justify-between gap-3 flex-wrap">
-                                    <div className="flex items-center gap-2.5">
-                                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 pl-1 hidden sm:inline">
-                                            GST Module:
-                                        </span>
-                                        <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 border border-slate-200/80">
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setGstSubTab('sales');
-                                                    setVerificationSubTab('gst');
-                                                }}
-                                                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
-                                                    activeGstSubTab === 'sales'
-                                                        ? 'bg-white text-blue-900 shadow-2xs border border-blue-200/90 font-extrabold'
-                                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-                                                }`}
-                                            >
-                                                <BarChart3 className="w-3.5 h-3.5 text-blue-600" />
-                                                <span>3.1 Sales (Reco R1)</span>
-                                                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-blue-50 text-blue-700 border border-blue-200 font-bold">
-                                                    GSTR-1
-                                                </span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setGstSubTab('purchase');
-                                                    setVerificationSubTab('gst');
-                                                }}
-                                                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
-                                                    activeGstSubTab === 'purchase'
-                                                        ? 'bg-white text-emerald-900 shadow-2xs border border-emerald-200/90 font-extrabold'
-                                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-                                                }`}
-                                            >
-                                                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-                                                <span>3.2 Purchase (Reco 2B)</span>
-                                                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
-                                                    GSTR-2B
-                                                </span>
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    <div className="text-[11px] text-slate-500 pr-2 hidden md:flex items-center gap-2">
-                                        <span className="inline-block w-2 h-2 rounded-full bg-blue-500" />
-                                        <span>R1 Outward vs Books</span>
-                                        <span className="text-slate-700">•</span>
-                                        <span className="inline-block w-2 h-2 rounded-full bg-emerald-500" />
-                                        <span>2B Inward vs Books (Sec 16(2)(aa))</span>
-                                    </div>
-                                </div>
-
-                                {/* 3.1 Sales Reco View */}
-                                {activeGstSubTab === 'sales' && (() => {
-                            const monthsList = [
-                                'April', 'May', 'June', 'July', 'August', 'September',
-                                'October', 'November', 'December', 'January', 'February', 'March'
-                            ];
-
-                            const isFullFy = salesSelectedPeriod === 'FULL_FY';
-                            const effectiveMonth = salesSelectedPeriod === 'active' ? selectedMonth : salesSelectedPeriod;
-                            const activeMonthIdx = monthsList.findIndex(m => m.toLowerCase() === effectiveMonth.toLowerCase());
-                            const safeMonthIdx = activeMonthIdx >= 0 ? activeMonthIdx : 0;
-                            const activeMonthName = isFullFy ? 'FULL FY TOTAL (APR - MAR)' : monthsList[safeMonthIdx];
-
-                            const booksRow = isFullFy
-                                ? {
-                                    taxable: matrixTotals.books.taxable,
-                                    igst: matrixTotals.books.igst,
-                                    cgst: matrixTotals.books.cgst,
-                                    sgst: matrixTotals.books.sgst,
-                                    nilRated: matrixTotals.books.nilRated,
-                                    export: matrixTotals.books.export,
-                                    totalTax: matrixTotals.books.totalTax
-                                }
-                                : {
-                                    taxable: matrixData[safeMonthIdx]?.books?.taxable || 0,
-                                    igst: matrixData[safeMonthIdx]?.books?.igst || 0,
-                                    cgst: matrixData[safeMonthIdx]?.books?.cgst || 0,
-                                    sgst: matrixData[safeMonthIdx]?.books?.sgst || 0,
-                                    nilRated: matrixData[safeMonthIdx]?.books?.nilRated || 0,
-                                    export: matrixData[safeMonthIdx]?.books?.export || 0,
-                                    totalTax: (matrixData[safeMonthIdx]?.books?.igst || 0) + (matrixData[safeMonthIdx]?.books?.cgst || 0) + (matrixData[safeMonthIdx]?.books?.sgst || 0)
-                                };
-
-                            const gstr1Row = isFullFy
-                                ? {
-                                    taxable: matrixTotals.gstr1.taxable,
-                                    igst: matrixTotals.gstr1.igst,
-                                    cgst: matrixTotals.gstr1.cgst,
-                                    sgst: matrixTotals.gstr1.sgst,
-                                    nilRated: matrixTotals.gstr1.nilRated,
-                                    export: matrixTotals.gstr1.export,
-                                    totalTax: matrixTotals.gstr1.totalTax
-                                }
-                                : {
-                                    taxable: matrixData[safeMonthIdx]?.gstr1?.taxable || 0,
-                                    igst: matrixData[safeMonthIdx]?.gstr1?.igst || 0,
-                                    cgst: matrixData[safeMonthIdx]?.gstr1?.cgst || 0,
-                                    sgst: matrixData[safeMonthIdx]?.gstr1?.sgst || 0,
-                                    nilRated: matrixData[safeMonthIdx]?.gstr1?.nilRated || 0,
-                                    export: matrixData[safeMonthIdx]?.gstr1?.export || 0,
-                                    totalTax: (matrixData[safeMonthIdx]?.gstr1?.igst || 0) + (matrixData[safeMonthIdx]?.gstr1?.cgst || 0) + (matrixData[safeMonthIdx]?.gstr1?.sgst || 0)
-                                };
-
-                            const gstr3bRow = isFullFy
-                                ? {
-                                    taxable: matrixTotals.gstr3b.taxable,
-                                    igst: matrixTotals.gstr3b.igst,
-                                    cgst: matrixTotals.gstr3b.cgst,
-                                    sgst: matrixTotals.gstr3b.sgst,
-                                    nilRated: matrixTotals.gstr3b.nilRated,
-                                    export: matrixTotals.gstr3b.export,
-                                    totalTax: matrixTotals.gstr3b.totalTax
-                                }
-                                : {
-                                    taxable: matrixData[safeMonthIdx]?.gstr3b?.taxable || 0,
-                                    igst: matrixData[safeMonthIdx]?.gstr3b?.igst || 0,
-                                    cgst: matrixData[safeMonthIdx]?.gstr3b?.cgst || 0,
-                                    sgst: matrixData[safeMonthIdx]?.gstr3b?.sgst || 0,
-                                    nilRated: matrixData[safeMonthIdx]?.gstr3b?.nilRated || 0,
-                                    export: matrixData[safeMonthIdx]?.gstr3b?.export || 0,
-                                    totalTax: (matrixData[safeMonthIdx]?.gstr3b?.igst || 0) + (matrixData[safeMonthIdx]?.gstr3b?.cgst || 0) + (matrixData[safeMonthIdx]?.gstr3b?.sgst || 0)
-                                };
-
-                            const diffR1 = {
-                                taxable: booksRow.taxable - gstr1Row.taxable,
-                                igst: booksRow.igst - gstr1Row.igst,
-                                cgst: booksRow.cgst - gstr1Row.cgst,
-                                sgst: booksRow.sgst - gstr1Row.sgst,
-                                nilRated: booksRow.nilRated - gstr1Row.nilRated,
-                                export: booksRow.export - gstr1Row.export,
-                                totalTax: booksRow.totalTax - gstr1Row.totalTax
-                            };
-
-                            const diff3b = {
-                                taxable: booksRow.taxable - gstr3bRow.taxable,
-                                igst: booksRow.igst - gstr3bRow.igst,
-                                cgst: booksRow.cgst - gstr3bRow.cgst,
-                                sgst: booksRow.sgst - gstr3bRow.sgst,
-                                nilRated: booksRow.nilRated - gstr3bRow.nilRated,
-                                export: booksRow.export - gstr3bRow.export,
-                                totalTax: booksRow.totalTax - gstr3bRow.totalTax
-                            };
-
-                            const diffDrc = {
-                                taxable: gstr1Row.taxable - gstr3bRow.taxable,
-                                igst: gstr1Row.igst - gstr3bRow.igst,
-                                cgst: gstr1Row.cgst - gstr3bRow.cgst,
-                                sgst: gstr1Row.sgst - gstr3bRow.sgst,
-                                nilRated: gstr1Row.nilRated - gstr3bRow.nilRated,
-                                export: gstr1Row.export - gstr3bRow.export,
-                                totalTax: gstr1Row.totalTax - gstr3bRow.totalTax
-                            };
-
-                            const renderDiffCell = (diff: number) => {
-                                const isZero = diff === 0;
-                                return (
-                                    <td className="p-3 text-right font-mono text-xs">
-                                        <span className={`px-2.5 py-1 rounded-lg inline-block ${
-                                            isZero
-                                                ? 'text-slate-500 font-normal bg-slate-50'
-                                                : (diff > 0 ? 'text-amber-700 bg-amber-50 font-bold border border-amber-200' : 'text-rose-700 bg-rose-50 font-bold border border-rose-200')
-                                        }`}>
-                                            {isZero ? '₹0' : (diff > 0 ? `+₹${diff.toLocaleString('en-IN')}` : `-₹${Math.abs(diff).toLocaleString('en-IN')}`)}
-                                        </span>
-                                    </td>
-                                );
-                            };
-
-                            return (
-                                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-6">
-                                    {/* Top Header & View Mode Switcher */}
-                                    <div className="flex items-center justify-between flex-wrap gap-3 pb-4 border-b border-slate-100">
-                                        <div>
-                                            <div className="flex items-center gap-2">
-                                                <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block" />
-                                                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                                                    3.1 Sales Register vs GSTR-1 vs GSTR-3B Reconciliation
-                                                </h3>
-                                            </div>
-                                            <p className="text-xs text-slate-500 mt-0.5">
-                                                12-Month Outward Supplies &amp; Tax Liability 3-Way Reconciliation Matrix (April – March). Junior auditors can input values for substantive checking.
-                                            </p>
-                                        </div>
-
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            {verification?.sales?.isDrc01bTriggered && (
-                                                <span className="px-3 py-1 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 font-bold text-xs flex items-center gap-1.5 shadow-2xs">
-                                                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600 animate-pulse" />
-                                                    <span>DRC-01B Notice Risk</span>
-                                                </span>
-                                            )}
-
-                                            {/* View Mode Pills */}
-                                            <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200 text-xs font-semibold">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setSalesMatrixViewMode('all')}
-                                                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                                                        salesMatrixViewMode === 'all'
-                                                            ? 'bg-white text-slate-900 shadow-2xs font-bold'
-                                                            : 'text-slate-600 hover:text-slate-900'
-                                                    }`}
-                                                    title="Show all 5 blocks side by side"
-                                                >
-                                                    All 5 Blocks (Comprehensive)
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setSalesMatrixViewMode('books_r1')}
-                                                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                                                        salesMatrixViewMode === 'books_r1'
-                                                            ? 'bg-white text-blue-900 shadow-2xs font-bold'
-                                                            : 'text-slate-600 hover:text-slate-900'
-                                                    }`}
-                                                    title="Focus on Books vs GSTR-1"
-                                                >
-                                                    Books vs GSTR-1
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setSalesMatrixViewMode('books_3b')}
-                                                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                                                        salesMatrixViewMode === 'books_3b'
-                                                            ? 'bg-white text-purple-900 shadow-2xs font-bold'
-                                                            : 'text-slate-600 hover:text-slate-900'
-                                                    }`}
-                                                    title="Focus on Books vs GSTR-3B"
-                                                >
-                                                    Books vs GSTR-3B
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setSalesMatrixViewMode('drc01b')}
-                                                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                                                        salesMatrixViewMode === 'drc01b'
-                                                            ? 'bg-white text-rose-900 shadow-2xs font-bold'
-                                                            : 'text-slate-600 hover:text-slate-900'
-                                                    }`}
-                                                    title="GSTR-1 vs GSTR-3B DRC-01B Scrutiny"
-                                                >
-                                                    DRC-01B Scrutiny (R1 vs 3B)
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Quick Actions & Seed Bar */}
-                                    <div className="flex items-center justify-between flex-wrap gap-2 text-xs bg-slate-50/80 p-3 rounded-xl border border-slate-200">
-                                        <div className="flex items-center gap-2 text-slate-600">
-                                            <Sparkles className="w-4 h-4 text-indigo-600" />
-                                            <span className="font-semibold text-slate-700">Junior Entry &amp; Automation Tools:</span>
-                                            <span className="text-slate-500">Auto-fill active month ({selectedMonth}) or enter monthly breakdown below.</span>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={handleSeedActiveMonthIntoSalesMatrix}
-                                                className="flex items-center gap-1.5 px-3 py-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg font-semibold transition shadow-2xs cursor-pointer"
-                                                title={`Copy turnover & tax into ${selectedMonth} row`}
-                                            >
-                                                <Plus className="w-3.5 h-3.5 text-indigo-600" />
-                                                <span>Auto-Fill Active Month ({selectedMonth})</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={handleResetSalesMatrix}
-                                                className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-lg font-semibold transition cursor-pointer"
-                                                title="Clear all 12 rows"
-                                            >
-                                                <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
-                                                <span>Reset Matrix</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={handleDownloadExcel}
-                                                className="flex items-center gap-1.5 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition shadow-2xs cursor-pointer"
-                                                title="Export Zero-Merge Multi-Tab Analytical Excel"
-                                            >
-                                                <Download className="w-3.5 h-3.5" />
-                                                <span>Export Sheet</span>
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    {/* Executive Summary Cards */}
-                                    <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
-                                        {/* Card 1: Books */}
-                                        <div className="bg-blue-50/50 border border-blue-200/80 p-3.5 rounded-xl">
-                                            <div className="flex items-center justify-between mb-1">
-                                                <span className="text-blue-700 font-bold uppercase tracking-wider text-[11px]">1. Books (Sales Reg)</span>
-                                                <span className="text-[10px] bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded font-mono">FY TOTAL</span>
-                                            </div>
-                                            <div className="text-base font-bold font-mono text-slate-900">
-                                                ₹{(matrixTotals.books.taxable > 0 ? matrixTotals.books.taxable : (verification?.sales?.booksTurnover ?? 0)).toLocaleString('en-IN')}
-                                            </div>
-                                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                                Tax: ₹{(matrixTotals.books.totalTax > 0 ? matrixTotals.books.totalTax : (verification?.sales?.taxBooks ?? 0)).toLocaleString('en-IN')}
-                                            </div>
-                                        </div>
-
-                                        {/* Card 2: GSTR-1 */}
-                                        <div className="bg-indigo-50/50 border border-indigo-200/80 p-3.5 rounded-xl">
-                                            <div className="flex items-center justify-between mb-1">
-                                                <span className="text-indigo-700 font-bold uppercase tracking-wider text-[11px]">2. GSTR-1 (Outward)</span>
-                                                <span className="text-[10px] bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded font-mono">PORTAL</span>
-                                            </div>
-                                            <div className="text-base font-bold font-mono text-slate-900">
-                                                ₹{(matrixTotals.gstr1.taxable > 0 ? matrixTotals.gstr1.taxable : (verification?.sales?.r1Turnover ?? 0)).toLocaleString('en-IN')}
-                                            </div>
-                                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                                Tax: ₹{(matrixTotals.gstr1.totalTax > 0 ? matrixTotals.gstr1.totalTax : (verification?.sales?.taxR1 ?? 0)).toLocaleString('en-IN')}
-                                            </div>
-                                        </div>
-
-                                        {/* Card 3: Books vs R1 Variance */}
-                                        <div className={`p-3.5 rounded-xl border ${
-                                            Math.abs((matrixTotals.books.taxable > 0 ? matrixTotals.diffR1.taxable : (verification?.sales?.turnoverDifference ?? 0))) === 0
-                                                ? 'bg-emerald-50/50 border-emerald-200/80'
-                                                : 'bg-amber-50/50 border-amber-200/80'
-                                        }`}>
-                                            <div className="flex items-center justify-between mb-1">
-                                                <span className="text-amber-800 font-bold uppercase tracking-wider text-[11px]">3. Books vs R1 Diff</span>
-                                                <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
-                                                    Math.abs((matrixTotals.books.taxable > 0 ? matrixTotals.diffR1.taxable : (verification?.sales?.turnoverDifference ?? 0))) === 0
-                                                        ? 'bg-emerald-100 text-emerald-800'
-                                                        : 'bg-amber-100 text-amber-800 font-bold'
-                                                }`}>
-                                                    {Math.abs((matrixTotals.books.taxable > 0 ? matrixTotals.diffR1.taxable : (verification?.sales?.turnoverDifference ?? 0))) === 0 ? 'MATCHED' : 'VARIANCE'}
-                                                </span>
-                                            </div>
-                                            <div className={`text-base font-bold font-mono ${
-                                                Math.abs((matrixTotals.books.taxable > 0 ? matrixTotals.diffR1.taxable : (verification?.sales?.turnoverDifference ?? 0))) === 0
-                                                    ? 'text-emerald-700'
-                                                    : 'text-amber-700'
-                                            }`}>
-                                                ₹{Math.abs((matrixTotals.books.taxable > 0 ? matrixTotals.diffR1.taxable : (verification?.sales?.turnoverDifference ?? 0))).toLocaleString('en-IN')}
-                                            </div>
-                                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                                Tax Diff: ₹{Math.abs((matrixTotals.books.totalTax > 0 ? matrixTotals.diffR1.totalTax : (Math.abs((verification?.sales?.taxBooks ?? 0) - (verification?.sales?.taxR1 ?? 0))))).toLocaleString('en-IN')}
-                                            </div>
-                                        </div>
-
-                                        {/* Card 4: GSTR-3B */}
-                                        <div className="bg-purple-50/50 border border-purple-200/80 p-3.5 rounded-xl">
-                                            <div className="flex items-center justify-between mb-1">
-                                                <span className="text-purple-700 font-bold uppercase tracking-wider text-[11px]">4. GSTR-3B (Returns)</span>
-                                                <span className="text-[10px] bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded font-mono">PAID</span>
-                                            </div>
-                                            <div className="text-base font-bold font-mono text-slate-900">
-                                                ₹{(matrixTotals.gstr3b.taxable > 0 ? matrixTotals.gstr3b.taxable : (verification?.sales?.gstr3bTurnover ?? 0)).toLocaleString('en-IN')}
-                                            </div>
-                                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                                Tax: ₹{(matrixTotals.gstr3b.totalTax > 0 ? matrixTotals.gstr3b.totalTax : (verification?.sales?.tax3b ?? 0)).toLocaleString('en-IN')}
-                                            </div>
-                                        </div>
-
-                                        {/* Card 5: DRC-01B Exposure */}
-                                        <div className={`p-3.5 rounded-xl border ${
-                                            verification?.sales?.isDrc01bTriggered
-                                                ? 'bg-rose-50 border-rose-200 text-rose-900'
-                                                : 'bg-slate-50 border-slate-200 text-slate-700'
-                                        }`}>
-                                            <div className="flex items-center justify-between mb-1">
-                                                <span className="font-bold uppercase tracking-wider text-[11px]">5. R1 vs 3B (DRC-01B)</span>
-                                                <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
-                                                    verification?.sales?.isDrc01bTriggered
-                                                        ? 'bg-rose-100 text-rose-800 font-bold'
-                                                        : 'bg-slate-200 text-slate-700'
-                                                }`}>
-                                                    {verification?.sales?.isDrc01bTriggered ? 'NOTICE RISK' : 'NORMAL'}
-                                                </span>
-                                            </div>
-                                            <div className="text-base font-bold font-mono">
-                                                ₹{(matrixTotals.gstr1.totalTax > 0 ? Math.abs(matrixTotals.diffDrc.totalTax) : (verification?.sales?.taxDifference ?? 0)).toLocaleString('en-IN')}
-                                            </div>
-                                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                                Diff Threshold: ₹25,000 / 20%
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* DRC-01B Notice Warning Banner */}
-                                    {verification?.sales?.drc01bReason && (
-                                        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2.5 shadow-2xs">
-                                            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                                            <div>
-                                                <span className="font-bold block mb-0.5">Statutory Scrutiny Alert — Rule 88C / Form DRC-01B Notice Risk</span>
-                                                <span>{verification.sales.drc01bReason}</span>
-                                                <span className="block mt-1 text-[11px] text-rose-700">
-                                                    Recommendation: Auditor must report this variance to management. Taxpayer has 7 days from notice to either pay the differential tax via Form DRC-03 or file an official reply on the GST portal explaining genuine credit notes/timing differences.
-                                                </span>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {/* ─── Sales Excel Working Paper Attachment (Audit Evidence) ─── */}
-                                    <input
-                                        ref={salesFileInputRef}
-                                        type="file"
-                                        accept=".xlsx,.xls,.csv"
-                                        onChange={handleSalesFileUpload}
-                                        className="hidden"
-                                    />
-                                    {verification?.sales?.excelAttachment ? (
-                                        <div className="bg-emerald-50/70 border border-emerald-200/90 rounded-xl p-3.5 flex items-center justify-between flex-wrap gap-3 shadow-2xs">
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-9 h-9 rounded-xl bg-emerald-100 border border-emerald-200 flex items-center justify-center shrink-0">
-                                                    <FileSpreadsheet className="w-5 h-5 text-emerald-700" />
-                                                </div>
-                                                <div>
-                                                    <div className="flex items-center gap-2 flex-wrap">
-                                                        <span className="text-xs font-bold text-slate-900 font-mono">
-                                                            {verification.sales.excelAttachment.fileName}
-                                                        </span>
-                                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white uppercase tracking-wider">
-                                                            Sales Working Paper Attached
-                                                        </span>
-                                                    </div>
-                                                    <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
-                                                        {verification.sales.excelAttachment.fileSize && (
-                                                            <span>{(verification.sales.excelAttachment.fileSize / 1024).toFixed(1)} KB</span>
-                                                        )}
-                                                        {verification.sales.excelAttachment.uploadedAt && (
-                                                            <span>· Attached on {verification.sales.excelAttachment.uploadedAt}</span>
-                                                        )}
-                                                        {verification.sales.excelAttachment.uploadedBy && (
-                                                            <span>by {verification.sales.excelAttachment.uploadedBy}</span>
-                                                        )}
-                                                        {verification.sales.excelAttachment.filePath && (
-                                                            <span className="font-mono text-slate-600">({verification.sales.excelAttachment.filePath})</span>
-                                                        )}
-                                                    </div>
-                                                    {verification.sales.excelAttachment.sheetNames && verification.sales.excelAttachment.sheetNames.length > 0 && (
-                                                        <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                                                            <span className="text-[10px] font-semibold text-slate-500">Sheets ({verification.sales.excelAttachment.sheetNames.length}):</span>
-                                                            {verification.sales.excelAttachment.sheetNames.map((sName, sIdx) => (
-                                                                <span key={sIdx} className="px-1.5 py-0.5 bg-white border border-emerald-200 rounded text-[10px] font-mono text-emerald-800">
-                                                                    {sName}
-                                                                </span>
-                                                            ))}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            </div>
-
-                                            <div className="flex items-center gap-2">
-                                                {verification.sales.excelAttachment.fileData && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={handleDownloadSalesAttachment}
-                                                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-                                                        title="Download attached Excel file"
-                                                    >
-                                                        <Download className="w-3.5 h-3.5" />
-                                                        <span>Download Excel</span>
-                                                    </button>
-                                                )}
-                                                <button
-                                                    type="button"
-                                                    onClick={() => salesFileInputRef.current?.click()}
-                                                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer border border-slate-200 shadow-2xs"
-                                                    title="Replace attached file"
-                                                >
-                                                    <UploadCloud className="w-3.5 h-3.5 text-slate-500" />
-                                                    <span>Replace</span>
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={handleRemoveSalesAttachment}
-                                                    className="p-1.5 rounded-lg bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 transition cursor-pointer border border-slate-200"
-                                                    title="Remove attachment"
-                                                >
-                                                    <Trash2 className="w-3.5 h-3.5" />
-                                                </button>
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <div className="bg-slate-50/80 border border-dashed border-slate-300 rounded-xl p-3 flex items-center justify-between flex-wrap gap-2">
-                                            <div className="flex items-center gap-2.5">
-                                                <div className="w-8 h-8 rounded-lg bg-slate-200/80 flex items-center justify-center shrink-0">
-                                                    <Paperclip className="w-4 h-4 text-slate-600" />
-                                                </div>
-                                                <div>
-                                                    <span className="text-xs font-bold text-slate-800 block">
-                                                        Attach Sales GST Working Excel (Audit Evidence)
-                                                    </span>
-                                                    <span className="text-[11px] text-slate-500">
-                                                        Upload client Sales Register, detailed working sheet, or GSTR-1 excel file (.xlsx, .xls, .csv)
-                                                    </span>
-                                                </div>
-                                            </div>
-
-                                            <div className="flex items-center gap-2 flex-wrap">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => salesFileInputRef.current?.click()}
-                                                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-                                                >
-                                                    <UploadCloud className="w-3.5 h-3.5" />
-                                                    <span>Choose Excel File</span>
-                                                </button>
-
-                                                <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1">
-                                                    <input
-                                                        type="text"
-                                                        value={salesLocalPathInput}
-                                                        onChange={(e) => setSalesLocalPathInput(e.target.value)}
-                                                        placeholder="e.g. E:\Sales_Working.xlsx"
-                                                        className="text-xs font-mono text-slate-700 bg-transparent border-0 focus:outline-none w-36 sm:w-44"
-                                                    />
-                                                    <button
-                                                        type="button"
-                                                        onClick={handleLinkSalesLocalPath}
-                                                        className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[10px] transition cursor-pointer"
-                                                    >
-                                                        Link Path
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {/* ─── Period Selector Bar ─── */}
-                                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex items-center justify-between flex-wrap gap-2">
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5 mr-1">
-                                                <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-                                                <span>Period View:</span>
-                                            </span>
-                                            <button
-                                                type="button"
-                                                onClick={() => setSalesSelectedPeriod('active')}
-                                                className={`px-3 py-1 rounded-lg text-xs transition cursor-pointer font-bold flex items-center gap-1.5 ${
-                                                    salesSelectedPeriod === 'active' || salesSelectedPeriod === selectedMonth
-                                                        ? 'bg-indigo-600 text-white shadow-2xs'
-                                                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                                                }`}
-                                            >
-                                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                                                <span>Active Audit Month ({selectedMonth})</span>
-                                            </button>
-
-                                            <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg p-0.5">
-                                                {monthsList.map((m) => (
-                                                    <button
-                                                        key={m}
-                                                        type="button"
-                                                        onClick={() => setSalesSelectedPeriod(m)}
-                                                        className={`px-2 py-0.5 rounded text-[11px] font-semibold transition cursor-pointer ${
-                                                            (salesSelectedPeriod === m) || (salesSelectedPeriod === 'active' && m === selectedMonth)
-                                                                ? 'bg-indigo-100 text-indigo-900 font-bold'
-                                                                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                                                        }`}
-                                                        title={m}
-                                                    >
-                                                        {m.slice(0, 3)}
-                                                    </button>
-                                                ))}
-                                            </div>
-
-                                            <button
-                                                type="button"
-                                                onClick={() => setSalesSelectedPeriod('FULL_FY')}
-                                                className={`px-3 py-1 rounded-lg text-xs transition cursor-pointer font-bold ${
-                                                    salesSelectedPeriod === 'FULL_FY'
-                                                        ? 'bg-slate-50 text-amber-400 shadow-2xs'
-                                                        : 'bg-white text-slate-800 border border-slate-200 hover:bg-slate-100'
-                                                }`}
-                                            >
-                                                FULL FY TOTAL (APR - MAR)
-                                            </button>
-                                        </div>
-
-                                        {isFullFy ? (
-                                            <span className="text-[11px] text-amber-700 font-semibold bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
-                                                Viewing 12-Month Cumulative FY Totals (Select any month to edit values)
-                                            </span>
-                                        ) : (
-                                            <span className="text-[11px] text-slate-500">
-                                                Editing <span className="font-semibold text-slate-800">{activeMonthName}</span> outward figures
-                                            </span>
-                                        )}
-                                    </div>
-
-                                    {/* ─── Compact 3-Way Outward Supplies Table (Columns: Taxable, IGST, CGST, SGST, Total) ─── */}
-                                    <div className="overflow-x-auto border border-slate-200 rounded-2xl shadow-2xs bg-white">
-                                        <table className="w-full text-left border-collapse text-xs">
-                                            <thead>
-                                                <tr className="bg-slate-100 text-slate-800 font-bold uppercase tracking-wider text-[11px] border-b border-slate-300 divide-x divide-slate-200">
-                                                    <th className="p-3 text-left min-w-[240px]">
-                                                        Source / Return ({isFullFy ? 'Full FY Total' : activeMonthName})
-                                                    </th>
-                                                    <th className="p-3 text-right min-w-[125px]">Taxable</th>
-                                                    <th className="p-3 text-right min-w-[115px]">IGST</th>
-                                                    <th className="p-3 text-right min-w-[115px]">CGST</th>
-                                                    <th className="p-3 text-right min-w-[115px]">SGST</th>
-                                                    <th className="p-3 text-right min-w-[125px] bg-slate-200/80 text-slate-900 font-black">
-                                                        Total
-                                                    </th>
-                                                </tr>
-                                            </thead>
-                                            <tbody className="divide-y divide-slate-200">
-                                                {/* Row 1: As Per Books (Sales Register) */}
-                                                <tr className="hover:bg-blue-50/20 transition divide-x divide-slate-100">
-                                                    <td className="p-3 font-bold text-blue-950 bg-blue-50/30">
-                                                        <div className="flex items-center gap-2">
-                                                            <span className="w-2.5 h-2.5 rounded-full bg-blue-600 shrink-0" />
-                                                            <span className="font-bold">1. As Per Books (Sales Register)</span>
-                                                        </div>
-                                                    </td>
-                                                    {isFullFy ? (
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-800">₹{booksRow.taxable.toLocaleString('en-IN')}</td>
-                                                    ) : (
-                                                        <td className="p-2 text-right">
-                                                            <input
-                                                                type="number"
-                                                                value={booksRow.taxable === 0 ? '' : booksRow.taxable}
-                                                                placeholder="0"
-                                                                onChange={(e) => handleUpdateSalesMatrixCell(safeMonthIdx, 'books', 'taxable', e.target.value)}
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                className="w-full max-w-[125px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-50"
-                                                            />
-                                                        </td>
-                                                    )}
-                                                    {isFullFy ? (
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-800">₹{booksRow.igst.toLocaleString('en-IN')}</td>
-                                                    ) : (
-                                                        <td className="p-2 text-right">
-                                                            <input
-                                                                type="number"
-                                                                value={booksRow.igst === 0 ? '' : booksRow.igst}
-                                                                placeholder="0"
-                                                                onChange={(e) => handleUpdateSalesMatrixCell(safeMonthIdx, 'books', 'igst', e.target.value)}
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-50"
-                                                            />
-                                                        </td>
-                                                    )}
-                                                    {isFullFy ? (
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-800">₹{booksRow.cgst.toLocaleString('en-IN')}</td>
-                                                    ) : (
-                                                        <td className="p-2 text-right">
-                                                            <input
-                                                                type="number"
-                                                                value={booksRow.cgst === 0 ? '' : booksRow.cgst}
-                                                                placeholder="0"
-                                                                onChange={(e) => handleUpdateSalesMatrixCell(safeMonthIdx, 'books', 'cgst', e.target.value)}
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-50"
-                                                            />
-                                                        </td>
-                                                    )}
-                                                    {isFullFy ? (
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-800">₹{booksRow.sgst.toLocaleString('en-IN')}</td>
-                                                    ) : (
-                                                        <td className="p-2 text-right">
-                                                            <input
-                                                                type="number"
-                                                                value={booksRow.sgst === 0 ? '' : booksRow.sgst}
-                                                                placeholder="0"
-                                                                onChange={(e) => handleUpdateSalesMatrixCell(safeMonthIdx, 'books', 'sgst', e.target.value)}
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-50"
-                                                            />
-                                                        </td>
-                                                    )}
-                                                    <td className="p-3 text-right font-mono font-bold text-slate-900 bg-blue-50/40">
-                                                        ₹{booksRow.totalTax.toLocaleString('en-IN')}
-                                                    </td>
-                                                </tr>
-
-                                                {/* Row 2: As Per GSTR-1 (Portal Outward Supplies) */}
-                                                <tr className="hover:bg-indigo-50/20 transition divide-x divide-slate-100">
-                                                    <td className="p-3 font-bold text-indigo-950 bg-indigo-50/30">
-                                                        <div className="flex items-center gap-2">
-                                                            <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 shrink-0" />
-                                                            <span className="font-bold">2. As Per GSTR-1 (Portal Outward Supplies)</span>
-                                                        </div>
-                                                    </td>
-                                                    {isFullFy ? (
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr1Row.taxable.toLocaleString('en-IN')}</td>
-                                                    ) : (
-                                                        <td className="p-2 text-right">
-                                                            <input
-                                                                type="number"
-                                                                value={gstr1Row.taxable === 0 ? '' : gstr1Row.taxable}
-                                                                placeholder="0"
-                                                                onChange={(e) => handleUpdateSalesMatrixCell(safeMonthIdx, 'gstr1', 'taxable', e.target.value)}
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                className="w-full max-w-[125px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
-                                                            />
-                                                        </td>
-                                                    )}
-                                                    {isFullFy ? (
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr1Row.igst.toLocaleString('en-IN')}</td>
-                                                    ) : (
-                                                        <td className="p-2 text-right">
-                                                            <input
-                                                                type="number"
-                                                                value={gstr1Row.igst === 0 ? '' : gstr1Row.igst}
-                                                                placeholder="0"
-                                                                onChange={(e) => handleUpdateSalesMatrixCell(safeMonthIdx, 'gstr1', 'igst', e.target.value)}
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
-                                                            />
-                                                        </td>
-                                                    )}
-                                                    {isFullFy ? (
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr1Row.cgst.toLocaleString('en-IN')}</td>
-                                                    ) : (
-                                                        <td className="p-2 text-right">
-                                                            <input
-                                                                type="number"
-                                                                value={gstr1Row.cgst === 0 ? '' : gstr1Row.cgst}
-                                                                placeholder="0"
-                                                                onChange={(e) => handleUpdateSalesMatrixCell(safeMonthIdx, 'gstr1', 'cgst', e.target.value)}
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
-                                                            />
-                                                        </td>
-                                                    )}
-                                                    {isFullFy ? (
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr1Row.sgst.toLocaleString('en-IN')}</td>
-                                                    ) : (
-                                                        <td className="p-2 text-right">
-                                                            <input
-                                                                type="number"
-                                                                value={gstr1Row.sgst === 0 ? '' : gstr1Row.sgst}
-                                                                placeholder="0"
-                                                                onChange={(e) => handleUpdateSalesMatrixCell(safeMonthIdx, 'gstr1', 'sgst', e.target.value)}
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
-                                                            />
-                                                        </td>
-                                                    )}
-                                                    <td className="p-3 text-right font-mono font-bold text-slate-900 bg-indigo-50/40">
-                                                        ₹{gstr1Row.totalTax.toLocaleString('en-IN')}
-                                                    </td>
-                                                </tr>
-
-                                                {/* Row 3: As Per GSTR-3B (Summary Return Filed) */}
-                                                <tr className="hover:bg-purple-50/20 transition divide-x divide-slate-100">
-                                                    <td className="p-3 font-bold text-purple-950 bg-purple-50/30">
-                                                        <div className="flex items-center gap-2">
-                                                            <span className="w-2.5 h-2.5 rounded-full bg-purple-600 shrink-0" />
-                                                            <span className="font-bold">4. As Per GSTR-3B (Summary Return Filed)</span>
-                                                        </div>
-                                                    </td>
-                                                    {isFullFy ? (
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr3bRow.taxable.toLocaleString('en-IN')}</td>
-                                                    ) : (
-                                                        <td className="p-2 text-right">
-                                                            <input
-                                                                type="number"
-                                                                value={gstr3bRow.taxable === 0 ? '' : gstr3bRow.taxable}
-                                                                placeholder="0"
-                                                                onChange={(e) => handleUpdateSalesMatrixCell(safeMonthIdx, 'gstr3b', 'taxable', e.target.value)}
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                className="w-full max-w-[125px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 disabled:bg-slate-50"
-                                                            />
-                                                        </td>
-                                                    )}
-                                                    {isFullFy ? (
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr3bRow.igst.toLocaleString('en-IN')}</td>
-                                                    ) : (
-                                                        <td className="p-2 text-right">
-                                                            <input
-                                                                type="number"
-                                                                value={gstr3bRow.igst === 0 ? '' : gstr3bRow.igst}
-                                                                placeholder="0"
-                                                                onChange={(e) => handleUpdateSalesMatrixCell(safeMonthIdx, 'gstr3b', 'igst', e.target.value)}
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 disabled:bg-slate-50"
-                                                            />
-                                                        </td>
-                                                    )}
-                                                    {isFullFy ? (
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr3bRow.cgst.toLocaleString('en-IN')}</td>
-                                                    ) : (
-                                                        <td className="p-2 text-right">
-                                                            <input
-                                                                type="number"
-                                                                value={gstr3bRow.cgst === 0 ? '' : gstr3bRow.cgst}
-                                                                placeholder="0"
-                                                                onChange={(e) => handleUpdateSalesMatrixCell(safeMonthIdx, 'gstr3b', 'cgst', e.target.value)}
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 disabled:bg-slate-50"
-                                                            />
-                                                        </td>
-                                                    )}
-                                                    {isFullFy ? (
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr3bRow.sgst.toLocaleString('en-IN')}</td>
-                                                    ) : (
-                                                        <td className="p-2 text-right">
-                                                            <input
-                                                                type="number"
-                                                                value={gstr3bRow.sgst === 0 ? '' : gstr3bRow.sgst}
-                                                                placeholder="0"
-                                                                onChange={(e) => handleUpdateSalesMatrixCell(safeMonthIdx, 'gstr3b', 'sgst', e.target.value)}
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 disabled:bg-slate-50"
-                                                            />
-                                                        </td>
-                                                    )}
-                                                    <td className="p-3 text-right font-mono font-bold text-slate-900 bg-purple-50/40">
-                                                        ₹{gstr3bRow.totalTax.toLocaleString('en-IN')}
-                                                    </td>
-                                                </tr>
-
-                                                {/* Row 4: Diff Books vs GSTR-1 */}
-                                                <tr className="bg-amber-50/20 hover:bg-amber-50/40 transition font-bold divide-x divide-slate-100 border-t-2 border-slate-200">
-                                                    <td className="p-3 text-amber-950 bg-amber-50/40">
-                                                        <div className="flex items-center gap-2">
-                                                            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
-                                                            <span className="font-bold">3. Comparison: Books vs GSTR-1 (Books - R1)</span>
-                                                        </div>
-                                                    </td>
-                                                    {renderDiffCell(diffR1.taxable)}
-                                                    {renderDiffCell(diffR1.igst)}
-                                                    {renderDiffCell(diffR1.cgst)}
-                                                    {renderDiffCell(diffR1.sgst)}
-                                                    {renderDiffCell(diffR1.totalTax)}
-                                                </tr>
-
-                                                {/* Row 5: Diff Books vs GSTR-3B */}
-                                                <tr className="bg-rose-50/20 hover:bg-rose-50/40 transition font-bold divide-x divide-slate-100">
-                                                    <td className="p-3 text-rose-950 bg-rose-50/40">
-                                                        <div className="flex items-center gap-2">
-                                                            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0" />
-                                                            <span className="font-bold">5. Comparison: Books vs GSTR-3B (Books - 3B)</span>
-                                                        </div>
-                                                    </td>
-                                                    {renderDiffCell(diff3b.taxable)}
-                                                    {renderDiffCell(diff3b.igst)}
-                                                    {renderDiffCell(diff3b.cgst)}
-                                                    {renderDiffCell(diff3b.sgst)}
-                                                    {renderDiffCell(diff3b.totalTax)}
-                                                </tr>
-
-                                                {/* Row 6: DRC-01B Diff GSTR-1 vs GSTR-3B */}
-                                                <tr className="bg-red-50/30 hover:bg-red-50/50 transition font-bold divide-x divide-slate-100 border-b">
-                                                    <td className="p-3 text-red-950 bg-red-50/50">
-                                                        <div className="flex items-center gap-2">
-                                                            <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                                                            <span className="font-bold">DRC-01B Difference: GSTR-1 vs GSTR-3B (R1 - 3B)</span>
-                                                        </div>
-                                                    </td>
-                                                    {renderDiffCell(diffDrc.taxable)}
-                                                    {renderDiffCell(diffDrc.igst)}
-                                                    {renderDiffCell(diffDrc.cgst)}
-                                                    {renderDiffCell(diffDrc.sgst)}
-                                                    {renderDiffCell(diffDrc.totalTax)}
-                                                </tr>
-                                            </tbody>
-                                        </table>
-                                        {/* Reconciliation Metadata & Field Markers: Taxable | CGST | SGST | IGST | Nil/Exempt | Export | Diff Taxable | Diff CGST | Diff SGST | Diff IGST | Diff Nil | Diff Export */}
-                                    </div>
-
-                                    {/* Statutory Thresholds & Auditor Remarks */}
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-3">
-                                            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                                                <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                                                <span>Statutory Threshold Scrutiny</span>
-                                            </h4>
-                                            <div className="flex items-center justify-between text-xs py-1.5 border-b border-slate-200">
-                                                <div>
-                                                    <span className="font-semibold text-slate-800 block">E-Invoicing Applicability u/Rule 48(4)</span>
-                                                    <span className="text-[11px] text-slate-500">Mandatory IRN if aggregate turnover exceeds ₹5 Crore in any preceding FY</span>
-                                                </div>
-                                                <span className={`px-2.5 py-1 rounded-lg font-bold text-xs ${
-                                                    verification?.sales?.eInvoicingApplicable
-                                                        ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                                                        : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                                }`}>
-                                                    {verification?.sales?.eInvoicingApplicable ? 'APPLICABLE (> ₹5 Cr)' : 'EXEMPT (< ₹5 Cr)'}
-                                                </span>
-                                            </div>
-                                            <div className="flex items-center justify-between text-xs py-1.5">
-                                                <div>
-                                                    <span className="font-semibold text-slate-800 block">Tax Audit u/s 44AB Applicability</span>
-                                                    <span className="text-[11px] text-slate-500">Mandatory Form 3CD/3CA if turnover exceeds ₹10 Crore (&gt;95% digital transactions)</span>
-                                                </div>
-                                                <span className={`px-2.5 py-1 rounded-lg font-bold text-xs ${
-                                                    verification?.sales?.taxAuditApplicable
-                                                        ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                                                        : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                                }`}>
-                                                    {verification?.sales?.taxAuditApplicable ? 'APPLICABLE (> ₹10 Cr)' : 'BELOW THRESHOLD'}
-                                                </span>
-                                            </div>
-                                        </div>
-
-                                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-2">
-                                            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                                                <FileText className="w-4 h-4 text-blue-600" />
-                                                <span>Junior / Senior Auditor Reconciliation Remarks</span>
-                                            </h4>
-                                            <textarea
-                                                rows={3}
-                                                value={verification?.sales?.remarks || ''}
-                                                onChange={(e) => handleUpdateSalesRemarks(e.target.value)}
-                                                disabled={!isJuniorAllowedToEdit}
-                                                placeholder="Record notes on observed differences, timing discrepancies in credit/debit notes, unfiled amendments, or management explanation..."
-                                                className="w-full p-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-slate-100 disabled:text-slate-500"
-                                            />
-                                            <span className="text-[11px] text-slate-500 block">
-                                                Auto-saved with working sheet. Included in final Zero-Merge Excel audit package.
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-                            );
-                        })()}
-
-                        {/* 3.2 Purchase Reco View */}
-                        {activeGstSubTab === 'purchase' && (() => {
-                            const monthsList = [
-                                'April', 'May', 'June', 'July', 'August', 'September',
-                                'October', 'November', 'December', 'January', 'February', 'March'
-                            ];
-
-                            const isFullFy = purchaseSelectedPeriod === 'FULL_FY';
-                            const effectiveMonth = purchaseSelectedPeriod === 'active' ? selectedMonth : purchaseSelectedPeriod;
-                            const activeMonthIdx = monthsList.findIndex(m => m.toLowerCase() === effectiveMonth.toLowerCase());
-                            const safeMonthIdx = activeMonthIdx >= 0 ? activeMonthIdx : 0;
-                            const activeMonthName = isFullFy ? 'FULL FY TOTAL (APR - MAR)' : monthsList[safeMonthIdx];
-
-                            const booksRow = isFullFy
-                                ? {
-                                    cgst: purchaseMatrixTotals.books.cgst,
-                                    sgst: purchaseMatrixTotals.books.sgst,
-                                    igst: purchaseMatrixTotals.books.igst,
-                                    cess: purchaseMatrixTotals.books.cess,
-                                    nilRated: purchaseMatrixTotals.books.nilRated,
-                                    totalTax: purchaseMatrixTotals.books.totalTax
-                                }
-                                : {
-                                    cgst: purchaseMatrixData[safeMonthIdx]?.books?.cgst || 0,
-                                    sgst: purchaseMatrixData[safeMonthIdx]?.books?.sgst || 0,
-                                    igst: purchaseMatrixData[safeMonthIdx]?.books?.igst || 0,
-                                    cess: purchaseMatrixData[safeMonthIdx]?.books?.cess || 0,
-                                    nilRated: purchaseMatrixData[safeMonthIdx]?.books?.nilRated || 0,
-                                    totalTax: (purchaseMatrixData[safeMonthIdx]?.books?.cgst || 0) +
-                                              (purchaseMatrixData[safeMonthIdx]?.books?.sgst || 0) +
-                                              (purchaseMatrixData[safeMonthIdx]?.books?.igst || 0) +
-                                              (purchaseMatrixData[safeMonthIdx]?.books?.cess || 0)
-                                };
-
-                            const gstr2bRow = isFullFy
-                                ? {
-                                    cgst: purchaseMatrixTotals.gstr2b.cgst,
-                                    sgst: purchaseMatrixTotals.gstr2b.sgst,
-                                    igst: purchaseMatrixTotals.gstr2b.igst,
-                                    cess: purchaseMatrixTotals.gstr2b.cess,
-                                    nilRated: purchaseMatrixTotals.gstr2b.nilRated,
-                                    totalTax: purchaseMatrixTotals.gstr2b.totalTax
-                                }
-                                : {
-                                    cgst: purchaseMatrixData[safeMonthIdx]?.gstr2b?.cgst || 0,
-                                    sgst: purchaseMatrixData[safeMonthIdx]?.gstr2b?.sgst || 0,
-                                    igst: purchaseMatrixData[safeMonthIdx]?.gstr2b?.igst || 0,
-                                    cess: purchaseMatrixData[safeMonthIdx]?.gstr2b?.cess || 0,
-                                    nilRated: purchaseMatrixData[safeMonthIdx]?.gstr2b?.nilRated || 0,
-                                    totalTax: (purchaseMatrixData[safeMonthIdx]?.gstr2b?.cgst || 0) +
-                                              (purchaseMatrixData[safeMonthIdx]?.gstr2b?.sgst || 0) +
-                                              (purchaseMatrixData[safeMonthIdx]?.gstr2b?.igst || 0) +
-                                              (purchaseMatrixData[safeMonthIdx]?.gstr2b?.cess || 0)
-                                };
-
-                            const gstr3bRow = isFullFy
-                                ? {
-                                    cgst: purchaseMatrixTotals.gstr3b.cgst,
-                                    sgst: purchaseMatrixTotals.gstr3b.sgst,
-                                    igst: purchaseMatrixTotals.gstr3b.igst,
-                                    cess: purchaseMatrixTotals.gstr3b.cess,
-                                    nilRated: purchaseMatrixTotals.gstr3b.nilRated,
-                                    totalTax: purchaseMatrixTotals.gstr3b.totalTax
-                                }
-                                : {
-                                    cgst: purchaseMatrixData[safeMonthIdx]?.gstr3b?.cgst || 0,
-                                    sgst: purchaseMatrixData[safeMonthIdx]?.gstr3b?.sgst || 0,
-                                    igst: purchaseMatrixData[safeMonthIdx]?.gstr3b?.igst || 0,
-                                    cess: purchaseMatrixData[safeMonthIdx]?.gstr3b?.cess || 0,
-                                    nilRated: purchaseMatrixData[safeMonthIdx]?.gstr3b?.nilRated || 0,
-                                    totalTax: (purchaseMatrixData[safeMonthIdx]?.gstr3b?.cgst || 0) +
-                                              (purchaseMatrixData[safeMonthIdx]?.gstr3b?.sgst || 0) +
-                                              (purchaseMatrixData[safeMonthIdx]?.gstr3b?.igst || 0) +
-                                              (purchaseMatrixData[safeMonthIdx]?.gstr3b?.cess || 0)
-                                };
-
-                            const diff2b = {
-                                cgst: booksRow.cgst - gstr2bRow.cgst,
-                                sgst: booksRow.sgst - gstr2bRow.sgst,
-                                igst: booksRow.igst - gstr2bRow.igst,
-                                cess: booksRow.cess - gstr2bRow.cess,
-                                nilRated: booksRow.nilRated - gstr2bRow.nilRated,
-                                totalTax: booksRow.totalTax - gstr2bRow.totalTax
-                            };
-
-                            const diff3b = {
-                                cgst: booksRow.cgst - gstr3bRow.cgst,
-                                sgst: booksRow.sgst - gstr3bRow.sgst,
-                                igst: booksRow.igst - gstr3bRow.igst,
-                                cess: booksRow.cess - gstr3bRow.cess,
-                                nilRated: booksRow.nilRated - gstr3bRow.nilRated,
-                                totalTax: booksRow.totalTax - gstr3bRow.totalTax
-                            };
-
-                            const diffDrc = {
-                                cgst: gstr3bRow.cgst - gstr2bRow.cgst,
-                                sgst: gstr3bRow.sgst - gstr2bRow.sgst,
-                                igst: gstr3bRow.igst - gstr2bRow.igst,
-                                cess: gstr3bRow.cess - gstr2bRow.cess,
-                                nilRated: gstr3bRow.nilRated - gstr2bRow.nilRated,
-                                totalTax: gstr3bRow.totalTax - gstr2bRow.totalTax
-                            };
-
-                            const renderDiffCell = (diff: number) => {
-                                const isZero = diff === 0;
-                                return (
-                                    <td className="p-3 text-right font-mono text-xs">
-                                        <span className={`px-2.5 py-1 rounded-lg inline-block ${
-                                            isZero
-                                                ? 'text-slate-500 font-normal bg-slate-50'
-                                                : (diff > 0 ? 'text-amber-700 bg-amber-50 font-bold border border-amber-200' : 'text-rose-700 bg-rose-50 font-bold border border-rose-200')
-                                        }`}>
-                                            {isZero ? '₹0' : (diff > 0 ? `+₹${diff.toLocaleString('en-IN')}` : `-₹${Math.abs(diff).toLocaleString('en-IN')}`)}
-                                        </span>
-                                    </td>
-                                );
-                            };
-
-                            return (
-                                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-6">
-                                    {/* Top Header & View Mode Switcher */}
-                                    <div className="flex items-center justify-between flex-wrap gap-3 pb-4 border-b border-slate-100">
-                                        <div>
-                                            <div className="flex items-center gap-2">
-                                                <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block" />
-                                                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                                                    3.2 Purchase Register vs GSTR-2B Inward ITC Reconciliation
-                                                </h3>
-                                            </div>
-                                            <p className="text-xs text-slate-500 mt-0.5">
-                                                12-Month Inward Supplies &amp; Tax Credit (ITC) 3-Way Reconciliation Matrix (April – March). Pure tax credit audit without taxable value column.
-                                            </p>
-                                        </div>
-
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            {verification?.purchase?.isDrc01cTriggered && (
-                                                <span className="px-3 py-1 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 font-bold text-xs flex items-center gap-1.5 shadow-2xs">
-                                                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600 animate-pulse" />
-                                                    <span>Rule 88D / DRC-01C Risk</span>
-                                                </span>
-                                            )}
-
-                                            {/* View Mode Pills */}
-                                            <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200 text-xs font-semibold">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setPurchaseMatrixViewMode('all')}
-                                                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                                                        purchaseMatrixViewMode === 'all'
-                                                            ? 'bg-white text-slate-900 shadow-2xs font-bold'
-                                                            : 'text-slate-600 hover:text-slate-900'
-                                                    }`}
-                                                    title="Show all 5 blocks side by side"
-                                                >
-                                                    All 5 Blocks (Comprehensive)
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setPurchaseMatrixViewMode('books_2b')}
-                                                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                                                        purchaseMatrixViewMode === 'books_2b'
-                                                            ? 'bg-white text-blue-900 shadow-2xs font-bold'
-                                                            : 'text-slate-600 hover:text-slate-900'
-                                                    }`}
-                                                    title="Focus on Books vs GSTR-2B"
-                                                >
-                                                    Books vs GSTR-2B
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setPurchaseMatrixViewMode('books_3b')}
-                                                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                                                        purchaseMatrixViewMode === 'books_3b'
-                                                            ? 'bg-white text-purple-900 shadow-2xs font-bold'
-                                                            : 'text-slate-600 hover:text-slate-900'
-                                                    }`}
-                                                    title="Focus on Books vs GSTR-3B"
-                                                >
-                                                    Books vs GSTR-3B
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setPurchaseMatrixViewMode('drc01c')}
-                                                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                                                        purchaseMatrixViewMode === 'drc01c'
-                                                            ? 'bg-white text-rose-900 shadow-2xs font-bold'
-                                                            : 'text-slate-600 hover:text-slate-900'
-                                                    }`}
-                                                    title="GSTR-2B vs GSTR-3B DRC-01C Scrutiny"
-                                                >
-                                                    DRC-01C Scrutiny (2B vs 3B)
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Quick Actions & Seed Bar */}
-                                    <div className="flex items-center justify-between flex-wrap gap-2 text-xs bg-slate-50/80 p-3 rounded-xl border border-slate-200">
-                                        <div className="flex items-center gap-2 text-slate-600">
-                                            <Sparkles className="w-4 h-4 text-indigo-600" />
-                                            <span className="font-semibold text-slate-700">Junior Entry &amp; Automation Tools:</span>
-                                            <span className="text-slate-500">Auto-fill active month ({selectedMonth}) or enter monthly inward tax credits below.</span>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={handleSeedActiveMonthIntoPurchaseMatrix}
-                                                className="flex items-center gap-1.5 px-3 py-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg font-semibold transition shadow-2xs cursor-pointer"
-                                                title={`Copy inward tax into ${selectedMonth} row`}
-                                            >
-                                                <Plus className="w-3.5 h-3.5 text-indigo-600" />
-                                                <span>Auto-Fill Active Month ({selectedMonth})</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={handleResetPurchaseMatrix}
-                                                className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-lg font-semibold transition cursor-pointer"
-                                                title="Clear all 12 rows"
-                                            >
-                                                <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
-                                                <span>Reset Matrix</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={handleDownloadExcel}
-                                                className="flex items-center gap-1.5 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition shadow-2xs cursor-pointer"
-                                                title="Export Zero-Merge Multi-Tab Analytical Excel"
-                                            >
-                                                <Download className="w-3.5 h-3.5" />
-                                                <span>Export Sheet</span>
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    {/* Executive Summary Cards */}
-                                    <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
-                                        {/* Card 1: Books */}
-                                        <div className="bg-blue-50/50 border border-blue-200/80 p-3.5 rounded-xl">
-                                            <div className="flex items-center justify-between mb-1">
-                                                <span className="text-blue-700 font-bold uppercase tracking-wider text-[11px]">1. Books (Purchase Reg)</span>
-                                                <span className="text-[10px] bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded font-mono">FY TOTAL</span>
-                                            </div>
-                                            <div className="text-base font-bold font-mono text-slate-900">
-                                                ₹{(purchaseMatrixTotals.books.totalTax > 0 ? purchaseMatrixTotals.books.totalTax : (verification?.purchase?.booksTax ?? 0)).toLocaleString('en-IN')}
-                                            </div>
-                                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                                CGST: ₹{purchaseMatrixTotals.books.cgst.toLocaleString('en-IN')} | SGST: ₹{purchaseMatrixTotals.books.sgst.toLocaleString('en-IN')}
-                                            </div>
-                                        </div>
-
-                                        {/* Card 2: GSTR-2B */}
-                                        <div className="bg-indigo-50/50 border border-indigo-200/80 p-3.5 rounded-xl">
-                                            <div className="flex items-center justify-between mb-1">
-                                                <span className="text-indigo-700 font-bold uppercase tracking-wider text-[11px]">2. GSTR-2B (Inward ITC)</span>
-                                                <span className="text-[10px] bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded font-mono">PORTAL</span>
-                                            </div>
-                                            <div className="text-base font-bold font-mono text-slate-900">
-                                                ₹{(purchaseMatrixTotals.gstr2b.totalTax > 0 ? purchaseMatrixTotals.gstr2b.totalTax : (verification?.purchase?.twoBTax ?? 0)).toLocaleString('en-IN')}
-                                            </div>
-                                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                                CGST: ₹{purchaseMatrixTotals.gstr2b.cgst.toLocaleString('en-IN')} | SGST: ₹{purchaseMatrixTotals.gstr2b.sgst.toLocaleString('en-IN')}
-                                            </div>
-                                        </div>
-
-                                        {/* Card 3: Books vs 2B Variance */}
-                                        <div className={`p-3.5 rounded-xl border ${
-                                            Math.abs((purchaseMatrixTotals.books.totalTax > 0 ? purchaseMatrixTotals.diff2b.totalTax : (Math.abs((verification?.purchase?.booksTax ?? 0) - (verification?.purchase?.twoBTax ?? 0))))) === 0
-                                                ? 'bg-emerald-50/50 border-emerald-200/80'
-                                                : 'bg-amber-50/50 border-amber-200/80'
-                                        }`}>
-                                            <div className="flex items-center justify-between mb-1">
-                                                <span className="text-amber-800 font-bold uppercase tracking-wider text-[11px]">3. Books vs 2B Diff</span>
-                                                <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
-                                                    Math.abs((purchaseMatrixTotals.books.totalTax > 0 ? purchaseMatrixTotals.diff2b.totalTax : (Math.abs((verification?.purchase?.booksTax ?? 0) - (verification?.purchase?.twoBTax ?? 0))))) === 0
-                                                        ? 'bg-emerald-100 text-emerald-800'
-                                                        : 'bg-amber-100 text-amber-800 font-bold'
-                                                }`}>
-                                                    {Math.abs((purchaseMatrixTotals.books.totalTax > 0 ? purchaseMatrixTotals.diff2b.totalTax : (Math.abs((verification?.purchase?.booksTax ?? 0) - (verification?.purchase?.twoBTax ?? 0))))) === 0 ? 'MATCHED' : 'VARIANCE'}
-                                                </span>
-                                            </div>
-                                            <div className={`text-base font-bold font-mono ${
-                                                Math.abs((purchaseMatrixTotals.books.totalTax > 0 ? purchaseMatrixTotals.diff2b.totalTax : (Math.abs((verification?.purchase?.booksTax ?? 0) - (verification?.purchase?.twoBTax ?? 0))))) === 0
-                                                    ? 'text-emerald-700'
-                                                    : 'text-amber-700'
-                                            }`}>
-                                                ₹{Math.abs((purchaseMatrixTotals.books.totalTax > 0 ? purchaseMatrixTotals.diff2b.totalTax : (Math.abs((verification?.purchase?.booksTax ?? 0) - (verification?.purchase?.twoBTax ?? 0))))).toLocaleString('en-IN')}
-                                            </div>
-                                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                                IGST Diff: ₹{Math.abs(purchaseMatrixTotals.diff2b.igst).toLocaleString('en-IN')}
-                                            </div>
-                                        </div>
-
-                                        {/* Card 4: GSTR-3B */}
-                                        <div className="bg-purple-50/50 border border-purple-200/80 p-3.5 rounded-xl">
-                                            <div className="flex items-center justify-between mb-1">
-                                                <span className="text-purple-700 font-bold uppercase tracking-wider text-[11px]">4. GSTR-3B (ITC Claimed)</span>
-                                                <span className="text-[10px] bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded font-mono">TABLE 4</span>
-                                            </div>
-                                            <div className="text-base font-bold font-mono text-slate-900">
-                                                ₹{(purchaseMatrixTotals.gstr3b.totalTax > 0 ? purchaseMatrixTotals.gstr3b.totalTax : (verification?.purchase?.tax3b ?? verification?.purchase?.twoBTax ?? 0)).toLocaleString('en-IN')}
-                                            </div>
-                                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                                CGST: ₹{purchaseMatrixTotals.gstr3b.cgst.toLocaleString('en-IN')} | SGST: ₹{purchaseMatrixTotals.gstr3b.sgst.toLocaleString('en-IN')}
-                                            </div>
-                                        </div>
-
-                                        {/* Card 5: Rule 88D / DRC-01C Exposure */}
-                                        <div className={`p-3.5 rounded-xl border ${
-                                            verification?.purchase?.isDrc01cTriggered
-                                                ? 'bg-rose-50 border-rose-200 text-rose-900'
-                                                : 'bg-slate-50 border-slate-200 text-slate-700'
-                                        }`}>
-                                            <div className="flex items-center justify-between mb-1">
-                                                <span className="font-bold uppercase tracking-wider text-[11px]">5. 2B vs 3B (DRC-01C)</span>
-                                                <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
-                                                    verification?.purchase?.isDrc01cTriggered
-                                                        ? 'bg-rose-100 text-rose-800 font-bold'
-                                                        : 'bg-slate-200 text-slate-700'
-                                                }`}>
-                                                    {verification?.purchase?.isDrc01cTriggered ? 'NOTICE RISK' : 'NORMAL'}
-                                                </span>
-                                            </div>
-                                            <div className="text-base font-bold font-mono">
-                                                ₹{(purchaseMatrixTotals.gstr3b.totalTax > 0 ? Math.abs(purchaseMatrixTotals.diffDrc.totalTax) : (verification?.purchase?.taxDifference ?? 0)).toLocaleString('en-IN')}
-                                            </div>
-                                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                                Rule 88D Threshold: ₹25,000 / 20%
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* DRC-01C Notice Warning Banner */}
-                                    {verification?.purchase?.drc01cReason && (
-                                        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2.5 shadow-2xs">
-                                            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                                            <div>
-                                                <span className="font-bold block mb-0.5">Statutory Scrutiny Alert — Rule 88D / Form DRC-01C Notice Risk</span>
-                                                <span>{verification.purchase.drc01cReason}</span>
-                                                <span className="block mt-1 text-[11px] text-rose-700">
-                                                    Recommendation: Inward ITC claimed in GSTR-3B exceeds GSTR-2B auto-drafted available credit. Taxpayer is required to reverse the excess credit along with applicable interest under Section 50 or file an official explanation in Part B of Form DRC-01C within 7 days.
-                                                </span>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {/* ─── Purchase Excel Working Paper Attachment (Audit Evidence) ─── */}
-                                    <input
-                                        ref={purchaseFileInputRef}
-                                        type="file"
-                                        accept=".xlsx,.xls,.csv"
-                                        onChange={handlePurchaseFileUpload}
-                                        className="hidden"
-                                    />
-                                    {verification?.purchase?.excelAttachment ? (
-                                        <div className="bg-emerald-50/70 border border-emerald-200/90 rounded-xl p-3.5 flex items-center justify-between flex-wrap gap-3 shadow-2xs">
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-9 h-9 rounded-xl bg-emerald-100 border border-emerald-200 flex items-center justify-center shrink-0">
-                                                    <FileSpreadsheet className="w-5 h-5 text-emerald-700" />
-                                                </div>
-                                                <div>
-                                                    <div className="flex items-center gap-2 flex-wrap">
-                                                        <span className="text-xs font-bold text-slate-900 font-mono">
-                                                            {verification.purchase.excelAttachment.fileName}
-                                                        </span>
-                                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white uppercase tracking-wider">
-                                                            Purchase Working Paper Attached
-                                                        </span>
-                                                    </div>
-                                                    <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
-                                                        {verification.purchase.excelAttachment.fileSize && (
-                                                            <span>{(verification.purchase.excelAttachment.fileSize / 1024).toFixed(1)} KB</span>
-                                                        )}
-                                                        {verification.purchase.excelAttachment.uploadedAt && (
-                                                            <span>· Attached on {verification.purchase.excelAttachment.uploadedAt}</span>
-                                                        )}
-                                                        {verification.purchase.excelAttachment.uploadedBy && (
-                                                            <span>by {verification.purchase.excelAttachment.uploadedBy}</span>
-                                                        )}
-                                                        {verification.purchase.excelAttachment.filePath && (
-                                                            <span className="font-mono text-slate-600">({verification.purchase.excelAttachment.filePath})</span>
-                                                        )}
-                                                    </div>
-                                                    {verification.purchase.excelAttachment.sheetNames && verification.purchase.excelAttachment.sheetNames.length > 0 && (
-                                                        <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                                                            <span className="text-[10px] font-semibold text-slate-500">Sheets ({verification.purchase.excelAttachment.sheetNames.length}):</span>
-                                                            {verification.purchase.excelAttachment.sheetNames.map((sName, sIdx) => (
-                                                                <span key={sIdx} className="px-1.5 py-0.5 bg-white border border-emerald-200 rounded text-[10px] font-mono text-emerald-800">
-                                                                    {sName}
-                                                                </span>
-                                                            ))}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            </div>
-
-                                            <div className="flex items-center gap-2">
-                                                {verification.purchase.excelAttachment.fileData && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={handleDownloadPurchaseAttachment}
-                                                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-                                                        title="Download attached Excel file"
-                                                    >
-                                                        <Download className="w-3.5 h-3.5" />
-                                                        <span>Download Excel</span>
-                                                    </button>
-                                                )}
-                                                <button
-                                                    type="button"
-                                                    onClick={() => purchaseFileInputRef.current?.click()}
-                                                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer border border-slate-200 shadow-2xs"
-                                                    title="Replace attached file"
-                                                >
-                                                    <UploadCloud className="w-3.5 h-3.5 text-slate-500" />
-                                                    <span>Replace</span>
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={handleRemovePurchaseAttachment}
-                                                    className="p-1.5 rounded-lg bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 transition cursor-pointer border border-slate-200"
-                                                    title="Remove attachment"
-                                                >
-                                                    <Trash2 className="w-3.5 h-3.5" />
-                                                </button>
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <div className="bg-slate-50/80 border border-dashed border-slate-300 rounded-xl p-3 flex items-center justify-between flex-wrap gap-2">
-                                            <div className="flex items-center gap-2.5">
-                                                <div className="w-8 h-8 rounded-lg bg-slate-200/80 flex items-center justify-center shrink-0">
-                                                    <Paperclip className="w-4 h-4 text-slate-600" />
-                                                </div>
-                                                <div>
-                                                    <span className="text-xs font-bold text-slate-800 block">
-                                                        Attach Purchase &amp; 2B Inward ITC Working Excel (Audit Evidence)
-                                                    </span>
-                                                    <span className="text-[11px] text-slate-500">
-                                                        Upload client Purchase Register, GSTR-2B inward report, or detailed ITC reco file (.xlsx, .xls, .csv)
-                                                    </span>
-                                                </div>
-                                            </div>
-
-                                            <div className="flex items-center gap-2 flex-wrap">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => purchaseFileInputRef.current?.click()}
-                                                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-                                                >
-                                                    <UploadCloud className="w-3.5 h-3.5" />
-                                                    <span>Choose Excel File</span>
-                                                </button>
-
-                                                <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1">
-                                                    <input
-                                                        type="text"
-                                                        value={purchaseLocalPathInput}
-                                                        onChange={(e) => setPurchaseLocalPathInput(e.target.value)}
-                                                        placeholder="e.g. E:\Purchase_Working.xlsx"
-                                                        className="text-xs font-mono text-slate-700 bg-transparent border-0 focus:outline-none w-36 sm:w-44"
-                                                    />
-                                                    <button
-                                                        type="button"
-                                                        onClick={handleLinkPurchaseLocalPath}
-                                                        className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[10px] transition cursor-pointer"
-                                                    >
-                                                        Link Path
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {/* ─── Period Selector Bar ─── */}
-                                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex items-center justify-between flex-wrap gap-2">
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5 mr-1">
-                                                <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-                                                <span>Period View:</span>
-                                            </span>
-                                            <button
-                                                type="button"
-                                                onClick={() => setPurchaseSelectedPeriod('active')}
-                                                className={`px-3 py-1 rounded-lg text-xs transition cursor-pointer font-bold flex items-center gap-1.5 ${
-                                                    purchaseSelectedPeriod === 'active' || purchaseSelectedPeriod === selectedMonth
-                                                        ? 'bg-indigo-600 text-white shadow-2xs'
-                                                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                                                }`}
-                                            >
-                                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                                                <span>Active Audit Month ({selectedMonth})</span>
-                                            </button>
-
-                                            <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg p-0.5">
-                                                {monthsList.map((m) => (
-                                                    <button
-                                                        key={m}
-                                                        type="button"
-                                                        onClick={() => setPurchaseSelectedPeriod(m)}
-                                                        className={`px-2 py-0.5 rounded text-[11px] font-semibold transition cursor-pointer ${
-                                                            (purchaseSelectedPeriod === m) || (purchaseSelectedPeriod === 'active' && m === selectedMonth)
-                                                                ? 'bg-indigo-100 text-indigo-900 font-bold'
-                                                                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                                                        }`}
-                                                        title={m}
-                                                    >
-                                                        {m.slice(0, 3)}
-                                                    </button>
-                                                ))}
-                                            </div>
-
-                                            <button
-                                                type="button"
-                                                onClick={() => setPurchaseSelectedPeriod('FULL_FY')}
-                                                className={`px-3 py-1 rounded-lg text-xs transition cursor-pointer font-bold ${
-                                                    purchaseSelectedPeriod === 'FULL_FY'
-                                                        ? 'bg-slate-50 text-amber-400 shadow-2xs'
-                                                        : 'bg-white text-slate-800 border border-slate-200 hover:bg-slate-100'
-                                                }`}
-                                            >
-                                                FULL FY TOTAL (APR - MAR)
-                                            </button>
-                                        </div>
-
-                                        {isFullFy ? (
-                                            <span className="text-[11px] text-amber-700 font-semibold bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
-                                                Viewing 12-Month Cumulative FY Totals (Select any month to edit values)
-                                            </span>
-                                        ) : (
-                                            <span className="text-[11px] text-slate-500">
-                                                Editing <span className="font-semibold text-slate-800">{activeMonthName}</span> inward figures
-                                            </span>
-                                        )}
-                                    </div>
-
-                                    {/* ─── Compact 3-Way Inward ITC Table (Columns: CGST, SGST, IGST, Cess, Nil/Exempt, Total ITC - NO TAXABLE) ─── */}
-                                    <div className="overflow-x-auto border border-slate-200 rounded-2xl shadow-2xs bg-white">
-                                        <table className="w-full text-left border-collapse text-xs">
-                                            <thead>
-                                                <tr className="bg-slate-100 text-slate-800 font-bold uppercase tracking-wider text-[11px] border-b border-slate-300 divide-x divide-slate-200">
-                                                    <th className="p-3 text-left min-w-[240px]">
-                                                        Source / Return ({isFullFy ? 'Full FY Total' : activeMonthName})
-                                                    </th>
-                                                    <th className="p-3 text-right min-w-[115px]">CGST</th>
-                                                    <th className="p-3 text-right min-w-[115px]">SGST</th>
-                                                    <th className="p-3 text-right min-w-[115px]">IGST</th>
-                                                    <th className="p-3 text-right min-w-[100px]">Cess</th>
-                                                    <th className="p-3 text-right min-w-[100px]">Nil/Exempt</th>
-                                                    <th className="p-3 text-right min-w-[125px] bg-slate-200/80 text-slate-900 font-black">
-                                                        Total ITC
-                                                    </th>
-                                                </tr>
-                                            </thead>
-                                            <tbody className="divide-y divide-slate-200">
-                                                {/* Row 1: As Per Books (Purchase Register) */}
-                                                {(purchaseMatrixViewMode === 'all' || purchaseMatrixViewMode === 'books_2b' || purchaseMatrixViewMode === 'books_3b') && (
-                                                    <tr className="hover:bg-blue-50/20 transition divide-x divide-slate-100">
-                                                        <td className="p-3 font-bold text-blue-950 bg-blue-50/30">
-                                                            <div className="flex items-center gap-2">
-                                                                <span className="w-2.5 h-2.5 rounded-full bg-blue-600 shrink-0" />
-                                                                <span className="font-bold">1. As Per Books (Purchase Register)</span>
-                                                            </div>
-                                                        </td>
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{booksRow.cgst.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={booksRow.cgst === 0 ? '' : booksRow.cgst}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'books', 'cgst', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{booksRow.sgst.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={booksRow.sgst === 0 ? '' : booksRow.sgst}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'books', 'sgst', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{booksRow.igst.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={booksRow.igst === 0 ? '' : booksRow.igst}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'books', 'igst', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{booksRow.cess.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={booksRow.cess === 0 ? '' : booksRow.cess}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'books', 'cess', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[100px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{booksRow.nilRated.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={booksRow.nilRated === 0 ? '' : booksRow.nilRated}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'books', 'nilRated', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[100px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-900 bg-blue-50/40">
-                                                            ₹{booksRow.totalTax.toLocaleString('en-IN')}
-                                                        </td>
-                                                    </tr>
-                                                )}
-
-                                                {/* Row 2: As Per GSTR-2B (Portal Inward Supplies) */}
-                                                {(purchaseMatrixViewMode === 'all' || purchaseMatrixViewMode === 'books_2b' || purchaseMatrixViewMode === 'drc01c') && (
-                                                    <tr className="hover:bg-indigo-50/20 transition divide-x divide-slate-100">
-                                                        <td className="p-3 font-bold text-indigo-950 bg-indigo-50/30">
-                                                            <div className="flex items-center gap-2">
-                                                                <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 shrink-0" />
-                                                                <span className="font-bold">2. As Per GSTR-2B (Portal Inward Supplies)</span>
-                                                            </div>
-                                                        </td>
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr2bRow.cgst.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={gstr2bRow.cgst === 0 ? '' : gstr2bRow.cgst}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'gstr2b', 'cgst', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr2bRow.sgst.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={gstr2bRow.sgst === 0 ? '' : gstr2bRow.sgst}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'gstr2b', 'sgst', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr2bRow.igst.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={gstr2bRow.igst === 0 ? '' : gstr2bRow.igst}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'gstr2b', 'igst', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr2bRow.cess.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={gstr2bRow.cess === 0 ? '' : gstr2bRow.cess}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'gstr2b', 'cess', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[100px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr2bRow.nilRated.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={gstr2bRow.nilRated === 0 ? '' : gstr2bRow.nilRated}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'gstr2b', 'nilRated', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[100px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-900 bg-indigo-50/40">
-                                                            ₹{gstr2bRow.totalTax.toLocaleString('en-IN')}
-                                                        </td>
-                                                    </tr>
-                                                )}
-
-                                                {/* Row 3: As Per GSTR-3B (ITC Availed) */}
-                                                {(purchaseMatrixViewMode === 'all' || purchaseMatrixViewMode === 'books_3b' || purchaseMatrixViewMode === 'drc01c') && (
-                                                    <tr className="hover:bg-purple-50/20 transition divide-x divide-slate-100">
-                                                        <td className="p-3 font-bold text-purple-950 bg-purple-50/30">
-                                                            <div className="flex items-center gap-2">
-                                                                <span className="w-2.5 h-2.5 rounded-full bg-purple-600 shrink-0" />
-                                                                <span className="font-bold">4. As Per GSTR-3B (ITC Availed)</span>
-                                                            </div>
-                                                        </td>
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr3bRow.cgst.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={gstr3bRow.cgst === 0 ? '' : gstr3bRow.cgst}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'gstr3b', 'cgst', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr3bRow.sgst.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={gstr3bRow.sgst === 0 ? '' : gstr3bRow.sgst}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'gstr3b', 'sgst', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr3bRow.igst.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={gstr3bRow.igst === 0 ? '' : gstr3bRow.igst}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'gstr3b', 'igst', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[115px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr3bRow.cess.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={gstr3bRow.cess === 0 ? '' : gstr3bRow.cess}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'gstr3b', 'cess', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[100px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        {isFullFy ? (
-                                                            <td className="p-3 text-right font-mono font-bold text-slate-800">₹{gstr3bRow.nilRated.toLocaleString('en-IN')}</td>
-                                                        ) : (
-                                                            <td className="p-2 text-right">
-                                                                <input
-                                                                    type="number"
-                                                                    value={gstr3bRow.nilRated === 0 ? '' : gstr3bRow.nilRated}
-                                                                    placeholder="0"
-                                                                    onChange={(e) => handleUpdatePurchaseMatrixCell(safeMonthIdx, 'gstr3b', 'nilRated', e.target.value)}
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    className="w-full max-w-[100px] px-2.5 py-1.5 text-right text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 disabled:bg-slate-50"
-                                                                />
-                                                            </td>
-                                                        )}
-                                                        <td className="p-3 text-right font-mono font-bold text-slate-900 bg-purple-50/40">
-                                                            ₹{gstr3bRow.totalTax.toLocaleString('en-IN')}
-                                                        </td>
-                                                    </tr>
-                                                )}
-
-                                                {/* Row 4: Diff Books vs GSTR-2B */}
-                                                {(purchaseMatrixViewMode === 'all' || purchaseMatrixViewMode === 'books_2b') && (
-                                                    <tr className="bg-amber-50/20 hover:bg-amber-50/40 transition font-bold divide-x divide-slate-100 border-t-2 border-slate-200">
-                                                        <td className="p-3 text-amber-950 bg-amber-50/40">
-                                                            <div className="flex items-center gap-2">
-                                                                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
-                                                                <span className="font-bold">3. Comparison: Books vs GSTR-2B (Books - 2B)</span>
-                                                            </div>
-                                                        </td>
-                                                        {renderDiffCell(diff2b.cgst)}
-                                                        {renderDiffCell(diff2b.sgst)}
-                                                        {renderDiffCell(diff2b.igst)}
-                                                        {renderDiffCell(diff2b.cess)}
-                                                        {renderDiffCell(diff2b.nilRated)}
-                                                        {renderDiffCell(diff2b.totalTax)}
-                                                    </tr>
-                                                )}
-
-                                                {/* Row 5: Diff Books vs GSTR-3B */}
-                                                {(purchaseMatrixViewMode === 'all' || purchaseMatrixViewMode === 'books_3b') && (
-                                                    <tr className="bg-rose-50/20 hover:bg-rose-50/40 transition font-bold divide-x divide-slate-100">
-                                                        <td className="p-3 text-rose-950 bg-rose-50/40">
-                                                            <div className="flex items-center gap-2">
-                                                                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0" />
-                                                                <span className="font-bold">5. Comparison: Books vs GSTR-3B (Books - 3B)</span>
-                                                            </div>
-                                                        </td>
-                                                        {renderDiffCell(diff3b.cgst)}
-                                                        {renderDiffCell(diff3b.sgst)}
-                                                        {renderDiffCell(diff3b.igst)}
-                                                        {renderDiffCell(diff3b.cess)}
-                                                        {renderDiffCell(diff3b.nilRated)}
-                                                        {renderDiffCell(diff3b.totalTax)}
-                                                    </tr>
-                                                )}
-
-                                                {/* Row 6: Rule 88D / DRC-01C Diff: GSTR-3B vs GSTR-2B */}
-                                                {(purchaseMatrixViewMode === 'all' || purchaseMatrixViewMode === 'drc01c') && (
-                                                    <tr className="bg-red-50/30 hover:bg-red-50/50 transition font-bold divide-x divide-slate-100 border-b">
-                                                        <td className="p-3 text-red-950 bg-red-50/50">
-                                                            <div className="flex items-center gap-2">
-                                                                <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                                                                <span className="font-bold">Rule 88D / DRC-01C Diff: GSTR-3B vs GSTR-2B (3B - 2B)</span>
-                                                            </div>
-                                                        </td>
-                                                        {renderDiffCell(diffDrc.cgst)}
-                                                        {renderDiffCell(diffDrc.sgst)}
-                                                        {renderDiffCell(diffDrc.igst)}
-                                                        {renderDiffCell(diffDrc.cess)}
-                                                        {renderDiffCell(diffDrc.nilRated)}
-                                                        {renderDiffCell(diffDrc.totalTax)}
-                                                    </tr>
-                                                )}
-                                            </tbody>
-                                        </table>
-                                        {/* Inward Reconciliation Metadata & Field Markers: CGST | SGST | IGST | Cess | Nil/Exempt | Total ITC | Diff CGST | Diff SGST | Diff IGST | Diff Cess | Diff Nil | Diff Total */}
-                                    </div>
-                                    {/* Statutory Thresholds & Auditor Remarks */}
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-3">
-                                            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                                                <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                                                <span>Statutory ITC Compliance Scrutiny</span>
-                                            </h4>
-                                            <div className="flex items-center justify-between text-xs py-1.5 border-b border-slate-200">
-                                                <div>
-                                                    <span className="font-semibold text-slate-800 block">Sec 16(4) Time-Barred Risk (Deadline Check)</span>
-                                                    <span className="text-[11px] text-slate-500">Invoices filed past 30th November deadline of subsequent FY cannot be claimed</span>
-                                                </div>
-                                                <span className={`px-2.5 py-1 rounded-lg font-bold text-xs ${
-                                                    (verification?.purchase?.sec16_4_RiskCount ?? 0) > 0
-                                                        ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                                                        : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                                }`}>
-                                                    {(verification?.purchase?.sec16_4_RiskCount ?? 0) > 0
-                                                        ? `${verification.purchase.sec16_4_RiskCount} Invoices at Risk`
-                                                        : '0 Time-Barred'}
-                                                </span>
-                                            </div>
-                                            <div className="flex items-center justify-between text-xs py-1.5">
-                                                <div>
-                                                    <span className="font-semibold text-slate-800 block">Sec 17(5) Blocked ITC (Ineligible Credit)</span>
-                                                    <span className="text-[11px] text-slate-500">Mandatory reversal in GSTR-3B Table 4(B)(1) (Motor vehicles, works contracts, personal use)</span>
-                                                </div>
-                                                <span className="px-2.5 py-1 rounded-lg font-bold text-xs bg-slate-100 text-slate-800 border border-slate-200 font-mono">
-                                                    ₹{(verification?.purchase?.sec17_5_BlockedItcAmount ?? 0).toLocaleString('en-IN')}
-                                                </span>
-                                            </div>
-                                        </div>
-
-                                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-2">
-                                            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                                                <FileText className="w-4 h-4 text-blue-600" />
-                                                <span>Junior / Senior Auditor Inward ITC Remarks</span>
-                                            </h4>
-                                            <textarea
-                                                rows={3}
-                                                value={verification?.purchase?.remarks || ''}
-                                                onChange={(e) => handleUpdatePurchaseRemarks(e.target.value)}
-                                                disabled={!isJuniorAllowedToEdit}
-                                                placeholder="Record notes on missing 2B supplier invoices, debit note timing, Rule 88D response, or ineligible credit..."
-                                                className="w-full p-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-slate-100 disabled:text-slate-500"
-                                            />
-                                            <span className="text-[11px] text-slate-500 block">
-                                                Auto-saved with working sheet. Included in final Zero-Merge Excel audit package.
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-                            );
-                        })()}
-                    </div>
-                )}
-
-                        {/* 3.3 TDS Working View (Section-Wise Reconciliation & Statutory Discrepancy Matrix) */}
-                        {verificationSubTab === 'journal' && (
-                            <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs p-3.5 space-y-3">
-                                {/* Top Header & Action Controls */}
-                                <div className="flex items-center justify-between flex-wrap gap-2 pb-2.5 border-b border-slate-100">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                        <span className="w-2 h-2 rounded-full bg-purple-600 inline-block" />
-                                        <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                                            3.3 TDS Working &amp; Statutory Section Matrix
-                                        </h3>
-                                        <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
-                                            Books vs Actual vs 26Q/24Q
-                                        </span>
-                                    </div>
-
-                                    <div className="flex items-center gap-1.5">
-                                        <button
-                                            type="button"
-                                            onClick={() => tdsFileInputRef.current?.click()}
-                                            className={`px-2.5 py-1 rounded-lg font-bold text-[11px] flex items-center gap-1 transition cursor-pointer shadow-2xs ${
-                                                verification?.journal?.excelAttachment
-                                                    ? 'bg-purple-100 hover:bg-purple-200 text-purple-900 border border-purple-300'
-                                                    : 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200'
-                                            }`}
-                                            title={verification?.journal?.excelAttachment ? `Working attached: ${verification.journal.excelAttachment.fileName}` : 'Attach TDS working excel or computation sheet'}
-                                        >
-                                            <Paperclip className="w-3 h-3 text-purple-600" />
-                                            <span>{verification?.journal?.excelAttachment ? 'Working Attached' : 'Attach Working'}</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleAddTdsSection('194C', 'Contractors / Transporters', 2)}
-                                            className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold text-[11px] flex items-center gap-1 transition cursor-pointer shadow-2xs"
-                                        >
-                                            <Plus className="w-3 h-3" />
-                                            <span>Add Row</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={handleResetTdsMatrix}
-                                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] flex items-center gap-1 transition cursor-pointer border border-slate-200"
-                                            title="Reset to standard default statutory sections"
-                                        >
-                                            <RotateCcw className="w-3 h-3" />
-                                            <span>Reset</span>
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* 5 Executive KPI Summary Cards - Ultra Compact */}
-                                <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 text-xs">
-                                    {/* Card 1: Books TDS */}
-                                    <div className="bg-slate-50/80 border border-slate-200/90 rounded-lg p-2 flex flex-col justify-between">
-                                        <span className="text-slate-500 text-[10px] font-bold uppercase tracking-wider">Books TDS Deducted</span>
-                                        <span className="text-sm font-bold font-mono text-slate-900 mt-0.5">
-                                            ₹{tdsMatrixTotals.totalBooksTds.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
-                                        </span>
-                                        <span className="text-[9.5px] text-slate-500">
-                                            Taxable: ₹{tdsMatrixTotals.totalBooksTaxable.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                        </span>
-                                    </div>
-
-                                    {/* Card 2: Actual TDS Liable */}
-                                    <div className="bg-purple-50/60 border border-purple-200/90 rounded-lg p-2 flex flex-col justify-between">
-                                        <span className="text-purple-700 text-[10px] font-bold uppercase tracking-wider">Actual TDS Liable</span>
-                                        <span className="text-sm font-bold font-mono text-purple-900 mt-0.5">
-                                            ₹{tdsMatrixTotals.totalActualTds.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
-                                        </span>
-                                        <span className="text-[9.5px] text-purple-600">
-                                            Taxable: ₹{tdsMatrixTotals.totalActualTaxable.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                        </span>
-                                    </div>
-
-                                    {/* Card 3: Return TDS Paid */}
-                                    <div className="bg-blue-50/60 border border-blue-200/90 rounded-lg p-2 flex flex-col justify-between">
-                                        <span className="text-blue-700 text-[10px] font-bold uppercase tracking-wider">Return TDS Paid</span>
-                                        <span className="text-sm font-bold font-mono text-blue-900 mt-0.5">
-                                            ₹{tdsMatrixTotals.totalReturnTds.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
-                                        </span>
-                                        <span className="text-[9.5px] text-blue-600">
-                                            26Q / 24Q Deposited
-                                        </span>
-                                    </div>
-
-                                    {/* Card 4: Booking Pending in Books */}
-                                    <div className={`rounded-lg p-2 flex flex-col justify-between border ${
-                                        tdsMatrixTotals.totalBookingPending > 0
-                                            ? 'bg-amber-50/90 border-amber-300 text-amber-950 shadow-2xs'
-                                            : 'bg-emerald-50/60 border-emerald-200 text-emerald-900'
-                                    }`}>
-                                        <span className="text-[10px] font-bold uppercase tracking-wider flex items-center justify-between">
-                                            <span>Booking Pending</span>
-                                            {tdsMatrixTotals.totalBookingPending > 0 && (
-                                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                                            )}
-                                        </span>
-                                        <span className="text-sm font-bold font-mono mt-0.5">
-                                            ₹{tdsMatrixTotals.totalBookingPending.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
-                                        </span>
-                                        <span className="text-[9.5px] opacity-80">
-                                            {tdsMatrixTotals.totalBookingPending > 0 ? `${tdsMatrixTotals.bookingPendingCount} Sec Unbooked Base` : 'Expenses Fully Booked'}
-                                        </span>
-                                    </div>
-
-                                    {/* Card 5: Net TDS Payable / Short Deduction */}
-                                    <div className={`rounded-lg p-2 flex flex-col justify-between border ${
-                                        tdsMatrixTotals.totalTdsPayable > 0
-                                            ? 'bg-rose-50/90 border-rose-300 text-rose-950 shadow-2xs'
-                                            : 'bg-emerald-50/60 border-emerald-200 text-emerald-900'
-                                    }`}>
-                                        <span className="text-[10px] font-bold uppercase tracking-wider flex items-center justify-between">
-                                            <span>TDS Payable</span>
-                                            {tdsMatrixTotals.totalTdsPayable > 0 && (
-                                                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
-                                            )}
-                                        </span>
-                                        <span className="text-sm font-bold font-mono mt-0.5">
-                                            ₹{tdsMatrixTotals.totalTdsPayable.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
-                                        </span>
-                                        <span className="text-[9.5px] opacity-80">
-                                            {tdsMatrixTotals.totalTdsPayable > 0 ? `${tdsMatrixTotals.payableCount} Sec Under-Deposited` : 'Zero TDS Due'}
-                                        </span>
-                                    </div>
-                                </div>
-
-                                {/* Section 40(a)(ia) / 201(1A) Alert Banner - Slim Strip */}
-                                {tdsMatrixTotals.totalTdsPayable > 0 && (
-                                    <div className="bg-rose-50/90 border border-rose-200 rounded-lg p-2 flex items-center justify-between gap-2 text-xs">
-                                        <div className="flex items-center gap-2">
-                                            <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
-                                            <span className="font-bold text-rose-900 text-xs">
-                                                Sec 40(a)(ia) 30% Disallowance Exposure: ₹{tdsMatrixTotals.sec40aDisallowance.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                            </span>
-                                            <span className="text-[11px] text-rose-700 hidden md:inline">
-                                                (Tax Audit Clause 21(b) add-back if not deposited before Sec 139(1) due date)
-                                            </span>
-                                        </div>
-                                        <span className="px-1.5 py-0.5 bg-rose-200/80 text-rose-800 text-[10px] font-bold rounded-sm shrink-0">
-                                            + Sec 201(1A) Interest
-                                        </span>
-                                    </div>
-                                )}
-
-                                {/* Filter Navigation Pills & Quick Add */}
-                                <div className="flex items-center justify-between flex-wrap gap-1.5 py-0.5">
-                                    <div className="flex items-center gap-1">
-                                        <span className="text-[11px] font-bold text-slate-500 mr-1 flex items-center gap-1">
-                                            <Filter className="w-3 h-3 text-slate-500" />
-                                            Filter:
-                                        </span>
-                                        {[
-                                            { id: 'all', label: 'All', count: tdsSectionMatrixData.length },
-                                            { id: 'payable', label: 'Payable', count: tdsMatrixTotals.payableCount },
-                                            { id: 'pending_booking', label: 'Unbooked', count: tdsMatrixTotals.bookingPendingCount },
-                                            { id: 'matched', label: 'Matched', count: tdsMatrixTotals.matchedCount }
-                                        ].map(p => {
-                                            const isActive = tdsMatrixFilter === p.id;
-                                            return (
-                                                <button
-                                                    key={p.id}
-                                                    type="button"
-                                                    onClick={() => setTdsMatrixFilter(p.id as any)}
-                                                    className={`px-2 py-0.5 rounded text-[11px] font-bold transition flex items-center gap-1 cursor-pointer border ${
-                                                        isActive
-                                                            ? 'bg-purple-600 text-white border-purple-600 shadow-2xs'
-                                                            : 'bg-white text-slate-600 hover:bg-slate-50 border-slate-200'
-                                                    }`}
-                                                >
-                                                    <span>{p.label}</span>
-                                                    <span className={`px-1 py-0.1 rounded-full text-[9.5px] font-mono ${
-                                                        isActive ? 'bg-purple-800 text-purple-100' : 'bg-slate-100 text-slate-600'
-                                                    }`}>
-                                                        {p.count}
-                                                    </span>
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-
-                                    {/* Quick Presets for Adding Specific Sections */}
-                                    <div className="flex items-center gap-1">
-                                        <span className="text-[10px] text-slate-500 font-semibold">Quick Add:</span>
-                                        {[
-                                            { sec: '194C', nat: 'Contractors & Transporters', rate: 2 },
-                                            { sec: '194J', nat: 'Professional & Tech Fees', rate: 10 },
-                                            { sec: '194I', nat: 'Rent (Land/Bldg/Mach)', rate: 10 },
-                                            { sec: '194H', nat: 'Commission & Brokerage', rate: 2 },
-                                            { sec: '194Q', nat: 'Purchase of Goods > 50L', rate: 0.1 },
-                                            { sec: '194A', nat: 'Interest on Loans', rate: 10 },
-                                            { sec: '194R', nat: 'Perquisites & Benefits', rate: 10 }
-                                        ].map(item => (
-                                            <button
-                                                key={item.sec}
-                                                type="button"
-                                                onClick={() => handleAddTdsSection(item.sec, item.nat, item.rate)}
-                                                className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-slate-100 hover:bg-purple-50 hover:text-purple-700 hover:border-purple-300 border border-slate-200 text-slate-600 transition cursor-pointer"
-                                                title={`Add ${item.sec} (${item.nat})`}
-                                            >
-                                                +{item.sec}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-
-                                {/* High-Density, Space-Efficient Matrix Table */}
-                                <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-2xs">
-                                    <table className="w-full text-[11px] text-left border-collapse">
-                                        <thead>
-                                            {/* Header Group Row */}
-                                            <tr className="bg-slate-100 text-slate-700 font-bold text-[10px] border-b border-slate-200 text-center uppercase tracking-wider">
-                                                <th colSpan={3} className="py-1 px-1.5 border-r border-slate-200 bg-slate-100/90 text-left">
-                                                    1. Statutory Section &amp; Nature
-                                                </th>
-                                                <th colSpan={2} className="py-1 px-1.5 border-r border-slate-200 bg-slate-200/60 text-slate-800">
-                                                    2. As Per Books (Tally Accounts)
-                                                </th>
-                                                <th colSpan={2} className="py-1 px-1.5 border-r border-slate-200 bg-purple-100/60 text-purple-900">
-                                                    3. Actual / Liable (Audit Scrutiny)
-                                                </th>
-                                                <th colSpan={2} className="py-1 px-1.5 border-r border-slate-200 bg-blue-100/60 text-blue-900">
-                                                    4. As Per Return (26Q / 24Q)
-                                                </th>
-                                                <th colSpan={3} className="py-1 px-1.5 border-r border-slate-200 bg-amber-100/50 text-amber-950">
-                                                    5. Audit Reconciliations &amp; Variances
-                                                </th>
-                                                <th className="py-1 px-1 bg-slate-100/90 text-center w-6">
-                                                    Act
-                                                </th>
-                                            </tr>
-                                            {/* Sub-Header Column Titles */}
-                                            <tr className="bg-slate-50 text-slate-600 font-bold text-[10px] uppercase border-b border-slate-200">
-                                                <th className="py-1 px-1.5 w-14">Section</th>
-                                                <th className="py-1 px-1.5 min-w-[130px]">Nature of Payment</th>
-                                                <th className="py-1 px-1 w-11 text-right border-r border-slate-200">Rate%</th>
-
-                                                <th className="py-1 px-1.5 min-w-[85px] text-right bg-slate-100/40">Taxable (₹)</th>
-                                                <th className="py-1 px-1.5 min-w-[75px] text-right border-r border-slate-200 bg-slate-100/40">TDS (₹)</th>
-
-                                                <th className="py-1 px-1.5 min-w-[85px] text-right bg-purple-50/40 text-purple-950">Actual Taxable (₹)</th>
-                                                <th className="py-1 px-1.5 min-w-[75px] text-right border-r border-slate-200 bg-purple-50/40 text-purple-950">Actual TDS (₹)</th>
-
-                                                <th className="py-1 px-1.5 min-w-[85px] text-right bg-blue-50/40 text-blue-950">Return Taxable (₹)</th>
-                                                <th className="py-1 px-1.5 min-w-[75px] text-right border-r border-slate-200 bg-blue-50/40 text-blue-950">Return TDS (₹)</th>
-
-                                                <th className="py-1 px-1.5 min-w-[85px] text-right bg-amber-50/50 text-amber-900 font-bold">Unbooked (₹)</th>
-                                                <th className="py-1 px-1.5 min-w-[85px] text-right bg-rose-50/50 text-rose-900 font-bold">Payable (₹)</th>
-                                                <th className="py-1 px-1.5 min-w-[150px] border-r border-slate-200">Status &amp; Notes</th>
-                                                <th className="py-1 px-1 w-6 text-center"></th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-100">
-                                            {filteredTdsRows.map(row => {
-                                                const bookingPending = Math.max(0, Number(row.actualTaxable || 0) - Number(row.booksTaxable || 0));
-                                                const tdsPayable = Math.max(0, Number(row.actualTds || 0) - Number(row.returnTds || 0));
-                                                const challanPending = Math.max(0, Number(row.booksTds || 0) - Number(row.returnTds || 0));
-                                                const isMatched = bookingPending === 0 && tdsPayable === 0 && challanPending === 0;
-
-                                                return (
-                                                    <tr key={row.id} className="hover:bg-purple-50/20 transition-colors group">
-                                                        {/* Section Code */}
-                                                        <td className="py-0.5 px-1">
-                                                            <input
-                                                                type="text"
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                value={row.section}
-                                                                onChange={e => handleUpdateTdsSectionRow(row.id, 'section', e.target.value)}
-                                                                className="w-full font-mono font-bold text-purple-950 bg-purple-50/60 border border-purple-200 rounded px-1 py-0.5 text-[11px] focus:ring-1 focus:ring-purple-400 focus:outline-hidden"
-                                                            />
-                                                        </td>
-
-                                                        {/* Nature of Payment */}
-                                                        <td className="py-0.5 px-1">
-                                                            <input
-                                                                type="text"
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                value={row.natureOfPayment}
-                                                                onChange={e => handleUpdateTdsSectionRow(row.id, 'natureOfPayment', e.target.value)}
-                                                                className="w-full text-slate-800 bg-transparent border border-transparent hover:border-slate-200 focus:border-purple-400 focus:bg-white rounded px-1 py-0.5 text-[11px] focus:outline-hidden"
-                                                            />
-                                                        </td>
-
-                                                        {/* Rate % */}
-                                                        <td className="py-0.5 px-0.5 text-right border-r border-slate-200">
-                                                            <input
-                                                                type="number"
-                                                                step="0.01"
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                value={row.rate || 0}
-                                                                onChange={e => handleUpdateTdsSectionRow(row.id, 'rate', e.target.value)}
-                                                                className="w-10 text-right font-mono text-slate-800 bg-transparent border border-transparent hover:border-slate-200 focus:border-purple-400 focus:bg-white rounded px-0.5 py-0.5 text-[11px] focus:outline-hidden [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                                            />
-                                                        </td>
-
-                                                        {/* Books Taxable */}
-                                                        <td className="py-0.5 px-1 text-right bg-slate-50/40 font-mono">
-                                                            <input
-                                                                type="number"
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                value={row.booksTaxable || 0}
-                                                                onChange={e => handleUpdateTdsSectionRow(row.id, 'booksTaxable', e.target.value)}
-                                                                className="w-full text-right font-mono text-slate-900 bg-transparent border border-transparent hover:border-slate-200 focus:border-purple-400 focus:bg-white rounded px-1 py-0.5 text-[11px] focus:outline-hidden [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                                            />
-                                                        </td>
-
-                                                        {/* Books TDS */}
-                                                        <td className="py-0.5 px-1 text-right border-r border-slate-200 bg-slate-50/40 font-mono">
-                                                            <input
-                                                                type="number"
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                value={row.booksTds || 0}
-                                                                onChange={e => handleUpdateTdsSectionRow(row.id, 'booksTds', e.target.value)}
-                                                                className="w-full text-right font-mono text-slate-900 bg-transparent border border-transparent hover:border-slate-200 focus:border-purple-400 focus:bg-white rounded px-1 py-0.5 text-[11px] focus:outline-hidden [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                                            />
-                                                        </td>
-
-                                                        {/* Actual Taxable */}
-                                                        <td className="py-0.5 px-1 text-right bg-purple-50/20 font-mono">
-                                                            <input
-                                                                type="number"
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                value={row.actualTaxable || 0}
-                                                                onChange={e => handleUpdateTdsSectionRow(row.id, 'actualTaxable', e.target.value)}
-                                                                className="w-full text-right font-mono text-purple-950 font-semibold bg-transparent border border-transparent hover:border-purple-200 focus:border-purple-500 focus:bg-white rounded px-1 py-0.5 text-[11px] focus:outline-hidden [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                                            />
-                                                        </td>
-
-                                                        {/* Actual TDS */}
-                                                        <td className="py-0.5 px-1 text-right border-r border-slate-200 bg-purple-50/20 font-mono">
-                                                            <input
-                                                                type="number"
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                value={row.actualTds || 0}
-                                                                onChange={e => handleUpdateTdsSectionRow(row.id, 'actualTds', e.target.value)}
-                                                                className="w-full text-right font-mono text-purple-950 font-semibold bg-transparent border border-transparent hover:border-purple-200 focus:border-purple-500 focus:bg-white rounded px-1 py-0.5 text-[11px] focus:outline-hidden [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                                            />
-                                                        </td>
-
-                                                        {/* Return Taxable */}
-                                                        <td className="py-0.5 px-1 text-right bg-blue-50/20 font-mono">
-                                                            <input
-                                                                type="number"
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                value={row.returnTaxable || 0}
-                                                                onChange={e => handleUpdateTdsSectionRow(row.id, 'returnTaxable', e.target.value)}
-                                                                className="w-full text-right font-mono text-blue-950 bg-transparent border border-transparent hover:border-blue-200 focus:border-blue-500 focus:bg-white rounded px-1 py-0.5 text-[11px] focus:outline-hidden [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                                            />
-                                                        </td>
-
-                                                        {/* Return TDS */}
-                                                        <td className="py-0.5 px-1 text-right border-r border-slate-200 bg-blue-50/20 font-mono">
-                                                            <input
-                                                                type="number"
-                                                                disabled={!isJuniorAllowedToEdit}
-                                                                value={row.returnTds || 0}
-                                                                onChange={e => handleUpdateTdsSectionRow(row.id, 'returnTds', e.target.value)}
-                                                                className="w-full text-right font-mono text-blue-950 bg-transparent border border-transparent hover:border-blue-200 focus:border-blue-500 focus:bg-white rounded px-1 py-0.5 text-[11px] focus:outline-hidden [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                                            />
-                                                        </td>
-
-                                                        {/* Booking Pending in Books */}
-                                                        <td className="py-0.5 px-1.5 text-right bg-amber-50/30 font-mono">
-                                                            {bookingPending > 0 ? (
-                                                                <div className="flex items-center justify-end gap-1 text-amber-900 font-bold">
-                                                                    <span>₹{bookingPending.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
-                                                                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
-                                                                </div>
-                                                            ) : (
-                                                                <span className="text-slate-500 font-normal">₹0</span>
-                                                            )}
-                                                        </td>
-
-                                                        {/* TDS Payable */}
-                                                        <td className="py-0.5 px-1.5 text-right bg-rose-50/30 font-mono">
-                                                            {tdsPayable > 0 ? (
-                                                                <div className="flex items-center justify-end gap-1 text-rose-700 font-bold">
-                                                                    <span>₹{tdsPayable.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
-                                                                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
-                                                                </div>
-                                                            ) : (
-                                                                <span className="text-emerald-700 font-medium">₹0</span>
-                                                            )}
-                                                        </td>
-
-                                                        {/* Status & Remarks */}
-                                                        <td className="py-0.5 px-1 border-r border-slate-200">
-                                                            <div className="flex items-center gap-1">
-                                                                {isMatched && (
-                                                                    <span className="px-1 py-0.2 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center shrink-0">
-                                                                        Matched
-                                                                    </span>
-                                                                )}
-                                                                {tdsPayable > 0 && (
-                                                                    <span className="px-1 py-0.2 rounded text-[9.5px] font-bold bg-rose-50 text-rose-700 border border-rose-200 inline-flex items-center shrink-0">
-                                                                        Payable
-                                                                    </span>
-                                                                )}
-                                                                {bookingPending > 0 && (
-                                                                    <span className="px-1 py-0.2 rounded text-[9.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200 inline-flex items-center shrink-0">
-                                                                        Unbooked
-                                                                    </span>
-                                                                )}
-                                                                {challanPending > 0 && (
-                                                                    <span className="px-1 py-0.2 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 inline-flex items-center shrink-0">
-                                                                        Challan
-                                                                    </span>
-                                                                )}
-                                                                <input
-                                                                    type="text"
-                                                                    disabled={!isJuniorAllowedToEdit}
-                                                                    placeholder="Auditor note..."
-                                                                    value={row.remarks || ''}
-                                                                    onChange={e => handleUpdateTdsSectionRow(row.id, 'remarks', e.target.value)}
-                                                                    className="w-full text-[10.5px] text-slate-700 placeholder:text-slate-300 bg-transparent border border-transparent hover:border-slate-200 focus:border-purple-400 focus:bg-white rounded px-1 py-0.5 focus:outline-hidden"
-                                                                />
-                                                            </div>
-                                                        </td>
-
-                                                        {/* Action: Delete */}
-                                                        <td className="py-0.5 px-1 text-center">
-                                                            {isJuniorAllowedToEdit && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => handleDeleteTdsSection(row.id)}
-                                                                    className="p-0.5 rounded text-slate-700 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                                                    title="Delete row"
-                                                                >
-                                                                    <Trash2 className="w-3 h-3" />
-                                                                </button>
-                                                            )}
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })}
-
-                                            {filteredTdsRows.length === 0 && (
-                                                <tr>
-                                                    <td colSpan={13} className="py-4 text-center text-slate-500 text-xs">
-                                                        No TDS sections match the selected filter.
-                                                    </td>
-                                                </tr>
-                                            )}
-                                        </tbody>
-
-                                        {/* Full Grand Total Row */}
-                                        <tfoot>
-                                            <tr className="bg-slate-50 text-slate-900 font-bold text-[11px] border-t-2 border-slate-900">
-                                                <td className="py-1.5 px-1.5 uppercase tracking-wider font-mono">
-                                                    TOTAL
-                                                </td>
-                                                <td className="py-1.5 px-1.5 text-slate-700">
-                                                    {tdsSectionMatrixData.length} Sections
-                                                </td>
-                                                <td className="py-1.5 px-1 text-right border-r border-slate-700 text-slate-500">
-                                                    -
-                                                </td>
-
-                                                {/* Books Totals */}
-                                                <td className="py-1.5 px-1.5 text-right font-mono bg-slate-800/80">
-                                                    ₹{tdsMatrixTotals.totalBooksTaxable.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                                </td>
-                                                <td className="py-1.5 px-1.5 text-right font-mono border-r border-slate-700 bg-slate-800/80 text-amber-300">
-                                                    ₹{tdsMatrixTotals.totalBooksTds.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                                </td>
-
-                                                {/* Actual Totals */}
-                                                <td className="py-1.5 px-1.5 text-right font-mono bg-purple-950/70 text-purple-200">
-                                                    ₹{tdsMatrixTotals.totalActualTaxable.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                                </td>
-                                                <td className="py-1.5 px-1.5 text-right font-mono border-r border-slate-700 bg-purple-950/70 text-purple-300 font-bold">
-                                                    ₹{tdsMatrixTotals.totalActualTds.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                                </td>
-
-                                                {/* Return Totals */}
-                                                <td className="py-1.5 px-1.5 text-right font-mono bg-blue-950/70 text-blue-200">
-                                                    ₹{tdsMatrixTotals.totalReturnTaxable.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                                </td>
-                                                <td className="py-1.5 px-1.5 text-right font-mono border-r border-slate-700 bg-blue-950/70 text-blue-300 font-bold">
-                                                    ₹{tdsMatrixTotals.totalReturnTds.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                                </td>
-
-                                                {/* Booking Pending Total */}
-                                                <td className="py-1.5 px-1.5 text-right font-mono bg-amber-950/80 text-amber-300 font-bold text-xs">
-                                                    ₹{tdsMatrixTotals.totalBookingPending.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                                </td>
-
-                                                {/* TDS Payable Total */}
-                                                <td className="py-1.5 px-1.5 text-right font-mono bg-rose-950/80 text-rose-300 font-bold text-xs">
-                                                    ₹{tdsMatrixTotals.totalTdsPayable.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                                </td>
-
-                                                {/* Overall Badge */}
-                                                <td className="py-1.5 px-1.5 border-r border-slate-700">
-                                                    <span className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold uppercase ${
-                                                        tdsMatrixTotals.totalTdsPayable > 0
-                                                            ? 'bg-rose-900 text-rose-200 border border-rose-700'
-                                                            : 'bg-emerald-900 text-emerald-200 border border-emerald-700'
-                                                    }`}>
-                                                        {tdsMatrixTotals.totalTdsPayable > 0 ? `₹${tdsMatrixTotals.totalTdsPayable.toLocaleString('en-IN')} Due` : 'Deposited'}
-                                                    </span>
-                                                </td>
-                                                <td className="py-1.5 px-1 text-center text-slate-500"></td>
-                                            </tr>
-                                        </tfoot>
-                                    </table>
-                                </div>
-
-                                {/* Auxiliary Statutory Scrutiny Cards (Transporter 194C & 194Q High Volume) - Compact */}
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs pt-1">
-                                    <div className="bg-slate-50/80 border border-slate-200 rounded-lg p-2 flex items-center justify-between">
-                                        <div>
-                                            <span className="text-slate-600 font-bold uppercase text-[10px] tracking-wider block">Transporter 194C(6) Missing PAN Scrutiny</span>
-                                            <p className="text-[10px] text-slate-500">Without valid PAN subject to 20% TDS u/s 206AA.</p>
-                                        </div>
-                                        <span className="text-xs font-bold font-mono text-rose-700 px-2 py-0.5 bg-white border border-rose-200 rounded-md shrink-0">
-                                            {verification?.journal?.tds194C_MissingPanCount ?? 0} Vouchers
-                                        </span>
-                                    </div>
-                                    <div className="bg-slate-50/80 border border-slate-200 rounded-lg p-2 flex items-center justify-between">
-                                        <div>
-                                            <span className="text-slate-600 font-bold uppercase text-[10px] tracking-wider block">Section 194Q High Volume Purchase (&gt; ₹50L)</span>
-                                            <p className="text-[10px] text-slate-500">Aggregate goods purchase &gt; ₹50L subject to 0.1% TDS.</p>
-                                        </div>
-                                        <span className="text-xs font-bold font-mono text-blue-700 px-2 py-0.5 bg-white border border-blue-200 rounded-md shrink-0">
-                                            {verification?.journal?.tds194Q_HighVolumeCount ?? 0} Vendors
-                                        </span>
-                                    </div>
-                                </div>
-
-                                {/* ─── TDS Excel Working Paper Attachment (Audit Evidence) ─── */}
-                                <input
-                                    ref={tdsFileInputRef}
-                                    type="file"
-                                    accept=".xlsx,.xls,.csv"
-                                    onChange={handleTdsFileUpload}
-                                    className="hidden"
-                                />
-                                {verification?.journal?.excelAttachment ? (
-                                    <div className="bg-purple-50/70 border border-purple-200/90 rounded-lg p-2.5 flex items-center justify-between flex-wrap gap-2 shadow-2xs">
-                                        <div className="flex items-center gap-2.5">
-                                            <div className="w-7 h-7 rounded-lg bg-purple-100 border border-purple-200 flex items-center justify-center shrink-0">
-                                                <FileSpreadsheet className="w-4 h-4 text-purple-700" />
-                                            </div>
-                                            <div>
-                                                <div className="flex items-center gap-2 flex-wrap">
-                                                    <span className="text-xs font-bold text-slate-900 font-mono">
-                                                        {verification.journal.excelAttachment.fileName}
-                                                    </span>
-                                                    <span className="px-1.5 py-0.2 rounded-full text-[9.5px] font-bold bg-purple-600 text-white uppercase tracking-wider">
-                                                        TDS Working Attached
-                                                    </span>
-                                                </div>
-                                                <div className="text-[10px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
-                                                    {verification.journal.excelAttachment.fileSize && (
-                                                        <span>{(verification.journal.excelAttachment.fileSize / 1024).toFixed(1)} KB</span>
-                                                    )}
-                                                    {verification.journal.excelAttachment.uploadedAt && (
-                                                        <span>· Attached on {verification.journal.excelAttachment.uploadedAt}</span>
-                                                    )}
-                                                    {verification.journal.excelAttachment.uploadedBy && (
-                                                        <span>by {verification.journal.excelAttachment.uploadedBy}</span>
-                                                    )}
-                                                    {verification.journal.excelAttachment.filePath && (
-                                                        <span className="font-mono text-slate-600">({verification.journal.excelAttachment.filePath})</span>
-                                                    )}
-                                                </div>
-                                                {verification.journal.excelAttachment.sheetNames && verification.journal.excelAttachment.sheetNames.length > 0 && (
-                                                    <div className="flex items-center gap-1 mt-1 flex-wrap">
-                                                        <span className="text-[9.5px] font-semibold text-slate-500">Sheets ({verification.journal.excelAttachment.sheetNames.length}):</span>
-                                                        {verification.journal.excelAttachment.sheetNames.map((sName, sIdx) => (
-                                                            <span key={sIdx} className="px-1.5 py-0.2 bg-white border border-purple-200 rounded text-[9.5px] font-mono text-purple-800">
-                                                                {sName}
-                                                            </span>
-                                                        ))}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-
-                                        <div className="flex items-center gap-1.5">
-                                            {verification.journal.excelAttachment.fileData && (
-                                                <button
-                                                    type="button"
-                                                    onClick={handleDownloadTdsAttachment}
-                                                    className="px-2.5 py-1 rounded-md bg-purple-600 hover:bg-purple-700 text-white font-bold text-[11px] flex items-center gap-1 transition cursor-pointer shadow-2xs"
-                                                    title="Download attached TDS Excel file"
-                                                >
-                                                    <Download className="w-3 h-3" />
-                                                    <span>Download</span>
-                                                </button>
-                                            )}
-                                            <button
-                                                type="button"
-                                                onClick={() => tdsFileInputRef.current?.click()}
-                                                className="px-2.5 py-1 rounded-md bg-white hover:bg-slate-50 text-slate-700 font-bold text-[11px] flex items-center gap-1 transition cursor-pointer border border-slate-200 shadow-2xs"
-                                                title="Replace attached file"
-                                            >
-                                                <UploadCloud className="w-3 h-3 text-slate-500" />
-                                                <span>Replace</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={handleRemoveTdsAttachment}
-                                                className="p-1 rounded-md bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 transition cursor-pointer border border-slate-200"
-                                                title="Remove attachment"
-                                            >
-                                                <Trash2 className="w-3 h-3" />
-                                            </button>
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <div className="bg-slate-50/70 border border-dashed border-slate-300 rounded-lg p-2.5 flex items-center justify-between flex-wrap gap-2">
-                                        <div className="flex items-center gap-2">
-                                            <div className="w-7 h-7 rounded-md bg-purple-50 border border-purple-200 flex items-center justify-center shrink-0">
-                                                <Paperclip className="w-3.5 h-3.5 text-purple-600" />
-                                            </div>
-                                            <div>
-                                                <span className="text-[11px] font-bold text-slate-800 block">
-                                                    Attach TDS Working Excel (Audit Evidence)
-                                                </span>
-                                                <span className="text-[10px] text-slate-500">
-                                                    Upload Form 26Q / 24Q computation, TRACES 16A matching sheet, or challan working (.xlsx, .xls, .csv)
-                                                </span>
-                                            </div>
-                                        </div>
-
-                                        <div className="flex items-center gap-1.5 flex-wrap">
-                                            <button
-                                                type="button"
-                                                onClick={() => tdsFileInputRef.current?.click()}
-                                                className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold text-[11px] flex items-center gap-1 transition cursor-pointer shadow-2xs"
-                                            >
-                                                <UploadCloud className="w-3 h-3" />
-                                                <span>Choose Excel File</span>
-                                            </button>
-                                            <div className="flex items-center gap-1">
-                                                <input
-                                                    type="text"
-                                                    placeholder="or link file path (E:\TDS_Working.xlsx)..."
-                                                    value={tdsLocalPathInput}
-                                                    onChange={e => setTdsLocalPathInput(e.target.value)}
-                                                    className="w-48 px-2 py-0.5 text-[10.5px] bg-white border border-slate-200 rounded-md focus:outline-hidden focus:border-purple-400"
-                                                />
-                                                <button
-                                                    type="button"
-                                                    onClick={handleLinkTdsLocalPath}
-                                                    className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[10.5px] border border-slate-200 transition cursor-pointer"
-                                                >
-                                                    Link Path
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
-                        {/* 3.4 Bank, Loans & 26AS View */}
-                        {verificationSubTab === 'bank' && (
-                            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-6">
-                                {/* Top Header & Action Controls */}
-                                <div className="flex items-center justify-between flex-wrap gap-4 pb-4 border-b border-slate-100">
-                                    <div>
-                                        <div className="flex items-center gap-2">
-                                            <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block" />
-                                            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                                                3.4 Bank Statements, Loan Interest &amp; Form 26AS / AIS Reco
-                                            </h3>
-                                        </div>
-                                        <p className="text-xs text-slate-500 mt-0.5">
-                                            Substantive 4-column reconciliation of all Banking Facilities (Savings/Current), Borrowing Lines (CC/OD/Term Loans), and Investments (FD). Junior auditors can record balances, match statuses, and select or type self comments.
-                                        </p>
-                                    </div>
-
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                        <button
-                                            type="button"
-                                            onClick={() => handleAddBankFacility('Bank Account')}
-                                            className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-                                        >
-                                            <Plus className="w-3.5 h-3.5" />
-                                            <span>Add Bank / Facility</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={handleResetBankFacilities}
-                                            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer border border-slate-200"
-                                            title="Reset to 4 default facilities"
-                                        >
-                                            <RotateCcw className="w-3.5 h-3.5" />
-                                            <span>Reset Defaults</span>
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* Summary Stat Chips */}
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col">
-                                        <span className="text-slate-500 text-[11px] font-semibold uppercase">Total Facilities</span>
-                                        <span className="text-base font-bold font-mono text-slate-900 mt-0.5">{bankFacilitiesTotals.totalCount} Monitored</span>
-                                    </div>
-                                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col">
-                                        <span className="text-slate-500 text-[11px] font-semibold uppercase">Total Closing Balance</span>
-                                        <span className={`text-base font-bold font-mono mt-0.5 ${bankFacilitiesTotals.totalBalance < 0 ? 'text-rose-700' : 'text-slate-900'}`}>
-                                            ₹{bankFacilitiesTotals.totalBalance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                        </span>
-                                    </div>
-                                    <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3 flex flex-col">
-                                        <span className="text-emerald-700 text-[11px] font-semibold uppercase flex items-center gap-1">
-                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                            <span>Matched</span>
-                                        </span>
-                                        <span className="text-base font-bold font-mono text-emerald-800 mt-0.5">{bankFacilitiesTotals.matchCount} Accounts</span>
-                                    </div>
-                                    <div className={`rounded-xl p-3 flex flex-col border ${bankFacilitiesTotals.notMatchedCount > 0 ? 'bg-rose-50 border-rose-200' : 'bg-slate-50 border-slate-200'}`}>
-                                        <span className={`text-[11px] font-semibold uppercase flex items-center gap-1 ${bankFacilitiesTotals.notMatchedCount > 0 ? 'text-rose-700' : 'text-slate-500'}`}>
-                                            <AlertTriangle className={`w-3.5 h-3.5 ${bankFacilitiesTotals.notMatchedCount > 0 ? 'text-rose-600' : 'text-slate-500'}`} />
-                                            <span>Unmatched / Review</span>
-                                        </span>
-                                        <span className={`text-base font-bold font-mono mt-0.5 ${bankFacilitiesTotals.notMatchedCount > 0 ? 'text-rose-800' : 'text-slate-700'}`}>
-                                            {bankFacilitiesTotals.notMatchedCount} Discrepant · {bankFacilitiesTotals.selfCommentCount} Comments
-                                        </span>
-                                    </div>
-                                </div>
-
-                                {/* 4-COLUMN RECONCILIATION TABLE */}
-                                <div className="overflow-x-auto rounded-xl border border-slate-200">
-                                    <table className="w-full text-left border-collapse text-xs">
-                                        <thead>
-                                            <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-700 font-bold uppercase tracking-wider text-[11px]">
-                                                <th className="p-3 w-[20%]">1. Type</th>
-                                                <th className="p-3 w-[24%] px-4">2. Account / Facility Name</th>
-                                                <th className="p-3 w-[20%] text-right px-4">3. Balance (₹)</th>
-                                                <th className="p-3 w-[32%] text-left px-4">4. Status (Match / Not Matched / Self Comment) &amp; Comment</th>
-                                                <th className="p-3 w-[4%] text-center">Action</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-200">
-                                            {bankFacilitiesData.map((item, index) => {
-                                                return (
-                                                    <tr key={item.id} className="hover:bg-slate-50/60 transition">
-                                                        {/* Col 1: Type Dropdown */}
-                                                        <td className="p-2.5 align-top">
-                                                            <select
-                                                                value={item.facilityType}
-                                                                onChange={e => handleUpdateBankFacility(item.id, 'facilityType', e.target.value as BankFacilityType)}
-                                                                className="w-full text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs"
-                                                            >
-                                                                {BANK_FACILITY_TYPES.map(ft => (
-                                                                    <option key={ft} value={ft}>{ft}</option>
-                                                                ))}
-                                                            </select>
-                                                            <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500">
-                                                                <Landmark className="w-3 h-3 text-slate-500" />
-                                                                <span>Facility #{index + 1}</span>
-                                                            </div>
-                                                        </td>
-
-                                                        {/* Col 2: Name / Particulars Input */}
-                                                        <td className="p-2.5 align-top">
-                                                            <input
-                                                                type="text"
-                                                                value={item.name}
-                                                                onChange={e => handleUpdateBankFacility(item.id, 'name', e.target.value)}
-                                                                placeholder="e.g. HDFC Current A/c 502000..., SBI CC A/c, ICICI FD 4921"
-                                                                className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs font-medium"
-                                                            />
-                                                            <span className="text-[10px] text-slate-500 block mt-0.5">
-                                                                Bank / Branch / A/c No.
-                                                            </span>
-                                                        </td>
-
-                                                        {/* Col 3: Balance (₹) Numeric Input */}
-                                                        <td className="p-2.5 align-top text-right pr-4">
-                                                            <div className="relative">
-                                                                <input
-                                                                    type="number"
-                                                                    step="any"
-                                                                    value={item.balance === 0 ? '' : item.balance}
-                                                                    onChange={e => handleUpdateBankFacility(item.id, 'balance', e.target.value)}
-                                                                    placeholder="0.00"
-                                                                    className="w-full text-xs font-mono text-right pr-2 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs font-semibold"
-                                                                />
-                                                            </div>
-                                                            <span className={`text-[10px] font-mono block mt-0.5 ${Number(item.balance || 0) < 0 ? 'text-rose-600 font-bold' : 'text-slate-500'}`}>
-                                                                ₹{Number(item.balance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                                            </span>
-                                                        </td>
-
-                                                        {/* Col 4: Status Dropdown & Comment with Quick-Select Dropdown Button */}
-                                                        <td className="p-2.5 align-top text-left pl-4 space-y-1.5">
-                                                            {/* Top row: Status Dropdown */}
-                                                            <div className="flex items-center gap-2">
-                                                                <select
-                                                                    value={item.status}
-                                                                    onChange={e => handleUpdateBankFacility(item.id, 'status', e.target.value as BankMatchStatus)}
-                                                                    className={`text-xs font-bold px-2.5 py-1.5 rounded-lg border focus:outline-none shadow-2xs ${
-                                                                        item.status === 'Match'
-                                                                            ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                                                                            : item.status === 'Not Matched'
-                                                                            ? 'bg-rose-50 border-rose-300 text-rose-800'
-                                                                            : 'bg-amber-50 border-amber-300 text-amber-800'
-                                                                    }`}
-                                                                >
-                                                                    <option value="Match">✓ Match</option>
-                                                                    <option value="Not Matched">✗ Not Matched</option>
-                                                                    <option value="Self Comment">✎ Self Comment</option>
-                                                                </select>
-                                                            </div>
-
-                                                            {/* Bottom row: Free text box + quick-select dropdown button */}
-                                                            <div className="flex items-center gap-1.5">
-                                                                <input
-                                                                    type="text"
-                                                                    value={item.comment || ''}
-                                                                    onChange={e => handleUpdateBankFacility(item.id, 'comment', e.target.value)}
-                                                                    placeholder="Type self comment or pick preset..."
-                                                                    className="flex-1 text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs"
-                                                                />
-                                                                <select
-                                                                    value=""
-                                                                    onChange={e => {
-                                                                        if (e.target.value) {
-                                                                            handleUpdateBankFacility(item.id, 'comment', e.target.value);
-                                                                        }
-                                                                    }}
-                                                                    className="text-xs px-2 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100 font-semibold focus:outline-none cursor-pointer max-w-[130px]"
-                                                                    title="Quick-Select Predefined Audit Comment"
-                                                                >
-                                                                    <option value="" disabled>⚡ Presets...</option>
-                                                                    {STANDARD_BANK_AUDIT_COMMENTS.map((comm, cIdx) => (
-                                                                        <option key={cIdx} value={comm}>{comm}</option>
-                                                                    ))}
-                                                                </select>
-                                                            </div>
-                                                        </td>
-
-                                                        {/* Delete Row Action */}
-                                                        <td className="p-2.5 align-middle text-center">
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleDeleteBankFacility(item.id)}
-                                                                className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-500 hover:text-rose-600 transition cursor-pointer"
-                                                                title="Delete facility row"
-                                                            >
-                                                                <Trash2 className="w-3.5 h-3.5" />
-                                                            </button>
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                        <tfoot>
-                                            <tr className="bg-slate-50 text-slate-900 font-bold text-xs">
-                                                <td className="p-3">FULL TOTAL ({bankFacilitiesTotals.totalCount} ACCOUNTS)</td>
-                                                <td className="p-3 text-slate-700 text-[11px] font-normal">
-                                                    {bankFacilitiesTotals.matchCount} Matched · {bankFacilitiesTotals.notMatchedCount} Discrepancies · {bankFacilitiesTotals.selfCommentCount} Self Comments
-                                                </td>
-                                                <td className="p-3 text-right font-mono text-emerald-300 text-sm">
-                                                    ₹{bankFacilitiesTotals.totalBalance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                                </td>
-                                                <td colSpan={2} className="p-3">
-                                                    <span className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 ${
-                                                        bankFacilitiesTotals.isAllMatched
-                                                            ? 'bg-emerald-800 text-emerald-100'
-                                                            : 'bg-amber-800 text-amber-100'
-                                                    }`}>
-                                                        {bankFacilitiesTotals.isAllMatched ? '✓ All Accounts Reconciled' : '⚠ Action / Self Comments Active'}
-                                                    </span>
-                                                </td>
-                                            </tr>
-                                        </tfoot>
-                                    </table>
-                                </div>
-
-                                {/* Quick Add Buttons Bar */}
-                                <div className="flex items-center justify-between flex-wrap gap-2 pt-2">
-                                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                                        <span>Quick Add:</span>
-                                        {BANK_FACILITY_TYPES.map(ft => (
-                                            <button
-                                                key={ft}
-                                                type="button"
-                                                onClick={() => handleAddBankFacility(ft)}
-                                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 border border-slate-200 font-semibold transition cursor-pointer text-[11px]"
-                                            >
-                                                + {ft}
-                                            </button>
-                                        ))}
-                                    </div>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => handleAddBankFacility('Bank Account')}
-                                        className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-                                    >
-                                        <Plus className="w-3.5 h-3.5" />
-                                        <span>Add Row</span>
-                                    </button>
-                                </div>
-
-                                {/* Statutory Banking Scrutiny & 26AS/AIS Cards */}
-                                <div className="pt-4 border-t border-slate-100 space-y-3">
-                                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
-                                        <ShieldAlert className="w-3.5 h-3.5 text-indigo-600" />
-                                        <span>Statutory Banking Scrutiny &amp; Form 26AS / AIS SFT Checks</span>
-                                    </h4>
-
-                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                                            <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Stale Cheques (&gt; 3 Months)</span>
-                                            <span className="text-lg font-bold font-mono text-amber-700">{verification?.bankLoans?.staleChequesCount ?? 0} Cheques</span>
-                                            <p className="text-[11px] text-slate-500 mt-1">Requires reversal or re-issue under Companies Act</p>
-                                        </div>
-                                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                                            <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Loan Interest Servicing</span>
-                                            <span className="text-lg font-bold font-mono text-emerald-700">{verification?.bankLoans?.interestServicingCheck || 'Serviced Regularly'}</span>
-                                            <p className="text-[11px] text-slate-500 mt-1">Tested against loan agreement EMI schedules</p>
-                                        </div>
-                                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                                            <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Form 26AS Tax Discrepancy</span>
-                                            <span className="text-lg font-bold font-mono text-rose-700">₹{(verification?.bankLoans?.form26AS_MismatchAmount ?? 0).toLocaleString('en-IN')}</span>
-                                            <p className="text-[11px] text-slate-500 mt-1">Difference between Books TDS and 26AS TDS credits</p>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* 3.5 ROC Charges View */}
-                        {verificationSubTab === 'roc' && (
-                            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-6">
-                                {/* Top Header & Action Controls */}
-                                <div className="flex items-center justify-between flex-wrap gap-4 pb-4 border-b border-slate-100">
-                                    <div>
-                                        <div className="flex items-center gap-2">
-                                            <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block" />
-                                            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                                                3.5 New Borrowings &amp; ROC Charge Creation / Satisfaction (CHG-1 / CHG-4)
-                                            </h3>
-                                        </div>
-                                        <p className="text-xs text-slate-500 mt-0.5">
-                                            Substantive loan-to-charge mapping under Section 77(1) of the Companies Act 2013 and Section 269SS of the Income Tax Act. Junior auditors can map each loan to verify whether charges have been created with the MCA.
-                                        </p>
-                                    </div>
-
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                        <button
-                                            type="button"
-                                            onClick={() => handleAddRocLoan('Secured Term Loan')}
-                                            className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-                                        >
-                                            <Plus className="w-3.5 h-3.5" />
-                                            <span>Add Loan / Borrowing</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={handleResetRocLoans}
-                                            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer border border-slate-200"
-                                            title="Reset to standard default borrowings"
-                                        >
-                                            <RotateCcw className="w-3.5 h-3.5" />
-                                            <span>Reset Defaults</span>
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* Summary Stat Chips */}
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col">
-                                        <span className="text-slate-500 text-[11px] font-semibold uppercase">Total Borrowings</span>
-                                        <span className="text-base font-bold font-mono text-slate-900 mt-0.5">{rocLoansTotals.totalCount} Monitored</span>
-                                    </div>
-                                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col">
-                                        <span className="text-slate-500 text-[11px] font-semibold uppercase">Total Loan Sanctioned</span>
-                                        <span className="text-base font-bold font-mono text-slate-900 mt-0.5">
-                                            ₹{rocLoansTotals.totalSanctioned.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                        </span>
-                                    </div>
-                                    <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3 flex flex-col">
-                                        <span className="text-emerald-700 text-[11px] font-semibold uppercase flex items-center gap-1">
-                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                            <span>Charges Created</span>
-                                        </span>
-                                        <span className="text-base font-bold font-mono text-emerald-800 mt-0.5">
-                                            {rocLoansTotals.createdCount} Registered (CHG-1)
-                                        </span>
-                                    </div>
-                                    <div className={`rounded-xl p-3 flex flex-col border ${
-                                        rocLoansTotals.overdueCount > 0 || rocLoansTotals.cashViolationCount > 0
-                                            ? 'bg-rose-50 border-rose-200'
-                                            : rocLoansTotals.pendingCount > 0
-                                            ? 'bg-amber-50 border-amber-200'
-                                            : 'bg-slate-50 border-slate-200'
-                                    }`}>
-                                        <span className={`text-[11px] font-semibold uppercase flex items-center gap-1 ${
-                                            rocLoansTotals.overdueCount > 0 || rocLoansTotals.cashViolationCount > 0
-                                                ? 'text-rose-700'
-                                                : rocLoansTotals.pendingCount > 0
-                                                ? 'text-amber-700'
-                                                : 'text-slate-500'
-                                        }`}>
-                                            <AlertTriangle className={`w-3.5 h-3.5 ${
-                                                rocLoansTotals.overdueCount > 0 || rocLoansTotals.cashViolationCount > 0
-                                                    ? 'text-rose-600'
-                                                    : rocLoansTotals.pendingCount > 0
-                                                    ? 'text-amber-600'
-                                                    : 'text-slate-500'
-                                            }`} />
-                                            <span>Charge &amp; 269SS Alerts</span>
-                                        </span>
-                                        <span className={`text-base font-bold font-mono mt-0.5 ${
-                                            rocLoansTotals.overdueCount > 0 || rocLoansTotals.cashViolationCount > 0
-                                                ? 'text-rose-800'
-                                                : rocLoansTotals.pendingCount > 0
-                                                ? 'text-amber-800'
-                                                : 'text-slate-700'
-                                        }`}>
-                                            {rocLoansTotals.overdueCount} Overdue · {rocLoansTotals.pendingCount} Pending · {rocLoansTotals.cashViolationCount} Cash
-                                        </span>
-                                    </div>
-                                </div>
-
-                                {/* LOAN-TO-CHARGE MAPPING TABLE */}
-                                <div className="overflow-x-auto rounded-xl border border-slate-200">
-                                    <table className="w-full text-left border-collapse text-xs">
-                                        <thead>
-                                            <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-700 font-bold uppercase tracking-wider text-[11px]">
-                                                <th className="p-3 w-[20%]">1. Lender / Facility Name</th>
-                                                <th className="p-3 w-[15%]">2. Category</th>
-                                                <th className="p-3 w-[14%] min-w-[120px] text-right">3. Loan Amount (₹)</th>
-                                                <th className="p-3 w-[18%]">4. Charge Created Status (CHG-1 / 4)</th>
-                                                <th className="p-3 w-[11%]">5. MCA SRN / Ref</th>
-                                                <th className="p-3 w-[10%]">6. Sec 269SS</th>
-                                                <th className="p-3 w-[8%]">7. Remarks</th>
-                                                <th className="p-3 w-[4%] text-center">Action</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-200">
-                                            {rocLoansData.map((item, index) => {
-                                                return (
-                                                    <tr key={item.id} className="hover:bg-slate-50/60 transition">
-                                                        {/* Col 1: Lender Name */}
-                                                        <td className="p-2.5 align-top">
-                                                            <input
-                                                                type="text"
-                                                                value={item.lenderName}
-                                                                onChange={e => handleUpdateRocLoan(item.id, 'lenderName', e.target.value)}
-                                                                placeholder="e.g. HDFC Bank Term Loan, SBI CC"
-                                                                className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs font-medium"
-                                                            />
-                                                            <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500">
-                                                                <Building2 className="w-3 h-3 text-slate-500" />
-                                                                <span>Borrowing #{index + 1}</span>
-                                                            </div>
-                                                        </td>
-
-                                                        {/* Col 2: Category Dropdown */}
-                                                        <td className="p-2.5 align-top">
-                                                            <select
-                                                                value={item.category}
-                                                                onChange={e => handleUpdateRocLoan(item.id, 'category', e.target.value as RocLoanCategory)}
-                                                                className="w-full text-xs font-semibold px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs"
-                                                            >
-                                                                {ROC_LOAN_CATEGORIES.map(cat => (
-                                                                    <option key={cat} value={cat}>{cat}</option>
-                                                                ))}
-                                                            </select>
-                                                        </td>
-
-                                                        {/* Col 3: Sanctioned Amount */}
-                                                        <td className="p-2.5 align-top text-right min-w-[120px]">
-                                                            <input
-                                                                type="number"
-                                                                step="any"
-                                                                value={item.sanctionedAmount === 0 ? '' : item.sanctionedAmount}
-                                                                onChange={e => handleUpdateRocLoan(item.id, 'sanctionedAmount', e.target.value)}
-                                                                placeholder="0.00"
-                                                                className="w-full text-xs font-mono text-right pr-2 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs font-semibold"
-                                                            />
-                                                            <span className="text-[10px] font-mono block mt-0.5 text-slate-500">
-                                                                ₹{Number(item.sanctionedAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                                            </span>
-                                                        </td>
-
-                                                        {/* Col 4: Charge Creation Status Dropdown */}
-                                                        <td className="p-2.5 align-top">
-                                                            <select
-                                                                value={item.chargeStatus}
-                                                                onChange={e => handleUpdateRocLoan(item.id, 'chargeStatus', e.target.value as RocChargeStatus)}
-                                                                className={`w-full text-xs font-bold px-2 py-1.5 rounded-lg border focus:outline-none shadow-2xs ${
-                                                                    item.chargeStatus.includes('Created')
-                                                                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                                                                        : item.chargeStatus.includes('Overdue')
-                                                                        ? 'bg-rose-50 border-rose-300 text-rose-800'
-                                                                        : item.chargeStatus.includes('Pending')
-                                                                        ? 'bg-amber-50 border-amber-300 text-amber-800'
-                                                                        : item.chargeStatus.includes('Satisfied')
-                                                                        ? 'bg-blue-50 border-blue-300 text-blue-800'
-                                                                        : 'bg-slate-50 border-slate-300 text-slate-700'
-                                                                }`}
-                                                            >
-                                                                {ROC_CHARGE_STATUSES.map(st => (
-                                                                    <option key={st} value={st}>{st}</option>
-                                                                ))}
-                                                            </select>
-                                                            <span className="text-[10px] text-slate-500 block mt-0.5">
-                                                                {item.chargeStatus.includes('Created') ? '✓ Form CHG-1 Registered' : item.chargeStatus.includes('Overdue') ? '⚠ Section 77(1) Breach' : 'MCA Status'}
-                                                            </span>
-                                                        </td>
-
-                                                        {/* Col 5: MCA SRN / Ref */}
-                                                        <td className="p-2.5 align-top">
-                                                            <input
-                                                                type="text"
-                                                                value={item.mcaSrnOrChgNumber || ''}
-                                                                onChange={e => handleUpdateRocLoan(item.id, 'mcaSrnOrChgNumber', e.target.value)}
-                                                                placeholder="SRN: F..."
-                                                                className="w-full text-xs font-mono px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs"
-                                                            />
-                                                        </td>
-
-                                                        {/* Col 6: Sec 269SS Check Dropdown */}
-                                                        <td className="p-2.5 align-top">
-                                                            <select
-                                                                value={item.isCashReceipt ? 'cash' : 'bank'}
-                                                                onChange={e => handleUpdateRocLoan(item.id, 'isCashReceipt', e.target.value === 'cash')}
-                                                                className={`w-full text-xs font-bold px-2 py-1.5 rounded-lg border focus:outline-none shadow-2xs ${
-                                                                    item.isCashReceipt && (item.sanctionedAmount >= 20000)
-                                                                        ? 'bg-rose-50 border-rose-300 text-rose-800'
-                                                                        : 'bg-slate-50 border-slate-200 text-slate-700'
-                                                                }`}
-                                                            >
-                                                                <option value="bank">Banking Channel</option>
-                                                                <option value="cash">Cash ≥ ₹20k (Violation)</option>
-                                                            </select>
-                                                        </td>
-
-                                                        {/* Col 7: Remarks & Quick Presets */}
-                                                        <td className="p-2.5 align-top space-y-1">
-                                                            <input
-                                                                type="text"
-                                                                value={item.remarks || ''}
-                                                                onChange={e => handleUpdateRocLoan(item.id, 'remarks', e.target.value)}
-                                                                placeholder="Auditor observation..."
-                                                                className="w-full text-xs px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs"
-                                                            />
-                                                            <select
-                                                                value=""
-                                                                onChange={e => {
-                                                                    if (e.target.value) {
-                                                                        handleUpdateRocLoan(item.id, 'remarks', e.target.value);
-                                                                    }
-                                                                }}
-                                                                className="w-full text-[11px] px-1.5 py-1 rounded border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 font-semibold focus:outline-none cursor-pointer"
-                                                                title="Quick-Select Predefined Audit Comment"
-                                                            >
-                                                                <option value="" disabled>⚡ Presets...</option>
-                                                                {STANDARD_ROC_AUDIT_COMMENTS.map((comm, cIdx) => (
-                                                                    <option key={cIdx} value={comm}>{comm}</option>
-                                                                ))}
-                                                            </select>
-                                                        </td>
-
-                                                        {/* Col 8: Action Delete */}
-                                                        <td className="p-2.5 align-middle text-center">
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleDeleteRocLoan(item.id)}
-                                                                className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-500 hover:text-rose-600 transition cursor-pointer"
-                                                                title="Delete borrowing record"
-                                                            >
-                                                                <Trash2 className="w-3.5 h-3.5" />
-                                                            </button>
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                        <tfoot>
-                                            <tr className="bg-slate-50 text-slate-900 font-bold text-xs">
-                                                <td className="p-3">FULL TOTAL ({rocLoansTotals.totalCount} BORROWINGS)</td>
-                                                <td className="p-3 text-slate-700 text-[11px] font-normal">
-                                                    {rocLoansTotals.createdCount} Charges Created · {rocLoansTotals.pendingCount} Pending · {rocLoansTotals.unsecuredCount} Unsecured
-                                                </td>
-                                                <td className="p-3 text-right font-mono text-emerald-300 text-sm">
-                                                    ₹{rocLoansTotals.totalSanctioned.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                                </td>
-                                                <td colSpan={2} className="p-3">
-                                                    <span className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 ${
-                                                        rocLoansTotals.isFullyCompliant
-                                                            ? 'bg-emerald-800 text-emerald-100'
-                                                            : 'bg-amber-800 text-amber-100'
-                                                    }`}>
-                                                        {rocLoansTotals.isFullyCompliant ? '✓ All Charges Registered with MCA' : '⚠ Action Required: Pending Charges / Cash Violations'}
-                                                    </span>
-                                                </td>
-                                                <td colSpan={3} className="p-3 text-right text-slate-500 text-[11px] font-normal">
-                                                    Section 77(1) Companies Act &amp; Sec 269SS Verified
-                                                </td>
-                                            </tr>
-                                        </tfoot>
-                                    </table>
-                                </div>
-
-                                {/* Quick Add Buttons Bar */}
-                                <div className="flex items-center justify-between flex-wrap gap-2 pt-2">
-                                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                                        <span>Quick Add:</span>
-                                        {ROC_LOAN_CATEGORIES.map(cat => (
-                                            <button
-                                                key={cat}
-                                                type="button"
-                                                onClick={() => handleAddRocLoan(cat)}
-                                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 border border-slate-200 font-semibold transition cursor-pointer text-[11px]"
-                                            >
-                                                + {cat}
-                                            </button>
-                                        ))}
-                                    </div>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => handleAddRocLoan('Secured Term Loan')}
-                                        className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-                                    >
-                                        <Plus className="w-3.5 h-3.5" />
-                                        <span>Add Borrowing Row</span>
-                                    </button>
-                                </div>
-
-                                {/* Statutory Scrutiny Cards */}
-                                <div className="pt-4 border-t border-slate-100 space-y-3">
-                                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
-                                        <ShieldAlert className="w-3.5 h-3.5 text-indigo-600" />
-                                        <span>ROC Statutory Compliance Cards &amp; MCA Scrutiny Indicators</span>
-                                    </h4>
-
-                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                                            <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Total Borrowings Monitored</span>
-                                            <span className="text-lg font-bold font-mono text-slate-900">
-                                                {verification?.rocLoans?.newLoansCount ?? 0} (₹{(verification?.rocLoans?.newLoansTotalAmount ?? 0).toLocaleString('en-IN')})
-                                            </span>
-                                            <p className="text-[11px] text-slate-500 mt-1">Cross-checked with bank sanction letters</p>
-                                        </div>
-                                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                                            <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Sec 269SS Cash Loans Violation</span>
-                                            <span className={`text-lg font-bold font-mono ${
-                                                (verification?.rocLoans?.cashLoansSec269SS_Count ?? 0) > 0 ? 'text-rose-700' : 'text-emerald-700'
-                                            }`}>
-                                                {verification?.rocLoans?.cashLoansSec269SS_Count ?? 0} Violations
-                                            </span>
-                                            <p className="text-[11px] text-slate-500 mt-1">Cash receipt ≥ ₹20,000 carries 100% equivalent penalty</p>
-                                        </div>
-                                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                                            <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Pending Form CHG-1 (&gt; 30 Days)</span>
-                                            <span className={`text-lg font-bold font-mono ${
-                                                (verification?.rocLoans?.formCHG1_PendingCount ?? 0) > 0 ? 'text-amber-700' : 'text-emerald-700'
-                                            }`}>
-                                                {verification?.rocLoans?.formCHG1_PendingCount ?? 0} Charges Pending
-                                            </span>
-                                            <p className="text-[11px] text-slate-500 mt-1">Must be registered within 30 days of creation u/s 77(1)</p>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* 3.6 Cash 40A(3) & FA ITC View */}
-                        {verificationSubTab === 'cash' && (
-                            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-4">
-                                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                                    3.6 Cash Compliance u/s 40A(3), Daily Negative Cash &amp; FA Additions
-                                </h3>
-
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                                    <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                                        <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Cash Paid &gt; ₹10,000 u/s 40A(3)</span>
-                                        <span className="text-lg font-bold font-mono text-rose-700">
-                                            {verification?.cashCompliance?.cashPaymentsExceeding10kCount ?? 0} (₹{(verification?.cashCompliance?.cashPaymentsExceeding10kAmount ?? 0).toLocaleString('en-IN')})
-                                        </span>
-                                    </div>
-                                    <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                                        <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Negative Cash Balance Days</span>
-                                        <span className="text-lg font-bold font-mono text-amber-700">{verification?.cashCompliance?.negativeCashDaysCount ?? 0} Days</span>
-                                    </div>
-                                    <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                                        <span className="text-slate-500 font-bold uppercase tracking-wider block mb-1">Fixed Asset Ineligible ITC u/s 17(5)</span>
-                                        <span className="text-lg font-bold font-mono text-rose-700">₹{(verification?.cashCompliance?.fixedAssetIneligibleItcAmount ?? 0).toLocaleString('en-IN')}</span>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* 3.7 Labor Statutory Compliances vs Salary Sheets */}
-                        {verificationSubTab === 'labor' && (
-                            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 space-y-6">
-                                <div className="flex items-center justify-between flex-wrap gap-2">
-                                    <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                                        <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                                        <span>3.7 Labor Statutory Compliances vs Salary Sheets (PF / ESIC / PT)</span>
-                                    </h3>
-                                    {verification?.labor?.isPfDelayedSec36_1_va && (
-                                        <span className="px-3 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold text-xs flex items-center gap-1.5">
-                                            <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                                            <span>Sec 36(1)(va) Permanent Disallowance</span>
-                                        </span>
-                                    )}
-                                </div>
-
-                                {/* Comparative Cards */}
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-5 text-xs">
-                                    {/* PF */}
-                                    <div className="bg-slate-50 border border-slate-200 p-5 rounded-2xl space-y-2.5">
-                                        <span className="font-bold text-slate-900 text-sm block">Provident Fund (PF)</span>
-                                        <div className="flex justify-between text-slate-600">
-                                            <span>Employee Share (12%):</span>
-                                            <span className="font-mono font-bold text-slate-900">₹{(verification?.labor?.pfEmployeeShareCalculated ?? 0).toLocaleString('en-IN')}</span>
-                                        </div>
-                                        <div className="flex justify-between text-slate-600">
-                                            <span>Employer Share (12%):</span>
-                                            <span className="font-mono font-bold text-slate-900">₹{(verification?.labor?.pfEmployerShareCalculated ?? 0).toLocaleString('en-IN')}</span>
-                                        </div>
-                                        <div className="flex justify-between text-slate-600">
-                                            <span>Admin &amp; EDLI (1%):</span>
-                                            <span className="font-mono font-bold text-slate-900">₹{(verification?.labor?.pfAdminEdliCalculated ?? 0).toLocaleString('en-IN')}</span>
-                                        </div>
-                                        <div className="pt-2 border-t border-slate-200 flex justify-between font-bold text-slate-900 text-sm">
-                                            <span>Total PF Due:</span>
-                                            <span className="font-mono text-emerald-700">₹{(verification?.labor?.pfTotalCalculated ?? 0).toLocaleString('en-IN')}</span>
-                                        </div>
-                                    </div>
-
-                                    {/* ESIC */}
-                                    <div className="bg-slate-50 border border-slate-200 p-5 rounded-2xl space-y-2.5">
-                                        <span className="font-bold text-slate-900 text-sm block">Employee State Insurance (ESIC)</span>
-                                        <div className="flex justify-between text-slate-600">
-                                            <span>Employee Share (0.75%):</span>
-                                            <span className="font-mono font-bold text-slate-900">₹{(verification?.labor?.esicEmployeeShareCalculated ?? 0).toLocaleString('en-IN')}</span>
-                                        </div>
-                                        <div className="flex justify-between text-slate-600">
-                                            <span>Employer Share (3.25%):</span>
-                                            <span className="font-mono font-bold text-slate-900">₹{(verification?.labor?.esicEmployerShareCalculated ?? 0).toLocaleString('en-IN')}</span>
-                                        </div>
-                                        <div className="pt-2 border-t border-slate-200 flex justify-between font-bold text-slate-900 text-sm">
-                                            <span>Total ESIC Due:</span>
-                                            <span className="font-mono text-emerald-700">₹{(verification?.labor?.esicTotalCalculated ?? 0).toLocaleString('en-IN')}</span>
-                                        </div>
-                                    </div>
-
-                                    {/* PT */}
-                                    <div className="bg-slate-50 border border-slate-200 p-5 rounded-2xl space-y-2.5">
-                                        <span className="font-bold text-slate-900 text-sm block">Professional Tax (PT)</span>
-                                        <div className="flex justify-between text-slate-600">
-                                            <span>PT Slab Deductions:</span>
-                                            <span className="font-mono font-bold text-slate-900">₹{(verification?.labor?.ptDeductedCalculated ?? 0).toLocaleString('en-IN')}</span>
-                                        </div>
-                                        <div className="pt-2 border-t border-slate-200 flex justify-between font-bold text-slate-900 text-sm">
-                                            <span>Total PT Due:</span>
-                                            <span className="font-mono text-emerald-700">₹{(verification?.labor?.ptDeductedCalculated ?? 0).toLocaleString('en-IN')}</span>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {/* Section 36(1)(va) Due Date Scrutiny Banner */}
-                                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
-                                    <span className="font-bold text-slate-900 block">Deposit Deadlines vs Actual Challan Deposit Dates (Sec 36(1)(va))</span>
-                                    <p className="text-slate-600 text-[11px] leading-relaxed">
-                                        As per Supreme Court ruling in <em>Checkmate Services P. Ltd</em>, employee contributions to PF/ESIC deposited after the 15th of the succeeding month are permanently disallowed as expenses and cannot be allowed even if paid before the ITR filing due date.
-                                    </p>
-                                    {(verification?.labor?.permanentDisallowanceExposure ?? 0) > 0 && (
-                                        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 font-bold text-rose-800">
-                                            Exposure Identified: ₹{(verification?.labor?.permanentDisallowanceExposure ?? 0).toLocaleString('en-IN')} permanently disallowed u/s 36(1)(va).
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        )}
-                    </div>
+                    <VerificationStep checkStatus={checkStatus} checkDone={checkDone} onToggleCheckDone={handleToggleCheckDone} onJuniorNoteChange={handleJuniorNoteChange} handleLoadPurchaseRecoRun={handleLoadPurchaseRecoRun} isLoadingPurchaseReco={isLoadingPurchaseReco} purchaseRecoOverwrite={purchaseRecoOverwrite} setPurchaseRecoOverwrite={setPurchaseRecoOverwrite} purchaseRecoSource={purchaseRecoSource} handleLoadSalesRecoFolderRun={handleLoadSalesRecoFolderRun} handleUpdateFixedAsset={handleUpdateFixedAsset} handleSyncProvisionsFromTally={handleSyncProvisionsFromTally} handleUpdateProvisionFlag={handleUpdateProvisionFlag} handleUpdateProvisionRemark={handleUpdateProvisionRemark} handleSyncCapitalFromTally={handleSyncCapitalFromTally} isSyncingCapital={isSyncingCapital} handleSyncLoansFromTally={handleSyncLoansFromTally} isSyncingLoans={isSyncingLoans} handleSyncDebtorsFromTally={handleSyncDebtorsFromTally} handleUpdatePartyRemark={handleUpdatePartyRemark} handleSelectPartyTdsRun={handleSelectPartyTdsRun} partyTdsRunId={partyTdsRunId} isSyncingParties={isSyncingParties} isSyncingExpenses={isSyncingExpenses} handleSyncExpensesFromTally={handleSyncExpensesFromTally} handleSaveQueryRemark={handleSaveQueryRemark} tdsRecon={verification?.bankLoans?.tdsRecon} handleScanTdsLedgers={handleScanTdsLedgers} isScanningTdsLedgers={isScanningTdsLedgers} tdsLedgerOptions={tdsLedgerOptions} handleSelectTdsLedger={handleSelectTdsLedger} isSyncingTds={isSyncingTds} handleUpload26AS={handleUpload26AS} isUploadingTds={isUploadingTds} handleToggleQueryCleared={handleToggleQueryCleared}isSyncingProvisions={isSyncingProvisions} handleConnectTally={handleConnectTally} handleSyncBanksFromTally={handleSyncBanksFromTally} isTallyOnline={isTallyOnline} isPingingTally={isPingingTally} isSyncingBanks={isSyncingBanks} tallyCompanyName={tallyCompanyName} gstClients={gstClients} recoClientGstin={recoClientGstin} setRecoClientGstin={setRecoClientGstin} purchaseRecoRuns={purchaseRecoRuns} selectedPurchaseRunId={selectedPurchaseRunId} setSelectedPurchaseRunId={setSelectedPurchaseRunId}activeGstSubTab={activeGstSubTab} auditHeader={auditHeader} bankAddType={bankAddType} bankFacilitiesTotals={bankFacilitiesTotals} bankPart={bankPart} bankPartFacilities={bankPartFacilities} cashScan={cashScan} cashScanUnsaved={cashScanUnsaved} cashSyncNote={cashSyncNote} filteredTdsRows={filteredTdsRows} handleAddBankFacility={handleAddBankFacility} handleAddRocLoan={handleAddRocLoan} handleAddTdsSection={handleAddTdsSection} handleCashCancel={handleCashCancel} handleCashSave={handleCashSave} handleCashSync={handleCashSync} handleDeleteBankFacility={handleDeleteBankFacility} handleDeleteRocLoan={handleDeleteRocLoan} handleDeleteTdsSection={handleDeleteTdsSection} handleDownloadExcel={handleDownloadExcel} handleDownloadPurchaseAttachment={handleDownloadPurchaseAttachment} handleDownloadSalesAttachment={handleDownloadSalesAttachment} handleDownloadTdsAttachment={handleDownloadTdsAttachment} handleLinkPurchaseLocalPath={handleLinkPurchaseLocalPath} handleLinkSalesLocalPath={handleLinkSalesLocalPath} handleLinkTdsLocalPath={handleLinkTdsLocalPath} handleLoadSalesRecoRun={handleLoadSalesRecoRun} handleLoadTdsReco={handleLoadTdsReco} handlePurchaseFileUpload={handlePurchaseFileUpload} handleRemovePurchaseAttachment={handleRemovePurchaseAttachment} handleRemoveSalesAttachment={handleRemoveSalesAttachment} handleRemoveTdsAttachment={handleRemoveTdsAttachment} handleResetBankFacilities={handleResetBankFacilities} handleResetPurchaseMatrix={handleResetPurchaseMatrix} handleResetRocLoans={handleResetRocLoans} handleResetSalesMatrix={handleResetSalesMatrix} handleResetTdsMatrix={handleResetTdsMatrix} handleSalesFileUpload={handleSalesFileUpload} handleSeedActiveMonthIntoPurchaseMatrix={handleSeedActiveMonthIntoPurchaseMatrix} handleSeedActiveMonthIntoSalesMatrix={handleSeedActiveMonthIntoSalesMatrix} handleTdsFileUpload={handleTdsFileUpload} handleUpdate26AS={handleUpdate26AS} handleUpdateBankFacility={handleUpdateBankFacility} handleUpdatePurchaseMatrixCell={handleUpdatePurchaseMatrixCell} handleUpdatePurchaseRemarks={handleUpdatePurchaseRemarks} handleUpdateRocLoan={handleUpdateRocLoan} handleUpdateSalesMatrixCell={handleUpdateSalesMatrixCell} handleUpdateSalesRemarks={handleUpdateSalesRemarks} handleUpdateTdsSectionRow={handleUpdateTdsSectionRow} isBankActive={isBankActive} isCashSaving={isCashSaving} isCashSyncing={isCashSyncing} isGstActive={isGstActive} isJuniorAllowedToEdit={isJuniorAllowedToEdit} isLoadingSalesReco={isLoadingSalesReco} isLoadingTdsReco={isLoadingTdsReco} isVerificationSubTabOpen={isVerificationSubTabOpen} matrixData={matrixData} matrixTotals={matrixTotals} observations={observations} purchaseFileInputRef={purchaseFileInputRef} purchaseLocalPathInput={purchaseLocalPathInput} purchaseMatrixData={purchaseMatrixData} purchaseMatrixTotals={purchaseMatrixTotals} purchaseMatrixViewMode={purchaseMatrixViewMode} purchaseSelectedPeriod={purchaseSelectedPeriod} renderVouchingScopeSection={renderVouchingScopeSection} rocLoansData={rocLoansData} rocLoansTotals={rocLoansTotals} salesFileInputRef={salesFileInputRef} salesLocalPathInput={salesLocalPathInput} salesMatrixViewMode={salesMatrixViewMode} salesRecoOverwrite={salesRecoOverwrite} salesRecoRuns={salesRecoRuns} salesRecoSource={salesRecoSource} salesSelectedPeriod={salesSelectedPeriod} selectedFy={selectedFy} selectedMonth={selectedMonth} selectedSalesRunId={selectedSalesRunId} selectedTdsRunId={selectedTdsRunId} setGstSubTab={setGstSubTab} setIsVerificationSubTabOpen={setIsVerificationSubTabOpen} setPurchaseLocalPathInput={setPurchaseLocalPathInput} setPurchaseMatrixViewMode={setPurchaseMatrixViewMode} setPurchaseSelectedPeriod={setPurchaseSelectedPeriod} setSalesLocalPathInput={setSalesLocalPathInput} setSalesMatrixViewMode={setSalesMatrixViewMode} setSalesRecoOverwrite={setSalesRecoOverwrite} setSalesSelectedPeriod={setSalesSelectedPeriod} setSelectedSalesRunId={setSelectedSalesRunId} setSelectedTdsRunId={setSelectedTdsRunId} setTdsLocalPathInput={setTdsLocalPathInput} setTdsMatrixFilter={setTdsMatrixFilter} setTdsRecoOverwrite={setTdsRecoOverwrite} setVerificationSubTab={setVerificationSubTab} tdsFileInputRef={tdsFileInputRef} tdsLocalPathInput={tdsLocalPathInput} tdsMatrixFilter={tdsMatrixFilter} tdsMatrixTotals={tdsMatrixTotals} tdsRecoOverwrite={tdsRecoOverwrite} tdsRecoRuns={tdsRecoRuns} tdsRecoSource={tdsRecoSource} tdsSectionMatrixData={tdsSectionMatrixData} verification={verification} verificationSubTab={verificationSubTab} verificationSubTabs={verificationSubTabs} />
                 )}
 
                 {/* ─── TAB 4: Current Period Observations ─────────────────────────── */}
                 {activeTab === 'observations' && (
-                    <div className="space-y-4">
-                        <div className="flex items-center justify-between flex-wrap gap-2">
-                            <div>
-                                <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                                    4. Current Period Audit Observations &amp; Deficiencies
-                                </h2>
-                                <p className="text-xs text-slate-500">
-                                    Categorized audit observations with risk severity, financial exposures, and management responses.
-                                </p>
-                            </div>
-
-                            {/* Observation KPI Badges */}
-                            <div className="flex items-center gap-1.5 flex-wrap text-xs">
-                                <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 font-bold border border-slate-200">
-                                    Total: {observations.length}
-                                </span>
-                                {observations.filter(o => o.severity === 'Critical').length > 0 && (
-                                    <span className="px-2.5 py-1 rounded-xl bg-rose-50 text-rose-700 font-bold border border-rose-200">
-                                        Critical: {observations.filter(o => o.severity === 'Critical').length}
-                                    </span>
-                                )}
-                                {observations.filter(o => o.severity === 'High').length > 0 && (
-                                    <span className="px-2.5 py-1 rounded-xl bg-orange-50 text-orange-700 font-bold border border-orange-200">
-                                        High: {observations.filter(o => o.severity === 'High').length}
-                                    </span>
-                                )}
-                                {observations.filter(o => o.severity === 'Medium').length > 0 && (
-                                    <span className="px-2.5 py-1 rounded-xl bg-amber-50 text-amber-700 font-bold border border-amber-200">
-                                        Medium: {observations.filter(o => o.severity === 'Medium').length}
-                                    </span>
-                                )}
-                                {observations.reduce((acc, o) => acc + (Number(o.financialExposure) || 0), 0) > 0 && (
-                                    <span className="px-2.5 py-1 rounded-xl bg-rose-100/70 text-rose-900 font-mono font-bold border border-rose-300">
-                                        Total Exposure: ₹{observations.reduce((acc, o) => acc + (Number(o.financialExposure) || 0), 0).toLocaleString('en-IN')}
-                                    </span>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* ─── Horizontal Line Data Entry Bar (No Popup, Direct Inline Input) ─── */}
-                        {isJuniorAllowedToEdit ? (
-                            <div className="bg-white rounded-2xl border-2 border-indigo-200/90 shadow-xs p-3.5 space-y-2.5 transition">
-                                <div className="flex items-center justify-between text-xs">
-                                    <div className="flex items-center gap-2">
-                                        <div className="p-1 rounded-md bg-indigo-50 text-indigo-700">
-                                            <AlertTriangle className="w-4 h-4" />
-                                        </div>
-                                        <span className="font-bold text-slate-800 uppercase tracking-wider text-[11px]">
-                                            Record Observation (Horizontal Entry Line)
-                                        </span>
-                                    </div>
-                                    <span className="text-[11px] text-slate-500 font-medium hidden sm:inline">
-                                        Fill details in this horizontal line &amp; press <strong className="text-slate-700">Enter</strong> or click <strong className="text-indigo-600 font-bold">Record</strong>
-                                    </span>
-                                </div>
-
-                                {/* The Horizontal Line Input Form */}
-                                <form
-                                    onSubmit={(e) => {
-                                        e.preventDefault();
-                                        handleAddObservation();
-                                    }}
-                                    className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-12 gap-2 items-end"
-                                >
-                                    {/* 1. Section (lg:col-span-2) */}
-                                    <div className="lg:col-span-2 space-y-1">
-                                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                            Section / Area
-                                        </label>
-                                        <select
-                                            value={newObs.sectionKey}
-                                            onChange={(e) => setNewObs(prev => ({ ...prev, sectionKey: e.target.value }))}
-                                            className="w-full bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs text-slate-900 font-medium focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition cursor-pointer"
-                                        >
-                                            <option value="sales">3.1 Sales (Reco R1)</option>
-                                            <option value="purchase">3.2 Purchase (Reco 2B)</option>
-                                            <option value="journal">3.3 TDS Working</option>
-                                            <option value="bank">3.4 Bank &amp; Loans</option>
-                                            <option value="roc">3.5 ROC Charges</option>
-                                            <option value="cash">3.6 Cash &amp; Fixed Assets</option>
-                                            <option value="labor">4.1 Labor Compliances</option>
-                                            <option value="general">4.2 General / Governance</option>
-                                        </select>
-                                    </div>
-
-                                    {/* 2. Severity (lg:col-span-1) */}
-                                    <div className="lg:col-span-1 space-y-1">
-                                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                            Severity
-                                        </label>
-                                        <select
-                                            value={newObs.severity}
-                                            onChange={(e) => setNewObs(prev => ({ ...prev, severity: e.target.value as any }))}
-                                            className={`w-full border rounded-xl px-2 py-2 text-xs font-bold focus:outline-none transition cursor-pointer ${
-                                                newObs.severity === 'Critical' ? 'bg-rose-50 text-rose-700 border-rose-300' :
-                                                newObs.severity === 'High' ? 'bg-orange-50 text-orange-700 border-orange-300' :
-                                                newObs.severity === 'Medium' ? 'bg-amber-50 text-amber-700 border-amber-300' :
-                                                'bg-emerald-50 text-emerald-700 border-emerald-300'
-                                            }`}
-                                        >
-                                            <option value="Critical">Critical</option>
-                                            <option value="High">High</option>
-                                            <option value="Medium">Medium</option>
-                                            <option value="Low">Low</option>
-                                        </select>
-                                    </div>
-
-                                    {/* 3. Title (lg:col-span-3) */}
-                                    <div className="lg:col-span-3 space-y-1">
-                                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                            Observation Title <span className="text-rose-500">*</span>
-                                        </label>
-                                        <input
-                                            type="text"
-                                            value={newObs.title}
-                                            onChange={(e) => setNewObs(prev => ({ ...prev, title: e.target.value }))}
-                                            placeholder="e.g. Ineligible ITC on motor car / Missing GSTIN..."
-                                            className="w-full bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
-                                        />
-                                    </div>
-
-                                    {/* 4. Description (lg:col-span-3) */}
-                                    <div className="lg:col-span-3 space-y-1">
-                                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                            Finding Details / Description
-                                        </label>
-                                        <input
-                                            type="text"
-                                            value={newObs.description}
-                                            onChange={(e) => setNewObs(prev => ({ ...prev, description: e.target.value }))}
-                                            placeholder="Specific voucher, contravention or shortfall detail..."
-                                            className="w-full bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
-                                        />
-                                    </div>
-
-                                    {/* 5. Financial Exposure (lg:col-span-1) */}
-                                    <div className="lg:col-span-1 space-y-1">
-                                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                            Exposure (₹)
-                                        </label>
-                                        <input
-                                            type="number"
-                                            value={newObs.financialExposure || ''}
-                                            onChange={(e) => setNewObs(prev => ({ ...prev, financialExposure: Number(e.target.value) || 0 }))}
-                                            placeholder="0"
-                                            className="w-full bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-xl px-2 py-2 text-xs text-slate-900 font-mono text-right focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                        />
-                                    </div>
-
-                                    {/* 6. Recommendation + Add Button (lg:col-span-2) */}
-                                    <div className="lg:col-span-2 space-y-1">
-                                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                            Suggested Action / Reco
-                                        </label>
-                                        <div className="flex items-center gap-1.5">
-                                            <input
-                                                type="text"
-                                                value={newObs.auditorRecommendation}
-                                                onChange={(e) => setNewObs(prev => ({ ...prev, auditorRecommendation: e.target.value }))}
-                                                placeholder="Action recommended..."
-                                                className="w-full bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
-                                            />
-                                            <button
-                                                type="submit"
-                                                className="shrink-0 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs transition flex items-center gap-1 cursor-pointer"
-                                                title="Record Observation (or press Enter)"
-                                            >
-                                                <Plus className="w-3.5 h-3.5" />
-                                                <span className="hidden sm:inline">Record</span>
-                                            </button>
-                                        </div>
-                                    </div>
-                                </form>
-                            </div>
-                        ) : (
-                            <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3 text-xs text-slate-500 flex items-center gap-2">
-                                <Lock className="w-4 h-4 text-slate-500" />
-                                <span>Observations are locked because this audit period is currently in senior review or has been released.</span>
-                            </div>
-                        )}
-
-                        {/* Observations List */}
-                        <div className="space-y-3">
-                            {observations.length === 0 ? (
-                                <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-xs text-slate-500 shadow-xs">
-                                    No observations recorded for this month. Use the horizontal line above to record observations.
-                                </div>
-                            ) : (
-                                (observations || []).map(obs => (
-                                    <div key={obs.id} className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-3 text-xs">
-                                        <div className="flex items-start justify-between gap-4">
-                                            <div className="space-y-1">
-                                                <div className="flex items-center gap-2">
-                                                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase font-mono ${
-                                                        obs.severity === 'Critical' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
-                                                        obs.severity === 'High' ? 'bg-orange-50 text-orange-700 border border-orange-200' :
-                                                        obs.severity === 'Medium' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
-                                                        'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                                    }`}>
-                                                        {obs.severity}
-                                                    </span>
-                                                    <span className="text-slate-500 font-mono text-[11px]">{obs.sectionKey.toUpperCase()}</span>
-                                                    <h3 className="text-sm font-bold text-slate-900">{obs.title}</h3>
-                                                </div>
-                                                <p className="text-slate-600 text-xs leading-relaxed">{obs.description}</p>
-                                            </div>
-
-                                            <div className="flex items-center gap-2 shrink-0">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handlePromoteToPendingPoint(obs)}
-                                                    className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition cursor-pointer"
-                                                    title="Push to Cross-Month Work Pending List"
-                                                >
-                                                    Promote to Pending Point
-                                                </button>
-                                                {isJuniorAllowedToEdit && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleDeleteObservation(obs.id)}
-                                                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                                    >
-                                                        <Trash2 className="w-4 h-4" />
-                                                    </button>
-                                                )}
-                                            </div>
-                                        </div>
-
-                                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-3 border-t border-slate-100 text-[11px]">
-                                            <div>
-                                                <span className="text-slate-500 font-semibold block mb-0.5">Financial Exposure</span>
-                                                <span className="font-bold font-mono text-rose-700">₹{(obs.financialExposure ?? 0).toLocaleString('en-IN')}</span>
-                                            </div>
-                                            <div>
-                                                <span className="text-slate-500 font-semibold block mb-0.5">Auditor Recommendation</span>
-                                                <span className="text-slate-700">{obs.auditorRecommendation}</span>
-                                            </div>
-                                            <div>
-                                                <span className="text-slate-500 font-semibold block mb-0.5">Management Response</span>
-                                                {isJuniorAllowedToEdit ? (
-                                                    <input
-                                                        type="text"
-                                                        defaultValue={obs.managementResponse || ''}
-                                                        onBlur={(e) => handleUpdateObservationResponse(obs.id, e.target.value)}
-                                                        onKeyDown={(e) => {
-                                                            if (e.key === 'Enter') {
-                                                                (e.target as HTMLInputElement).blur();
-                                                            }
-                                                        }}
-                                                        placeholder="Type client / management response..."
-                                                        className="w-full bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 rounded-lg px-2 py-1 text-slate-700 italic focus:outline-none focus:border-indigo-500 transition text-[11px]"
-                                                    />
-                                                ) : (
-                                                    <span className="text-slate-600 italic">{obs.managementResponse || 'Pending Client Input'}</span>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </div>
+                    <ObservationsStep handleAddObservation={handleAddObservation} handleDeleteObservation={handleDeleteObservation} handlePromoteToPendingPoint={handlePromoteToPendingPoint} handleUpdateObservationResponse={handleUpdateObservationResponse} isJuniorAllowedToEdit={isJuniorAllowedToEdit} newObs={newObs} observations={observations} setNewObs={setNewObs} />
                 )}
 
                 {/* ─── TAB 5: Previous Audit Pending Points ────────────────────────── */}
@@ -10462,10 +6540,10 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                         <div className="flex items-center justify-between flex-wrap gap-2">
                             <div>
                                 <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                                    5.1 Previous Audit Pending Points Tracker (Work Pending List)
+                                    Pending points from previous months
                                 </h2>
                                 <p className="text-xs text-slate-500">
-                                    Cross-month unresolved queries and compliance continuity modeled on CA firm tracker.
+                                    Open queries carried forward from earlier months. Clear each one when resolved.
                                 </p>
                             </div>
 
@@ -10509,7 +6587,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                                     <span className="text-slate-500 font-mono text-[11px]">{point.originMonth} {point.originFy}</span>
                                                     <h3 className="text-sm font-bold text-slate-900">{point.pointTitle}</h3>
                                                 </div>
-                                                <p className="text-slate-600 text-xs leading-relaxed">{point.pointDescription}</p>
+                                                <CollapsibleDescription text={point.pointDescription} />
                                             </div>
 
                                             <button
@@ -10551,11 +6629,14 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                         </div>
                     </div>
                 )}
-            </main>
+                </motion.div>
+                </AnimatePresence>
+                </main>
+            </div>
 
             {/* ─── Modal 0: Submit for Senior Review Modal (Junior -> Senior Selection with Firebase Cloud Sync) ─── */}
             {submitReviewModalOpen && (
-                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-2xl">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2.5">
@@ -10622,7 +6703,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             </div>
 
                             {/* Junior Name & Priority */}
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-slate-700 font-semibold mb-1">Prepared By (Junior Article):</label>
                                     <input
@@ -10723,7 +6804,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 1: Request Revision Modal (Senior) ──────────────────────── */}
             {revisionModalOpen && (
-                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-2xl">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2.5">
@@ -10746,7 +6827,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                         <div className="space-y-3.5 text-xs">
                             {/* Target Section & Severity Controls */}
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-slate-700 font-bold mb-1">Target Section:</label>
                                     <select
@@ -10846,7 +6927,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 1.5: Senior Review Requests Hub (Pending Queue Inbox) ───── */}
             {seniorQueueModalOpen && (
-                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-3xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
                         {/* Header */}
                         <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
@@ -11090,7 +7171,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 2: Release to Client Modal ──────────────────────────────── */}
             {releaseModalOpen && (
-                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -11107,7 +7188,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
                         <div className="space-y-2 text-xs">
                             <label className="block text-slate-700 font-semibold">Release Channel:</label>
-                            <div className="grid grid-cols-3 gap-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                 {(['Directory', 'WhatsApp', 'Email'] as const).map(c => (
                                     <button
                                         key={c}
@@ -11125,6 +7206,23 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             </div>
                         </div>
 
+                        <div className="space-y-2 text-xs">
+                            <label htmlFor="partner-release-note" className="block text-slate-700 font-semibold">Partner release note:</label>
+                            <textarea
+                                id="partner-release-note"
+                                rows={3}
+                                value={auditHeader.partnerReleaseNote || ''}
+                                onChange={e => setAuditHeader(prev => ({ ...prev, partnerReleaseNote: e.target.value }))}
+                                className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-[13px] text-slate-800 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                            />
+                        </div>
+
+                        {openHighCount > 0 && (
+                            <p role="alert" className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs font-semibold text-rose-800">
+                                Release blocked: {openHighCount} High {openHighCount === 1 ? 'query' : 'queries'} open in 3.12 or 3.13. Clear them first.
+                            </p>
+                        )}
+
                         <div className="flex justify-end gap-2 pt-2">
                             <button
                                 type="button"
@@ -11136,7 +7234,8 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                             <button
                                 type="button"
                                 onClick={handleReleaseToClient}
-                                className="px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-600 text-white text-xs font-bold hover:from-indigo-500 hover:to-indigo-500 shadow-md shadow-indigo-200"
+                                disabled={openHighCount > 0}
+                                className="px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-600 text-white text-xs font-bold hover:from-indigo-500 hover:to-indigo-500 shadow-md shadow-indigo-200 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                                 Confirm &amp; Release
                             </button>
@@ -11147,7 +7246,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal 4: Resolve Pending Point Modal ──────────────────────────── */}
             {resolveModalOpen && selectedPendingPoint && (
-                <div className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -11211,7 +7310,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* ─── Modal: Add New Client Master ─────────────────────────────────── */}
             {isAddClientModalOpen && (
-                <div className="fixed inset-0 bg-slate-50/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl animate-pop-in">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2">
@@ -11285,7 +7384,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 />
                             </div>
 
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-slate-700 font-semibold mb-1">
                                         Client GSTIN: <span className="text-slate-500 text-[10px] font-normal">(Optional)</span>
@@ -11314,7 +7413,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-slate-700 font-semibold mb-1">Contact Email:</label>
                                     <input
@@ -11381,7 +7480,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
 
             {/* Tally Prime Gateway & Client Sync Modal */}
             {isTallyModalOpen && (
-                <div className="fixed inset-0 bg-slate-50/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-slate-50/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl animate-pop-in">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2">

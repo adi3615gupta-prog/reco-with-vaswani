@@ -453,6 +453,7 @@ export async function sendTallyRequest(
   timeoutMs = 15000
 ): Promise<string> {
   if (typeof process !== 'undefined' && process.env.NODE_ENV === 'test') { timeoutMs = Math.min(timeoutMs, 500); }
+  if (IS_WEB_BUILD) return sendViaTallyBridge(xml, config.port || 9000, timeoutMs);
   // In Electron, make the request via IPC to the Node.js main process to bypass CORS restrictions (webSecurity is enabled).
   // For Web Clients, we proxy the request through the Express backend so it can hit Tally running on the Server PC.
   const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
@@ -465,8 +466,6 @@ export async function sendTallyRequest(
       throw new Error(`Tally connection failed. Is TallyPrime running on port ${config.port}? Error: ${err}`);
     }
   }
-
-  if (IS_WEB_BUILD) return sendViaTallyBridge(xml, config.port || 9000, timeoutMs);
 
   const isDev = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env.DEV : true;
   let url = `http://${config.host || 'localhost'}:${config.port}`;
@@ -2306,12 +2305,16 @@ export async function fetchFixedAssetsFromTally(
 export interface TallyFinalisationParty {
   partyName: string;
   parentGroup: string;
+  /** Dr-positive, Cr-negative. */
   openingBalance: number;
+  /** Dr-positive, Cr-negative. */
   closingBalance: number;
   vouchers: {
     date: string;
     voucherType: string;
     voucherNumber: string;
+    /** Supplier invoice no. (Tally REFERENCE). Blank when not entered. */
+    reference?: string;
     amount: number;
     isDebit: boolean;
     counterpartyLedger: string;
@@ -2326,6 +2329,7 @@ export interface TallyFinalisationData {
     date: string;
     voucherType: string;
     voucherNumber: string;
+    reference?: string;
     narration: string;
     entries: {
       ledgerName: string;
@@ -2420,17 +2424,18 @@ export async function fetchFinalisationDataFromTally(
       const parent = unescapeXml(getTextContent(node, 'PARENT')).trim();
       const groupType = partyGroupMap.get(nameUpper) || (parent.toUpperCase().includes('DEBTOR') ? 'Sundry Debtors' : 'Sundry Creditors');
 
-      const opStr = getTextContent(node, 'OPENINGBALANCE').replace(/[₹,\s]/g, '').trim();
-      let openingBalance = parseFloat(opStr);
-      if (isNaN(openingBalance)) openingBalance = 0;
-      if (getTextContent(node, 'OPENINGBALANCE').toUpperCase().includes('CR')) openingBalance = -Math.abs(openingBalance);
-      else openingBalance = Math.abs(openingBalance);
-
-      const clStr = getTextContent(node, 'CLOSINGBALANCE').replace(/[₹,\s]/g, '').trim();
-      let closingBalance = parseFloat(clStr);
-      if (isNaN(closingBalance)) closingBalance = 0;
-      if (getTextContent(node, 'CLOSINGBALANCE').toUpperCase().includes('CR')) closingBalance = -Math.abs(closingBalance);
-      else closingBalance = Math.abs(closingBalance);
+      // Stored Dr-positive / Cr-negative. Tally XML has no Dr/Cr text here: positive = Cr, negative = Dr.
+      const drCrBalance = (tag: string): number => {
+        const raw = getTextContent(node, tag);
+        let n = parseFloat(raw.replace(/[₹,\s]/g, '').trim());
+        if (isNaN(n)) return 0;
+        const text = raw.toUpperCase();
+        if (text.includes('CR')) return -Math.abs(n);
+        if (text.includes('DR')) return Math.abs(n);
+        return -n;
+      };
+      const openingBalance = drCrBalance('OPENINGBALANCE');
+      const closingBalance = drCrBalance('CLOSINGBALANCE');
 
       partyMap.set(nameUpper, {
         partyName: name,
@@ -2480,6 +2485,7 @@ export async function fetchFinalisationDataFromTally(
             <COMPUTE>VchNumber : $..VoucherNumber</COMPUTE>
             <COMPUTE>VchType : $..VoucherTypeName</COMPUTE>
             <COMPUTE>Narration : $..Narration</COMPUTE>
+            <COMPUTE>Reference : $..Reference</COMPUTE>
             <COMPUTE>LedgerName : $LedgerName</COMPUTE>
             <COMPUTE>Amount : $Amount</COMPUTE>
             <COMPUTE>IsDeemedPositive : $IsDeemedPositive</COMPUTE>
@@ -2495,9 +2501,11 @@ export async function fetchFinalisationDataFromTally(
   try {
     const vchResp = await sendTallyRequest(vchXml, config, 60000);
     const vchDoc = parseXml(vchResp);
-    const vchNodes = getAllElements(vchDoc, 'VOUCHER');
+    // The ScrutinyVouchers collection returns one LEDGERENTRY per ledger line (GUID, VCHDATE, VCHNUMBER, LEDGERNAME, AMOUNT),
+    // not VOUCHER elements. Each line is grouped back into its voucher by GUID below.
+    const vchNodes = getAllElements(vchDoc, 'LEDGERENTRY');
 
-    const vchMap = new Map<string, { guid: string; date: string; voucherType: string; voucherNumber: string; narration: string; entries: { ledgerName: string; amount: number; isDebit: boolean }[] }>();
+    const vchMap = new Map<string, { guid: string; date: string; voucherType: string; voucherNumber: string; reference: string; narration: string; entries: { ledgerName: string; amount: number; isDebit: boolean }[] }>();
 
     vchNodes.forEach(node => {
       const guid = getTextContent(node, 'GUID') || getTextContent(node, 'VCHNUMBER');
@@ -2509,6 +2517,7 @@ export async function fetchFinalisationDataFromTally(
           date: tallyDateToISO(getTextContent(node, 'VCHDATE')),
           voucherType: getTextContent(node, 'VCHTYPE'),
           voucherNumber: getTextContent(node, 'VCHNUMBER'),
+          reference: unescapeXml(getTextContent(node, 'REFERENCE')).trim(),
           narration: unescapeXml(getTextContent(node, 'NARRATION')),
           entries: []
         });
@@ -2551,6 +2560,7 @@ export async function fetchFinalisationDataFromTally(
             date: vch.date,
             voucherType: vch.voucherType,
             voucherNumber: vch.voucherNumber,
+            reference: vch.reference,
             amount: entry.amount,
             isDebit: entry.isDebit,
             counterpartyLedger: counterparty,
@@ -3538,6 +3548,8 @@ export interface LedgerVoucherEntry {
   credit: number;
   narration: string;
   ledgerName: string;
+  /** Every ledger line of the voucher (not just the selected ones). Dr positive, Cr negative. Used by the columnar export. */
+  voucherLedgers?: { ledgerName: string; signedAmount: number }[];
 }
 
 /** Fetch all vouchers/transactions for specified ledger names */
@@ -3665,6 +3677,10 @@ export async function fetchLedgerVouchers(
               credit: !ve.isDebit ? Math.abs(ve.rawAmt) : 0,
               narration,
               ledgerName: ve.ledgerName,
+              voucherLedgers: voucherEntries.map(x => ({
+                ledgerName: x.ledgerName,
+                signedAmount: x.isDebit ? Math.abs(x.rawAmt) : -Math.abs(x.rawAmt),
+              })),
             });
           }
         }

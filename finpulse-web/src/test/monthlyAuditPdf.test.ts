@@ -1,9 +1,252 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import { generateMonthlyAuditPdf, exportMonthlyAuditToPdf } from '../lib/monthlyAuditPdf';
+import { generateMonthlyAuditPdf, generateMonthlyAuditPdfAsync, exportMonthlyAuditToPdf, REPORT_LAYOUT } from '../lib/monthlyAuditPdf';
 import { autoPopulateMonthlyAudit } from '../lib/monthlyAuditEngine';
 import type { MonthlyAuditExportBundle } from '../lib/monthlyAuditExcel';
+import type { ExpenseIssue } from '../lib/expenseAnalysis';
+import { CHECK_DEFS } from '../components/monthly-audit/checkDefs';
+import { releaseCopyHeader } from '../lib/monthlyAuditRelease';
+
+// Records every doc.text call: page, lines, and each line's width at the font size in use.
+type TextCall = { page: number; lines: string[]; widths: number[] };
+const drawn = vi.hoisted(() => new WeakMap<object, TextCall[]>());
+vi.mock('jspdf', async (importOriginal) => {
+    const mod: any = await importOriginal();
+    function SpyPdf(...args: any[]) {
+        const doc = new mod.jsPDF(...args);
+        const calls: TextCall[] = [];
+        drawn.set(doc, calls);
+        const text = doc.text;
+        doc.text = function (t: string | string[], ...rest: any[]) {
+            const lines = (Array.isArray(t) ? t : [t]).map(String);
+            calls.push({ page: doc.getCurrentPageInfo().pageNumber, lines, widths: lines.map(l => doc.getTextWidth(l)) });
+            return text.call(this, t, ...rest);
+        };
+        return doc;
+    }
+    return { ...mod, jsPDF: SpyPdf, default: SpyPdf };
+});
+
+/** Text drawn on each page, in page order */
+function pageTexts(doc: any): string[] {
+    const calls = drawn.get(doc) || [];
+    return Array.from({ length: doc.getNumberOfPages() }, (_, i) =>
+        calls.filter(c => c.page === i + 1).map(c => c.lines.join('\n')).join('\n'));
+}
+
+const LONG_LEDGER = 'Shree Ganesh Construction and Infrastructure Developers Private Limited Site Expenses';
+
+function issue(p: Partial<ExpenseIssue>): ExpenseIssue {
+    return { kind: 'credit-balance', severity: 'Medium', ledger: 'Freight Inward', group: 'Direct', date: '', voucherType: '', voucherNumber: '', amount: 1000, reason: '', ...p };
+}
+
+function sampleBundleWithOpenMedium(): MonthlyAuditExportBundle {
+    const issues = [
+        issue({ kind: 'large-entry', severity: 'Medium', ledger: 'Freight Inward', date: '2026-10-13', voucherType: 'Journal', voucherNumber: '14', amount: 85000, sharePct: 42 }),
+        issue({ kind: 'credit-balance', severity: 'High', ledger: LONG_LEDGER, amount: 125000 }),
+        issue({ kind: 'bank-charges', severity: 'Medium', ledger: 'Bank Charges', date: '2026-10-20', voucherType: 'Payment', voucherNumber: '9', amount: 18000 })
+    ];
+    return {
+        header: {
+            id: 'audit_t5', clientName: 'DYP INFRAPROJECTS PVT.LTD.', clientGstin: '27AAGCD4105L1ZO', fy: '2026-27', month: 'October',
+            auditType: 'Monthly Statutory & Internal Audit', auditStatus: 'SUBMITTED_FOR_REVIEW',
+            preparedBy: 'Riya Shah', preparedAt: Date.UTC(2026, 10, 2),
+            juniorSectionNotes: { expenses: 'Freight entry checked against the LR copy.' },
+            seniorReviewNotes: 'Ask the client for the credit note on the site ledger.'
+        } as any,
+        registers: [],
+        checklists: [],
+        verification: {
+            cashCompliance: {
+                expenseAnalysis: { directTotal: 0, indirectTotal: 0, directSharePct: 0, ledgers: [], months: [], issues },
+                queryRemarks: {}, queryCleared: {}
+            }
+        } as any,
+        observations: [],
+        pendingPoints: []
+    };
+}
+
+describe('Monthly Audit report redesign: page order and crux layout', () => {
+    it('builds the page order: cover, glance, detail, review trail, appendix', async () => {
+        const { doc, base64 } = await generateMonthlyAuditPdfAsync(sampleBundleWithOpenMedium(), { autoDownload: false, checkExtras: {} });
+        const scratchDir = path.resolve(process.cwd(), 'scratch');
+        if (!fs.existsSync(scratchDir)) fs.mkdirSync(scratchDir, { recursive: true });
+        fs.writeFileSync(path.resolve(scratchDir, 'Sample_Redesigned_Monthly_Audit_Report.pdf'), Buffer.from(base64, 'base64'));
+        const pages = pageTexts(doc);
+        expect(pages[0]).toContain('Monthly Audit Report');
+        expect(pages[0]).toContain('Under Review');
+        expect(pages[0]).toContain('Prepared by');
+        expect(pages[0]).toContain('Riya Shah');
+        expect(pages[1]).toContain('Checks at a glance');
+        CHECK_DEFS.forEach(d => expect(pages[1]).toContain(d.title));
+        expect(pages[2]).toContain('Open queries');
+        const all = pages.join('\n');
+        expect(all).toContain('Review trail');
+        expect(all).toContain('Appendix');
+        const at = (s: string) => pages.findIndex(p => p.includes(s));
+        expect(at('Review trail')).toBeGreaterThan(at('Open queries'));
+        expect(at('Appendix')).toBeGreaterThan(at('Review trail'));
+        expect(at('CORE REGISTERS VOUCHING SCOPE')).toBeGreaterThan(at('Appendix'));
+        // Header and footer on every page
+        pages.forEach((p, i) => {
+            expect(p).toContain('DYP INFRAPROJECTS');
+            expect(p).toContain(`Page ${i + 1} of ${pages.length}`);
+            expect(p).toContain('Internal review: confidential');
+        });
+    });
+
+    it('glance cards show 3.3 TDS and 3.6 Cash as Needs attention when the page extras carry an issue', async () => {
+        const glanceRags = async (checkExtras: object) => {
+            const { doc } = await generateMonthlyAuditPdfAsync(sampleBundleWithOpenMedium(), { autoDownload: false, checkExtras });
+            return (drawn.get(doc) || []).filter(c => c.page === 2 && c.lines[0] === 'Needs attention').length;
+        };
+        const extras = { vouchingStarted: true, tdsStarted: true, tdsIssue: true, cashLoaded: true, cashIssue: true };
+        expect(await glanceRags(extras)).toBe(2);
+        // Without the extras the same audit shows both checks as Clear: the reason the call sites must pass them
+        expect(await glanceRags({})).toBe(0);
+    });
+
+    it('the appendix TDS line agrees with the 3.3 glance card', async () => {
+        const appendix = async (tdsIssue: boolean) => {
+            const { doc } = await generateMonthlyAuditPdfAsync(sampleBundleWithOpenMedium(), { autoDownload: false, checkExtras: { tdsStarted: true, tdsIssue } });
+            return pageTexts(doc).join('\n');
+        };
+        const flagged = await appendix(true);
+        expect(flagged).toContain('TDS sections need review (see 3.3 TDS working)');
+        expect(flagged).not.toContain('TDS sections entered');
+        expect(flagged).not.toContain('NO OPEN WARNING');
+        const clean = await appendix(false);
+        expect(clean).toContain('TDS sections entered: no open warnings');
+        expect(clean).toContain('NO OPEN WARNING');
+        expect(clean).not.toContain('TDS sections need review');
+        // Nothing entered: no claim at all
+        const notStarted = await generateMonthlyAuditPdfAsync(sampleBundleWithOpenMedium(), { autoDownload: false, checkExtras: {} });
+        const untouched = pageTexts(notStarted.doc).join('\n');
+        expect(untouched).toContain('TDS working not started');
+        expect(untouched).not.toContain('NO OPEN WARNING');
+        expect(untouched).not.toContain('VOUCHED BY CA');
+        expect(untouched).not.toContain('COMPLIANT');
+        expect(untouched).not.toContain('MATCHED');
+        expect(untouched).not.toContain('CLEAN');
+        expect(untouched).not.toContain('Every query');
+        // No invented figures and no internal client ids printed as facts
+        for (const fake of ['4,85,000', '12,50,000', '1,50,000', '25,00,000', '2,00,000', '50.0%', 'audit_cli_']) {
+            expect(untouched).not.toContain(fake);
+        }
+    });
+
+    it.each([['DRAFT', false], ['APPROVED', false], ['RELEASED', true]] as const)('a %s report states "true and fair view": %s', async (auditStatus, stated) => {
+        const bundle = sampleBundleWithOpenMedium();
+        bundle.header.auditStatus = auditStatus;
+        const { doc } = await generateMonthlyAuditPdfAsync(bundle, { autoDownload: false, checkExtras: {} });
+        const all = pageTexts(doc).join(' ').replace(/\s+/g, ' ');
+        expect(all.includes('true and fair view')).toBe(stated);
+    });
+
+    it('the cover shows the stored prepared date under the period, or "-" when there is none', async () => {
+        const coverText = async (preparedAt: number | undefined) => {
+            const bundle = sampleBundleWithOpenMedium();
+            bundle.header = { ...bundle.header, preparedAt };
+            const { doc } = await generateMonthlyAuditPdfAsync(bundle, { autoDownload: false, checkExtras: {} });
+            return pageTexts(doc)[0];
+        };
+        const dated = await coverText(Date.UTC(2026, 10, 2, 12));
+        expect(dated).toContain('Prepared: 02/11/2026');
+        expect(dated.indexOf('Prepared: 02/11/2026')).toBeGreaterThan(dated.indexOf('Month of October | FY 2026-27'));
+        expect(await coverText(undefined)).toContain('Prepared: -');
+    });
+
+    it.each(['DRAFT', 'SUBMITTED_FOR_REVIEW'] as const)('a %s audit has no VERIFIED or COMPLETED sign-off text', async (auditStatus) => {
+        const bundle = sampleBundleWithOpenMedium();
+        bundle.header.auditStatus = auditStatus;
+        const { doc } = await generateMonthlyAuditPdfAsync(bundle, { autoDownload: false, checkExtras: {} });
+        const all = pageTexts(doc).join('\n');
+        expect(all).not.toMatch(/VERIFIED|COMPLETED/);
+        expect(all).toContain('NOT YET RELEASED');
+    });
+
+    it('a RELEASED audit shows Released in the appendix sign-off', async () => {
+        const bundle = sampleBundleWithOpenMedium();
+        bundle.header.auditStatus = 'RELEASED';
+        const { doc } = await generateMonthlyAuditPdfAsync(bundle, { autoDownload: false, checkExtras: {} });
+        const all = pageTexts(doc).join('\n');
+        expect(all).not.toMatch(/VERIFIED|COMPLETED|NOT YET RELEASED/);
+        expect(all).toContain('RELEASED');
+    });
+
+    /** Text of the two cells after a sign-off label on the cover: [name, date] */
+    function signOffRow(doc: any, label: string): string[] {
+        const calls = (drawn.get(doc) || []).filter(c => c.page === 1);
+        const i = calls.findIndex(c => c.lines[0] === label);
+        return calls.slice(i + 1, i + 3).map(c => c.lines.join(' '));
+    }
+
+    it('the release-copy bundle is drawn as released with a filled Released by row', async () => {
+        const bundle = sampleBundleWithOpenMedium();
+        bundle.header = releaseCopyHeader(
+            { ...bundle.header, auditStatus: 'APPROVED', reviewedBy: 'Anil Mehta', reviewedAt: Date.UTC(2026, 10, 3, 12) },
+            'Kavita Rao',
+            Date.UTC(2026, 10, 4, 12)
+        );
+        const { doc } = await generateMonthlyAuditPdfAsync(bundle, { autoDownload: false, checkExtras: {} });
+        const all = pageTexts(doc).join('\n');
+        expect(all).toContain('Released');
+        expect(all).toContain('RELEASED');
+        expect(signOffRow(doc, 'Released by')).toEqual(['Kavita Rao', '04/11/2026']);
+        expect(signOffRow(doc, 'Reviewed by')).toEqual(['Anil Mehta', '03/11/2026']);
+    });
+
+    it('release copy falls back to the stored partner name, never a placeholder', () => {
+        const h = sampleBundleWithOpenMedium().header;
+        expect(releaseCopyHeader({ ...h, partnerName: 'Kavita Rao' }, '').releasedBy).toBe('Kavita Rao');
+        expect(releaseCopyHeader({ ...h, partnerName: undefined }, '  ').releasedBy).toBe('');
+    });
+
+    it('a DRAFT audit with a clean header states no opinion and no LOW RISK badge', async () => {
+        const bundle = sampleBundleWithOpenMedium();
+        bundle.header.auditStatus = 'DRAFT';
+        bundle.verification = {} as any; // no queries, no exposure: the clean case
+        const { doc } = await generateMonthlyAuditPdfAsync(bundle, { autoDownload: false, checkExtras: {} });
+        const all = pageTexts(doc).join('\n');
+        expect(all).not.toMatch(/UNQUALIFIED|LOW RISK/);
+        expect(all).toContain('Opinion withheld: report not yet released');
+    });
+
+    it('a RELEASED audit with an open High query states a qualified opinion', async () => {
+        const bundle = sampleBundleWithOpenMedium();
+        bundle.header.auditStatus = 'RELEASED';
+        const { doc } = await generateMonthlyAuditPdfAsync(bundle, { autoDownload: false, checkExtras: {} });
+        const all = pageTexts(doc).join('\n');
+        expect(all).toContain('Opinion qualified: 1 High query open');
+        expect(all).not.toMatch(/UNQUALIFIED|LOW RISK/);
+    });
+
+    it.each(['SUBMITTED_FOR_REVIEW', 'APPROVED'] as const)('%s with reviewedAt but no reviewedBy leaves Reviewed by empty', async (auditStatus) => {
+        const bundle = sampleBundleWithOpenMedium();
+        bundle.header = { ...bundle.header, auditStatus, reviewedAt: Date.UTC(2026, 10, 3), reviewedBy: undefined };
+        const { doc } = await generateMonthlyAuditPdfAsync(bundle, { autoDownload: false, checkExtras: {} });
+        expect(signOffRow(doc, 'Reviewed by')).toEqual(['', '']);
+    });
+
+    it('wraps a 60+ character ledger name to at most two crux lines inside the card and the table cell', async () => {
+        const { doc } = await generateMonthlyAuditPdfAsync(sampleBundleWithOpenMedium(), { autoDownload: false, checkExtras: {} });
+        const calls = (drawn.get(doc) || []).filter(c => c.lines.join(' ').includes('Shree Ganesh'));
+        const card = calls.filter(c => c.page === 2);
+        const cell = calls.filter(c => c.page === 3);
+        expect(card.length).toBeGreaterThan(0);
+        expect(cell.length).toBeGreaterThan(0);
+        card.forEach(c => {
+            expect(c.lines.length).toBeLessThanOrEqual(2);
+            c.widths.forEach(w => expect(w).toBeLessThanOrEqual(REPORT_LAYOUT.cardTextW));
+        });
+        cell.forEach(c => {
+            expect(c.lines.length).toBeLessThanOrEqual(2);
+            c.widths.forEach(w => expect(w).toBeLessThanOrEqual(REPORT_LAYOUT.cruxColW));
+        });
+    });
+});
 
 describe('Suite 08: Monthly Audit Executive Client PDF Generator', () => {
 
@@ -153,7 +396,7 @@ describe('Suite 08: Monthly Audit Executive Client PDF Generator', () => {
             ]
         };
 
-        const result = generateMonthlyAuditPdf(bundle, { autoDownload: false });
+        const result = generateMonthlyAuditPdf(bundle, { autoDownload: false, checkExtras: {} });
 
         expect(result).toBeDefined();
         expect(result.doc).toBeDefined();
@@ -363,7 +606,7 @@ describe('Suite 08: Monthly Audit Executive Client PDF Generator', () => {
             pendingPoints: extendedPending
         };
 
-        const result = generateMonthlyAuditPdf(bundle, { autoDownload: false });
+        const result = generateMonthlyAuditPdf(bundle, { autoDownload: false, checkExtras: {} });
 
         expect(result).toBeDefined();
         expect(result.doc).toBeDefined();
@@ -381,7 +624,10 @@ describe('Suite 08: Monthly Audit Executive Client PDF Generator', () => {
 
     it('TDS Section 3.3: verifies Section Matrix, working paper attachment evidence & Sec 40(a)(ia) disallowance in PDF', async () => {
         const { createDefaultTdsSectionMatrix, calculateTdsMatrixTotals } = await import('../lib/monthlyAuditEngine');
-        const matrix = createDefaultTdsSectionMatrix();
+        // The blank template has no amounts, so set the 194J example explicitly
+        const matrix = createDefaultTdsSectionMatrix().map(r => r.section === '194J'
+            ? { ...r, booksTaxable: 620000, booksTds: 62000, actualTaxable: 750000, actualTds: 75000, returnTaxable: 620000, returnTds: 62000 }
+            : r);
         const totals = calculateTdsMatrixTotals(matrix);
 
         expect(matrix.length).toBe(7);
@@ -422,7 +668,7 @@ describe('Suite 08: Monthly Audit Executive Client PDF Generator', () => {
             pendingPoints: []
         };
 
-        const result = generateMonthlyAuditPdf(bundle, { autoDownload: false });
+        const result = generateMonthlyAuditPdf(bundle, { autoDownload: false, checkExtras: {} });
         expect(result).toBeDefined();
         expect(result.doc).toBeDefined();
         expect(result.fileName).toContain('DYP_INFRAPROJECTS_PVT_LTD');

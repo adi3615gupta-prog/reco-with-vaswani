@@ -28,6 +28,13 @@ import {
     createDefaultTdsSectionMatrix
 } from './monthlyAuditEngine';
 
+import { buildGlanceCards, type CheckStatusExtras, type GlanceCard } from './monthlyAuditCrux';
+
+export interface MonthlyAuditExcelOptions {
+    /** Same page-held inputs the PDF gets, so the glance sheet matches it */
+    checkExtras: CheckStatusExtras;
+}
+
 export { removeAllMergesFromWorkbook } from './excel/styles/zeroMergeGuard';
 import { removeAllMergesFromWorkbook } from './excel/styles/zeroMergeGuard';
 
@@ -633,6 +640,22 @@ function buildCashAndStatutorySheet(
 }
 
 /**
+ * Sheet 0: Checks at a glance (one row per check, same cards as the PDF)
+ */
+function buildChecksGlanceSheet(cards: GlanceCard[]): XLSX.WorkSheet {
+    const rows: any[][] = [['Check', 'Title', 'Status', 'Key figure', 'Crux']];
+    cards.forEach((c, i) => {
+        rows.push([i + 1, c.title, c.rag, c.keyFigure === null ? '—' : c.keyFigure, c.crux]);
+    });
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = [{ wch: 8 }, { wch: 36 }, { wch: 18 }, { wch: 18 }, { wch: 70 }];
+    return ws;
+}
+
+/** Observations and pending points hold no query issue, so the crux is the action to take */
+const actionCrux = (action: unknown, fallback: string): string => String(action || '').trim() || fallback;
+
+/**
  * Sheet 6: Current_Year_Observations
  */
 function buildObservationsSheet(observations: AuditObservationItem[]): XLSX.WorkSheet {
@@ -640,7 +663,7 @@ function buildObservationsSheet(observations: AuditObservationItem[]): XLSX.Work
     rows.push(['CURRENT YEAR AUDIT OBSERVATIONS & MANAGEMENT RESPONSES']);
     rows.push(['Risk-categorized audit findings, financial exposures, and internal control improvements']);
     rows.push([]);
-    rows.push(['OBSERVATION ID', 'AREA / SECTION', 'SEVERITY', 'RISK CATEGORY', 'TITLE & AUDIT FINDING', 'FINANCIAL EXPOSURE (₹)', 'VOUCHER REF', 'AUDITOR RECOMMENDATION', 'MANAGEMENT RESPONSE', 'STATUS']);
+    rows.push(['OBSERVATION ID', 'AREA / SECTION', 'SEVERITY', 'RISK CATEGORY', 'TITLE & AUDIT FINDING', 'FINANCIAL EXPOSURE (₹)', 'VOUCHER REF', 'AUDITOR RECOMMENDATION', 'MANAGEMENT RESPONSE', 'STATUS', 'CRUX']);
 
     observations.forEach(o => {
         const anyO = o as any;
@@ -665,13 +688,14 @@ function buildObservationsSheet(observations: AuditObservationItem[]): XLSX.Work
             voucherRef,
             rec,
             resp,
-            status
+            status,
+            actionCrux(rec === 'N/A' ? '' : rec, title)
         ]);
     });
 
     const ws = XLSX.utils.aoa_to_sheet(rows);
     ws['!cols'] = [
-        { wch: 18 }, { wch: 16 }, { wch: 12 }, { wch: 20 }, { wch: 45 }, { wch: 22 }, { wch: 16 }, { wch: 35 }, { wch: 30 }, { wch: 14 }
+        { wch: 18 }, { wch: 16 }, { wch: 12 }, { wch: 20 }, { wch: 45 }, { wch: 22 }, { wch: 16 }, { wch: 35 }, { wch: 30 }, { wch: 14 }, { wch: 50 }
     ];
     return ws;
 }
@@ -684,7 +708,7 @@ function buildPendingPointsSheet(points: AuditPendingPointItem[]): XLSX.WorkShee
     rows.push(['PREVIOUS AUDIT PENDING POINTS TRACKER (FIRM WORK PENDING LIST MODELED)']);
     rows.push(['Cross-month action item continuity, assignment, resolution remarks, and auditor verification']);
     rows.push([]);
-    rows.push(['POINT ID', 'ORIGIN MONTH/FY', 'POINT TITLE', 'DESCRIPTION', 'CATEGORY', 'SEVERITY', 'ASSIGNED TO', 'TARGET DATE', 'STATUS', 'RESOLUTION REMARKS', 'RESOLVED IN MONTH', 'VERIFIED BY']);
+    rows.push(['POINT ID', 'ORIGIN MONTH/FY', 'POINT TITLE', 'DESCRIPTION', 'CATEGORY', 'SEVERITY', 'ASSIGNED TO', 'TARGET DATE', 'STATUS', 'RESOLUTION REMARKS', 'RESOLVED IN MONTH', 'VERIFIED BY', 'CRUX']);
 
     points.forEach(p => {
         const anyP = p as any;
@@ -713,13 +737,14 @@ function buildPendingPointsSheet(points: AuditPendingPointItem[]): XLSX.WorkShee
             status,
             remarks,
             resolvedIn,
-            verifiedBy
+            verifiedBy,
+            actionCrux(anyP.actionRequired, title)
         ]);
     });
 
     const ws = XLSX.utils.aoa_to_sheet(rows);
     ws['!cols'] = [
-        { wch: 14 }, { wch: 18 }, { wch: 30 }, { wch: 40 }, { wch: 20 }, { wch: 12 }, { wch: 18 }, { wch: 14 }, { wch: 14 }, { wch: 35 }, { wch: 18 }, { wch: 18 }
+        { wch: 14 }, { wch: 18 }, { wch: 30 }, { wch: 40 }, { wch: 20 }, { wch: 12 }, { wch: 18 }, { wch: 14 }, { wch: 14 }, { wch: 35 }, { wch: 18 }, { wch: 18 }, { wch: 50 }
     ];
     return ws;
 }
@@ -902,16 +927,13 @@ export interface MonthlyAuditExportBundle {
 /**
  * Generates the complete 9-sheet Workbook with Strict Zero-Merge Guarantee
  */
-export function generateMonthlyAuditWorkbook(bundle: MonthlyAuditExportBundle): XLSX.WorkBook {
+export function generateMonthlyAuditWorkbook(bundle: MonthlyAuditExportBundle, options: MonthlyAuditExcelOptions): XLSX.WorkBook {
     const wb = XLSX.utils.book_new();
 
-    const reg = bundle.registers || [
-        { key: 'sales', registerName: 'Sales Register', vouched: 'Partial', sampleChecked: '25%', totalVouchers: 0, auditedAmount: bundle.header.turnoverBooks, remarks: 'Verified with GST' },
-        { key: 'purchase', registerName: 'Purchase Register', vouched: 'Partial', sampleChecked: '30%', totalVouchers: 0, auditedAmount: 0, remarks: 'Reconciled with 2B' },
-        { key: 'journal', registerName: 'Journal Register', vouched: 'Yes', sampleChecked: '100%', totalVouchers: 0, auditedAmount: 0, remarks: 'Checked provisions' },
-        { key: 'debit_credit_notes', registerName: 'Debit & Credit Notes', vouched: 'Yes', sampleChecked: '100%', totalVouchers: 0, auditedAmount: 0, remarks: 'Matched with CDNR' },
-        { key: 'bank_loans', registerName: 'Bank & Loan Statements', vouched: 'Yes', sampleChecked: '100%', totalVouchers: 0, auditedAmount: 0, remarks: 'Interest verified' }
-    ];
+    const reg: VouchingScopeRegister[] = bundle.registers || [];
+
+    // 0. Checks at a glance (first sheet)
+    XLSX.utils.book_append_sheet(wb, buildChecksGlanceSheet(buildGlanceCards(bundle.verification, options.checkExtras)), 'Checks at a glance');
 
     // 1. Audit_Cover_&_Scope
     XLSX.utils.book_append_sheet(wb, buildCoverAndScopeSheet(bundle.header, reg), 'Audit_Cover_&_Scope');
@@ -952,8 +974,8 @@ export function generateMonthlyAuditWorkbook(bundle: MonthlyAuditExportBundle): 
 /**
  * Client-Side Triggered Excel Download
  */
-export function exportMonthlyAuditToExcel(bundle: MonthlyAuditExportBundle, customFilename?: string): void {
-    const wb = generateMonthlyAuditWorkbook(bundle);
+export function exportMonthlyAuditToExcel(bundle: MonthlyAuditExportBundle, customFilename: string | undefined, options: MonthlyAuditExcelOptions): void {
+    const wb = generateMonthlyAuditWorkbook(bundle, options);
     const safeClient = bundle.header.clientName.replace(/[^a-zA-Z0-9_-]/g, '_');
     const safeMonth = bundle.header.month.replace(/[^a-zA-Z0-9_-]/g, '_');
     const filename = customFilename || `Monthly_Audit_Working_Paper_${safeClient}_${safeMonth}_${bundle.header.fy}.xlsx`;
@@ -964,7 +986,7 @@ export function exportMonthlyAuditToExcel(bundle: MonthlyAuditExportBundle, cust
 /**
  * Base64 Serializer for Direct Client Directory Auto-Save
  */
-export function generateMonthlyAuditBase64(bundle: MonthlyAuditExportBundle): {
+export function generateMonthlyAuditBase64(bundle: MonthlyAuditExportBundle, options: MonthlyAuditExcelOptions): {
     workbookBase64: string;
     filename: string;
     clientName: string;
@@ -972,7 +994,7 @@ export function generateMonthlyAuditBase64(bundle: MonthlyAuditExportBundle): {
     fy: string;
     month: string;
 } {
-    const wb = generateMonthlyAuditWorkbook(bundle);
+    const wb = generateMonthlyAuditWorkbook(bundle, options);
     const wbOut = XLSX.write(wb, { bookType: 'xlsx', type: 'base64' });
 
     const safeClient = bundle.header.clientName.replace(/[^a-zA-Z0-9_-]/g, '_');
