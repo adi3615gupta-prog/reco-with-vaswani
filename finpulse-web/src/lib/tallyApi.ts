@@ -3339,6 +3339,49 @@ export function parseTallySignedBalance(raw: string | undefined | null): number 
   return -num;
 }
 
+/** Fetch every Tally group with its parent group (used to roll custom groups up to primary groups) */
+export async function fetchAllGroupNames(
+  config: TallyConnectionConfig = DEFAULT_CONFIG
+): Promise<{ name: string; parent: string }[]> {
+  const xml = `<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>AllGroupList</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$SysName:XML</SVEXPORTFORMAT>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="AllGroupList">
+            <TYPE>Group</TYPE>
+            <FETCH>Name, Parent</FETCH>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>`;
+
+  const resp = await sendTallyRequest(xml, config, 20000);
+  const results: { name: string; parent: string }[] = [];
+  const blockRegex = /<GROUP([^>]*)>([\s\S]*?)<\/GROUP>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = blockRegex.exec(resp)) !== null) {
+    const nameAttr = m[1].match(/NAME="([^"]+)"/i);
+    const name = nameAttr ? unescapeXml(nameAttr[1]).trim() : '';
+    if (!name) continue;
+    const parentMatch = m[2].match(/<PARENT[^>]*>([^<]*)<\/PARENT>/i);
+    const parent = parentMatch ? unescapeXml(parentMatch[1]).trim() : '';
+    results.push({ name, parent });
+  }
+  return results;
+}
+
 /** Fetch all ledger names from Tally for the user to search/select */
 export async function fetchAllLedgerNames(
   config: TallyConnectionConfig = DEFAULT_CONFIG
