@@ -47,6 +47,44 @@ describe('website monthly audit bundle routes', () => {
     expect(mem.store.get('monthly_audits')).toHaveLength(1);
   });
 
+  it('cash scan: save then read back, and a second save replaces the first', async () => {
+    const snap = { observations: [{ id: 'o1' }] };
+    const body = { client_gstin: audit.client_gstin, fy: audit.fy, snapshot: snap };
+    await handleWebApi('/api/monthly-audit-cash-scans', post('', body), mem.tables);
+    await handleWebApi('/api/monthly-audit-cash-scans', post('', { ...body, snapshot: { observations: [] } }), mem.tables);
+    const got = await (await handleWebApi(`/api/monthly-audit-cash-scans?client_gstin=${audit.client_gstin}&fy=${audit.fy}`, undefined, mem.tables))!.json();
+    expect(got.snapshot).toEqual({ observations: [] });
+    expect(mem.store.get('monthly_audit_cash_scans')).toHaveLength(1);
+  });
+
+  it('cloud sync: nothing pending, and the state write is refused with a clear message', async () => {
+    const pending = await (await handleWebApi(`/api/monthly-audits/cloud-sync-pending?client_gstin=${audit.client_gstin}&fy=${audit.fy}`, undefined, mem.tables))!.json();
+    expect(pending.pending).toEqual([]);
+    const state = await handleWebApi(`/api/monthly-audits/${audit.id}/cloud-sync-state`, post('', { pending: true }), mem.tables);
+    expect(state!.status).toBe(403);
+    expect((await state!.json()).error).toMatch(/desktop-only/i);
+  });
+
+  it('Tally snapshot linkage lists no saved organisations on the website', async () => {
+    const body = await (await handleWebApi('/api/reco-data/clients', undefined, mem.tables))!.json();
+    expect(body).toEqual({ success: true, clients: [] });
+  });
+
+  it('working paper: saves header, checklists and verification in one call', async () => {
+    const header = { id: audit.id, clientName: audit.client_name, clientGstin: audit.client_gstin, fy: audit.fy, month: audit.month };
+    const res = await handleWebApi(`/api/monthly-audits/${audit.id}/save-working-paper`, post('', { header, checklists: [], verification: {} }), mem.tables);
+    expect((await res!.json()).success).toBe(true);
+    expect(mem.store.get('monthly_audits')?.[0]?.id).toBe(audit.id);
+  });
+
+  it('working paper: with no data folder the error is readable, not a crash', async () => {
+    const noFolder: Tables = { ...mem.tables, writeFile: async () => { throw new Error('No data folder selected'); } };
+    const header = { id: audit.id, clientName: audit.client_name, clientGstin: audit.client_gstin, fy: audit.fy, month: audit.month };
+    const res = await handleWebApi(`/api/monthly-audits/${audit.id}/save-working-paper`, post('', { header, checklists: [], verification: {} }), noFolder);
+    expect(res!.status).toBe(500);
+    expect((await res!.json()).error).toMatch(/folder/i);
+  });
+
   it('a newer version is rejected and writes nothing', async () => {
     const bundle = { format: 'finpulse-monthly-audit', version: 2, tables: { monthly_audits: [audit] } };
     const res = await handleWebApi('/api/monthly-audits/import-bundle', post('', bundle), mem.tables);

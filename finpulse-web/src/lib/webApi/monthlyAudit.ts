@@ -58,7 +58,68 @@ function auditFolder(b: Row, audit: Row | null, sub: string) {
 
 const b64ToBytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
+const findRoute = (method: string, pattern: string) => {
+  const hit = monthlyAuditRoutes.find(([m, p]) => m === method && p === pattern);
+  if (!hit) throw new Error(`Missing handler ${method} ${pattern}`);
+  return hit[2];
+};
+
 export const monthlyAuditRoutes: Route[] = [
+  // ─── Cash scan (one snapshot per client and FY, JSON text like the desktop) ─────
+  ['GET', '/api/monthly-audit-cash-scans', async ({ query: q }, t) => {
+    const gstin = String(q.client_gstin || '').trim();
+    const fy = String(q.fy || '').trim();
+    if (!gstin || !fy) return [400, { success: false, error: 'client_gstin and fy are required' }];
+    const row = (await t.read('monthly_audit_cash_scans')).find((r) => r.client_gstin === gstin && r.fy === fy);
+    let snapshot = null;
+    try { snapshot = row ? JSON.parse(row.snapshot) : null; } catch { snapshot = null; }
+    return { success: true, snapshot, updatedAt: row?.updated_at ?? null };
+  }],
+
+  ['POST', '/api/monthly-audit-cash-scans', async ({ body: b }, t) => {
+    const { client_gstin, fy, snapshot } = b || {};
+    if (!client_gstin || !fy || !snapshot || !Array.isArray(snapshot.observations)) {
+      return [400, { success: false, error: 'client_gstin, fy and snapshot.observations are required' }];
+    }
+    const gstin = String(client_gstin).trim();
+    const year = String(fy).trim();
+    const rows = await t.read('monthly_audit_cash_scans');
+    const existing = rows.find((r) => r.client_gstin === gstin && r.fy === year);
+    const next = { id: existing?.id ?? `cs_${rid()}`, client_gstin: gstin, fy: year, snapshot: JSON.stringify(snapshot), updated_at: Date.now() };
+    await t.write('monthly_audit_cash_scans', existing ? rows.map((r) => (r === existing ? next : r)) : [...rows, next]);
+    return { success: true, message: 'Cash scan saved' };
+  }],
+
+  // ─── Cloud sync: the website has no cloud copy, so nothing is ever pending ────
+  ['GET', '/api/monthly-audits/cloud-sync-pending', async () => ({ success: true, pending: [] })],
+
+  ['POST', '/api/monthly-audits/:id/cloud-sync-state', async () =>
+    [403, { success: false, error: 'Cloud sync is desktop-only' }]],
+
+  // ─── Tally snapshot linkage: no saved desktop organisations on the website ────
+  ['GET', '/api/reco-data/clients', async () => ({ success: true, clients: [] })],
+
+  // ─── Working paper: one call saves header, checklists, samples and verification ─
+  // Reuses the handlers above; also keeps a JSON copy in the client folder.
+  ['POST', '/api/monthly-audits/:id/save-working-paper', async ({ params, body }, t) => {
+    try {
+      const b = body || {};
+      const header = { ...(b.header || {}), id: params.id };
+      const id = params.id;
+      await findRoute('POST', '/api/monthly-audits')({ params: {}, query: {}, body: header }, t);
+      await findRoute('POST', '/api/monthly-audits/:id/checklists/batch')({ params: { id }, query: {}, body: { items: b.checklists || [] } }, t);
+      if (Array.isArray(b.samples) && b.samples.length) {
+        await findRoute('POST', '/api/monthly-audits/:id/samples/batch')({ params: { id }, query: {}, body: { samples: b.samples } }, t);
+      }
+      await findRoute('POST', '/api/monthly-audits/:id/save-verification-data')({ params: { id }, query: {}, body: b.verification || {} }, t);
+      const folderBase = auditFolder({ clientName: header.clientName, gstin: header.clientGstin, fy: header.fy, month: header.month }, null, 'Working Paper');
+      await t.writeFile(`${folderBase}/working-paper.json`, new TextEncoder().encode(JSON.stringify(b, null, 2)));
+      return { success: true, id, message: 'Working paper saved' };
+    } catch (err: any) {
+      return [500, { success: false, error: err?.message || 'Could not save the working paper. Choose a data folder first.' }];
+    }
+  }],
+
   // ─── Clients master ──────────────────────────────────────────────
   ['GET', '/api/monthly-audit-clients', async (_r, t) => {
     const rows = (await t.read('monthly_audit_clients')).filter((c) => c.is_active === 1);
