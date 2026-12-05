@@ -143,8 +143,58 @@ export function buildStrictPeriodFilter(period) {
 }
 
 // ─── 1. DATABASE SCHEMA INITIALIZATION ──────────────────────────────────────
+/**
+ * One GSTR-2B invoice can carry several rate lines (items). Each line is stored as its own row:
+ * item_no tells them apart, tax_rate is the line's GST rate. Rebuilds the table once to change the unique key.
+ */
+export function ensureGstr2bItemColumns(db) {
+    return new Promise((resolve) => {
+        db.all(`PRAGMA table_info(gstr2b_invoices)`, [], (err, cols) => {
+            if (err || !cols || cols.length === 0 || cols.some(c => c.name === 'item_no')) return resolve();
+            const names = cols.map(c => c.name);
+            const colDefs = cols.map(c => {
+                let d = `"${c.name}" ${c.type || 'TEXT'}`;
+                if (c.pk) d += ' PRIMARY KEY';
+                if (c.notnull) d += ' NOT NULL';
+                if (c.dflt_value !== null) d += ` DEFAULT ${c.dflt_value}`;
+                return d;
+            });
+            colDefs.push('"item_no" INTEGER DEFAULT 0', '"tax_rate" REAL');
+            const colList = names.map(n => `"${n}"`).join(', ');
+            // SAVEPOINT (not BEGIN) so it can run safely inside another transaction
+            const steps = [
+                'SAVEPOINT gstr2b_item_cols',
+                `CREATE TABLE gstr2b_invoices_new (${colDefs.join(', ')}, UNIQUE(client_gstin, return_period, section, ctin, inum, idt, item_no))`,
+                `INSERT INTO gstr2b_invoices_new (${colList}) SELECT ${colList} FROM gstr2b_invoices`,
+                `DROP TABLE gstr2b_invoices`,
+                `ALTER TABLE gstr2b_invoices_new RENAME TO gstr2b_invoices`,
+                `CREATE INDEX IF NOT EXISTS idx_gstr2b_invoices_batch ON gstr2b_invoices(batch_id)`,
+                `CREATE INDEX IF NOT EXISTS idx_gstr2b_invoices_client ON gstr2b_invoices(client_gstin, return_period)`
+            ];
+            // Run the steps one after another; on the first error stop and roll back to the savepoint
+            const finish = (failed) => {
+                db.run(failed ? 'ROLLBACK TO gstr2b_item_cols' : 'RELEASE gstr2b_item_cols', () => {
+                    if (failed) {
+                        console.error('[GSTR-2B] item-column migration rolled back:', failed.message);
+                        db.run('RELEASE gstr2b_item_cols', () => resolve());
+                    } else {
+                        console.log('[GSTR-2B] invoices table migrated: item_no and tax_rate added');
+                        resolve();
+                    }
+                });
+            };
+            const runFrom = (i) => {
+                if (i >= steps.length) return finish(null);
+                db.run(steps[i], (e) => (e ? finish(e) : runFrom(i + 1)));
+            };
+            runFrom(0);
+        });
+    });
+}
+
 export function initGstr2bDatabase(db) {
-    db.serialize(() => {
+    // Resolves once every table/column (including the item-level migration) is in place
+    return new Promise((resolve) => db.serialize(() => {
         // Table 1: GSTR-2B Batches per client & return period
         db.run(`CREATE TABLE IF NOT EXISTS gstr2b_batches (
             id TEXT PRIMARY KEY,
@@ -320,7 +370,9 @@ export function initGstr2bDatabase(db) {
         addCol("job_id TEXT");
         addCol("impgsez_count INTEGER DEFAULT 0");
         addCol("eco_count INTEGER DEFAULT 0");
-    });
+        // Item-level rows (item_no, tax_rate): runs last, after every column above exists
+        ensureGstr2bItemColumns(db).then(resolve);
+    }));
 }
 
 // ─── 2. RECALCULATE BATCH METRICS & UPSERT BATCH ────────────────────────────
@@ -624,9 +676,11 @@ export function bulkSaveGstr2bInvoices(db, clientGstin, returnPeriod, invoices, 
                     ctin, supplier_name, inum, idt, inv_typ,
                     pos, rchrg, itc_available, itc_reason,
                     txval, igst, cgst, sgst, cess,
-                    total_val, source_period, filing_date, orig_inum, orig_idt, irn, irn_date, source_type, period_key, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(client_gstin, return_period, section, ctin, inum, idt) DO UPDATE SET
+                    total_val, source_period, filing_date, orig_inum, orig_idt, irn, irn_date, source_type, period_key, created_at,
+                    item_no, tax_rate
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(client_gstin, return_period, section, ctin, inum, idt, item_no) DO UPDATE SET
+                    tax_rate = excluded.tax_rate,
                     supplier_name = excluded.supplier_name,
                     inv_typ = excluded.inv_typ,
                     pos = excluded.pos,
@@ -668,7 +722,9 @@ export function bulkSaveGstr2bInvoices(db, clientGstin, returnPeriod, invoices, 
                 const normInum = String(inv.inum || '').trim();
                 const normCtin = String(inv.ctin || '').trim().toUpperCase();
                 const rowPeriod = (inv.return_period ? normalizeReturnPeriod(inv.return_period) : '') || normPeriod || normalizeReturnPeriod('', inv.idt);
-                const invKey = `${normGstin}|${rowPeriod}|${normSec}|${normCtin}|${normInum}|${normDate}`.toUpperCase();
+                const itemNo = Number.isInteger(inv.item_no) ? inv.item_no : 0;
+                const invKey = `${normGstin}|${rowPeriod}|${normSec}|${normCtin}|${normInum}|${normDate}`.toUpperCase()
+                    + (itemNo > 0 ? `|${itemNo}` : '');
                 const id = inv.id || createHash('md5').update(invKey).digest('hex');
 
                 stmt.run([
@@ -678,7 +734,8 @@ export function bulkSaveGstr2bInvoices(db, clientGstin, returnPeriod, invoices, 
                     roundPaise(inv.txval), roundPaise(inv.igst), roundPaise(inv.cgst), roundPaise(inv.sgst), roundPaise(inv.cess),
                     roundPaise(inv.total_val), inv.source_period || null, inv.filing_date || null,
                     inv.orig_inum || null, inv.orig_idt || null,
-                    inv.irn || null, inv.irn_date || null, inv.source_type || null, periodKeyOf(rowPeriod), now
+                    inv.irn || null, inv.irn_date || null, inv.source_type || null, periodKeyOf(rowPeriod), now,
+                    itemNo, Number.isFinite(Number(inv.tax_rate)) ? Number(inv.tax_rate) : null
                 ], (runErr) => {
                     if (runErr && !txError) txError = runErr;
                 });

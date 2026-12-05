@@ -431,42 +431,73 @@ export const parseGstr2bJsonHelper = (jsonData, fallbackGstin = '', fallbackPeri
         return { txval, igst, cgst, sgst, cess };
     };
 
+    // One invoice can have several rate lines. Each line becomes its own row (item_no = position).
+    const GST_SLABS = [0, 0.1, 0.25, 3, 5, 12, 18, 28];
+    const rateFromTax = (txval, tax) => {
+        if (!(txval > 0) || !(tax > 0)) return 0;
+        const pct = (tax / txval) * 100;
+        return GST_SLABS.reduce((best, s) => (Math.abs(s - pct) < Math.abs(best - pct) ? s : best), 0);
+    };
+    const itemLines = (obj) => {
+        const items = obj.items || obj.itms;
+        if (!Array.isArray(items) || items.length === 0) return null;
+        return items.map((itm) => {
+            const d = itm.itm_det || itm;
+            const txval = cleanNum(d.txval ?? itm.txval);
+            const igst = cleanNum(d.iamt ?? d.igst ?? itm.iamt ?? itm.igst);
+            const cgst = cleanNum(d.camt ?? d.cgst ?? itm.camt ?? itm.cgst);
+            const sgst = cleanNum(d.samt ?? d.sgst ?? itm.samt ?? itm.sgst);
+            const cess = cleanNum(d.csamt ?? d.cess ?? itm.csamt ?? itm.cess);
+            const rate = cleanNum(d.rt ?? itm.rt ?? d.rate ?? itm.rate) || rateFromTax(txval, igst + cgst + sgst);
+            return { txval, igst, cgst, sgst, cess, rate };
+        });
+    };
+
     // 1. Process B2B & B2BA
     const processB2bGroup = (groupList, isAmendment = false) => {
         for (const item of (groupList || [])) {
             const ctin = (item.ctin || '').toUpperCase();
             const supplierName = item.trdnm || item.cfs || '';
             for (const inv of (item.inv || [])) {
-                const { txval, igst, cgst, sgst, cess } = extractAmounts(inv);
                 const itcAvl = (inv.itcavl || 'Y').toUpperCase() === 'Y' ? 'Y' : 'N';
                 const idt = inv.dt || inv.idt || '';
                 const rowPeriod = normalizedPeriod || normalizeReturnPeriod('', idt);
-                allInvoices.push({
-                    section: isAmendment ? 'B2BA' : 'B2B',
-                    return_period: rowPeriod,
-                    ctin,
-                    supplier_name: supplierName,
-                    inum: inv.inum || '',
-                    idt,
-                    inv_typ: inv.typ || inv.inv_typ || 'Regular',
-                    pos: inv.pos || '',
-                    rchrg: inv.rev || inv.rchrg || 'N',
-                    txval,
-                    igst,
-                    cgst,
-                    sgst,
-                    cess,
-                    total_val: cleanNum(inv.val) || (txval + igst + cgst + sgst + cess),
-                    filing_date: inv.supfildt || item.supfildt || '', // portal puts the date on the supplier block
-                    // Amended rows (B2BA) carry the original invoice number/date
-                    orig_inum: isAmendment ? cleanStr(inv.oinum) : '',
-                    orig_idt: isAmendment ? cleanStr(inv.oidt) : '',
-                    irn: cleanStr(inv.irn),
-                    irn_date: cleanStr(inv.irngendate),
-                    source_type: cleanStr(inv.srctyp),
-                    source_period: inv.supprd || '',
-                    itc_available: itcAvl,
-                    itc_reason: inv.rsn || ''
+                const lines = itemLines(inv);
+                // One row per rate line; a single-line invoice keeps the invoice value from the portal
+                const parts = lines && lines.length > 0 ? lines : [{ ...extractAmounts(inv), rate: 0 }];
+                parts.forEach((ln, idxLine) => {
+                    const { txval, igst, cgst, sgst, cess } = ln;
+                    const single = parts.length === 1;
+                    allInvoices.push({
+                        section: isAmendment ? 'B2BA' : 'B2B',
+                        return_period: rowPeriod,
+                        ctin,
+                        supplier_name: supplierName,
+                        inum: inv.inum || '',
+                        idt,
+                        inv_typ: inv.typ || inv.inv_typ || 'Regular',
+                        pos: inv.pos || '',
+                        rchrg: inv.rev || inv.rchrg || 'N',
+                        txval,
+                        igst,
+                        cgst,
+                        sgst,
+                        cess,
+                        tax_rate: ln.rate,
+                        item_no: single ? 0 : idxLine,
+                        // Portal invoice value, repeated on every rate line (TaxPower's convention)
+                        total_val: inv.val !== undefined && inv.val !== null ? cleanNum(inv.val) : (txval + igst + cgst + sgst + cess),
+                        filing_date: inv.supfildt || item.supfildt || '', // portal puts the date on the supplier block
+                        // Amended rows (B2BA) carry the original invoice number/date
+                        orig_inum: isAmendment ? cleanStr(inv.oinum) : '',
+                        orig_idt: isAmendment ? cleanStr(inv.oidt) : '',
+                        irn: cleanStr(inv.irn),
+                        irn_date: cleanStr(inv.irngendate),
+                        source_type: cleanStr(inv.srctyp),
+                        source_period: inv.supprd || item.supprd || '', // portal puts the period on the supplier block too
+                        itc_available: itcAvl,
+                        itc_reason: inv.rsn || ''
+                    });
                 });
             }
         }
@@ -481,33 +512,40 @@ export const parseGstr2bJsonHelper = (jsonData, fallbackGstin = '', fallbackPeri
             const ctin = (item.ctin || '').toUpperCase();
             const supplierName = item.trdnm || item.cfs || '';
             for (const nt of (item.nt || [])) {
-                const { txval, igst, cgst, sgst, cess } = extractAmounts(nt);
                 const itcAvl = (nt.itcavl || 'Y').toUpperCase() === 'Y' ? 'Y' : 'N';
                 const idt = nt.nt_dt || nt.dt || nt.idt || '';
                 const rowPeriod = normalizedPeriod || normalizeReturnPeriod('', idt);
-                allInvoices.push({
-                    section: isAmendment ? 'CDNRA' : 'CDNR',
-                    return_period: rowPeriod,
-                    ctin,
-                    supplier_name: supplierName,
-                    inum: nt.ntnum || nt.nt_num || nt.inum || nt.doc_num || '',
-                    idt,
-                    inv_typ: nt.ntty || nt.typ || 'Credit',
-                    pos: nt.pos || '',
-                    rchrg: nt.rev || nt.rchrg || 'N',
-                    txval,
-                    igst,
-                    cgst,
-                    sgst,
-                    cess,
-                    total_val: cleanNum(nt.val) || (txval + igst + cgst + sgst + cess),
-                    filing_date: nt.supfildt || item.supfildt || '',
-                    // Amended notes (CDNRA) carry the original note number/date
-                    orig_inum: isAmendment ? cleanStr(nt.ont_num || nt.ontnum) : '',
-                    orig_idt: isAmendment ? cleanStr(nt.ont_dt) : '',
-                    source_period: nt.supprd || '',
-                    itc_available: itcAvl,
-                    itc_reason: nt.rsn || ''
+                const lines = itemLines(nt);
+                const parts = lines && lines.length > 0 ? lines : [{ ...extractAmounts(nt), rate: 0 }];
+                parts.forEach((ln, idxLine) => {
+                    const { txval, igst, cgst, sgst, cess } = ln;
+                    const single = parts.length === 1;
+                    allInvoices.push({
+                        section: isAmendment ? 'CDNRA' : 'CDNR',
+                        return_period: rowPeriod,
+                        ctin,
+                        supplier_name: supplierName,
+                        inum: nt.ntnum || nt.nt_num || nt.inum || nt.doc_num || '',
+                        idt,
+                        inv_typ: nt.ntty || nt.typ || 'Credit',
+                        pos: nt.pos || '',
+                        rchrg: nt.rev || nt.rchrg || 'N',
+                        txval,
+                        igst,
+                        cgst,
+                        sgst,
+                        cess,
+                        tax_rate: ln.rate,
+                        item_no: single ? 0 : idxLine,
+                        total_val: cleanNum(nt.val) || (txval + igst + cgst + sgst + cess),
+                        filing_date: nt.supfildt || item.supfildt || '',
+                        // Amended notes (CDNRA) carry the original note number/date
+                        orig_inum: isAmendment ? cleanStr(nt.ont_num || nt.ontnum) : '',
+                        orig_idt: isAmendment ? cleanStr(nt.ont_dt) : '',
+                        source_period: nt.supprd || item.supprd || '',
+                        itc_available: itcAvl,
+                        itc_reason: nt.rsn || ''
+                    });
                 });
             }
         }

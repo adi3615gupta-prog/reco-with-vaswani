@@ -30,8 +30,7 @@ describe('GSTR-2B Comprehensive Scrutiny & Invariant Test Suite', () => {
     await new Promise<void>((resolve, reject) => {
       db = new sqlite3.Database(':memory:', (err) => {
         if (err) return reject(err);
-        initGstr2bDatabase(db);
-        resolve();
+        initGstr2bDatabase(db).then(() => resolve());
       });
     });
   });
@@ -174,14 +173,17 @@ describe('GSTR-2B Comprehensive Scrutiny & Invariant Test Suite', () => {
 
       const result = parseGstr2bJsonHelper(mockPayload, '27TEST1234F1Z5', 'April 2025');
       expect(result).toBeDefined();
-      expect(result.invoices).toHaveLength(7);
+      // 7 invoices; the one with two rate lines is stored as two rows (item-level rows)
+      expect(result.invoices).toHaveLength(8);
 
-      const b2b = result.invoices.find((i: any) => i.inum === 'INV-B2B-1');
-      expect(b2b).toBeDefined();
-      expect(b2b.section).toBe('B2B');
-      expect(b2b.txval).toBe(100000);
-      expect(b2b.igst).toBe(18000);
-      expect(b2b.total_val).toBe(118000);
+      // INV-B2B-1 has two rate lines: its rows add up to the invoice
+      const b2bRows = result.invoices.filter((i: any) => i.inum === 'INV-B2B-1');
+      expect(b2bRows.length).toBe(2);
+      expect(b2bRows.every((i: any) => i.section === 'B2B')).toBe(true);
+      expect(b2bRows.reduce((s: number, i: any) => s + i.txval, 0)).toBe(100000);
+      expect(b2bRows.reduce((s: number, i: any) => s + i.igst, 0)).toBe(18000);
+      // Invoice value is repeated on each rate line (TaxPower convention)
+      expect(b2bRows.every((i: any) => i.total_val === 118000)).toBe(true);
 
       const b2ba = result.invoices.find((i: any) => i.inum === 'INV-B2BA-1');
       expect(b2ba).toBeDefined();

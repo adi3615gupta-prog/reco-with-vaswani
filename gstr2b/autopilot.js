@@ -26,6 +26,7 @@ import { ensureStorageTables, saveRawPayload } from './storage.js';
 import { generateGstr2bFullYearWorkbook } from './fullYearExcel.js';
 import { writeStyledWorkbookFile } from './styledExcel.js';
 import { launchAutopilotBrowser } from './browserLauncher.js';
+import { takeSession, isPortalLoggedIn } from './portalSessionKeeper.js';
 import * as xlsxModule from 'xlsx';
 const XLSX = xlsxModule.default || xlsxModule;
 
@@ -97,6 +98,7 @@ export async function runGstr2bAutopilot({
     req = null,
     res = null,
     browserState = null,
+    reuseSession = false,
     isFullYear = false,
     jobId = null,
     onlyPeriods = null,
@@ -281,7 +283,22 @@ export async function runGstr2bAutopilot({
     let parsedInvoices = null;
     let activeSyncPeriod = returnPeriod;
 
-    if (browserState && browserState.current) {
+    let reused = reuseSession ? takeSession(gstinUpper) : null;
+    if (reused) {
+        let stillLoggedIn = false;
+        try {
+            const url = reused.page.url();
+            const hasLogout = await reused.page.locator('a[href*="logout"], [ng-click*="logout"], .user-name, #navbar-usr-menu, li.dropdown.user').count().then(n => n > 0).catch(() => false);
+            stillLoggedIn = isPortalLoggedIn({ url, hasLogout });
+        } catch (e) {}
+        if (!stillLoggedIn) {
+            console.log('[GSTR-2B Autopilot] Kept portal session expired; falling back to fresh login.');
+            await reused.browser.close().catch(() => {});
+            reused = null;
+        }
+    }
+
+    if (browserState && browserState.current && !(reused && browserState.current === reused.browser)) {
         console.log('[GSTR-2B Autopilot] Terminating existing browser session before launching new...');
         try {
             await browserState.current.close().catch(() => {});
@@ -290,6 +307,13 @@ export async function runGstr2bAutopilot({
     }
 
     try {
+        if (reused) {
+            console.log(`[GSTR-2B Autopilot] Reusing kept portal session for GSTIN ${gstinUpper}.`);
+            browser = reused.browser;
+            context = reused.context;
+            page = reused.page;
+            if (browserState) browserState.current = browser;
+        } else {
         console.log(`[GSTR-2B Autopilot] Launching visible browser for GSTIN ${gstinUpper}...`);
         const browserLaunchOptions = {
             headless: false,
@@ -314,6 +338,7 @@ export async function runGstr2bAutopilot({
         });
 
         page = await context.newPage();
+        }
 
         // Close browser cleanly if user aborts HTTP request or abortSignal triggers
         if (abortSignal) {
@@ -437,6 +462,7 @@ export async function runGstr2bAutopilot({
             dlTask.finally(() => activeGstr2bDownloadPromises.delete(dlTask));
         });
 
+        if (!reused) {
         // Navigate to GST Portal Login
         console.log(`[GSTR-2B Autopilot] Navigating to GST login...`);
         await page.goto('https://services.gst.gov.in/services/login', { waitUntil: 'domcontentloaded', timeout: 35000 });
@@ -554,6 +580,7 @@ export async function runGstr2bAutopilot({
                 });
             }
             throw waitErr;
+        }
         }
 
         console.log('[GSTR-2B Autopilot] Logged in successfully!');

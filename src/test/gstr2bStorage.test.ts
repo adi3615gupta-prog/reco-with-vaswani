@@ -106,8 +106,7 @@ describe('storage tables', () => {
 describe('invoice save uses paise and the period key', () => {
   it('rounds amounts to paise and stores the YYYYMM period key on each invoice', async () => {
     const db = open();
-    initGstr2bDatabase(db);
-    await new Promise(resolve => setTimeout(resolve, 50)); // schema statements run asynchronously
+    await initGstr2bDatabase(db); // resolves after the schema (and item-level migration) is in place
     await bulkSaveGstr2bInvoices(db, '27AAGCD4105L1ZO', 'April 2026', [{
       section: 'B2B', return_period: 'April 2026', ctin: '27AAACR8220N1Z4', supplier_name: 'X', inum: 'INV/1',
       idt: '10-04-2026', inv_typ: 'Regular', pos: '27', rchrg: 'N', itc_available: 'Y',

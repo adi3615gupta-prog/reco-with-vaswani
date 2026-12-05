@@ -213,7 +213,8 @@ export function createAndRunAutopilotJob({
     portal_username,
     portal_password,
     forceRestart = false,
-    runnerFn = null
+    runnerFn = null,
+    reuseSession = false
 }) {
     pruneExpiredJobs();
     const gstinUpper = String(gstin || '').trim().toUpperCase();
@@ -295,6 +296,7 @@ export function createAndRunAutopilotJob({
                 skipSynced: job.skipSynced,
                 portal_username,
                 portal_password,
+                reuseSession,
                 req: null,
                 res: null,
                 jobId,
@@ -344,6 +346,11 @@ export function createAndRunAutopilotJob({
             });
             return { success: false, error: err.message };
         } finally {
+            // Safety net: a run that ends without closing its portal browser must not leave Chromium open
+            if (job.browserRef && job.browserRef.current) {
+                await killBrowserWithPidFallback(job.browserRef.current).catch(() => {});
+                job.browserRef.current = null;
+            }
             if (activeJobsByGstin.get(gstinUpper) === job) {
                 activeJobsByGstin.delete(gstinUpper);
             }

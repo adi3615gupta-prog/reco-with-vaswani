@@ -60,7 +60,8 @@ export interface OutwardSupplies {
   rentReceived: TaxBreakdown;
   saleIncreaseAmendment: TaxBreakdown; // (+) Sale Increased through Amendment
   saleDecreaseAmendment: TaxBreakdown; // (-) Sale Decreased through Amendment
-  creditNote: TaxBreakdown;            // (-) Credit Note
+  creditNote: TaxBreakdown;            // (-) Credit Note (GSTR-1 CDNR credit notes only)
+  debitNote?: TaxBreakdown;            // (+) Debit Note (GSTR-1 CDNR debit notes; optional for older saved data)
   advanceAdjusted: TaxBreakdown;       // (-) Advances Settled Against Services
   totalSaleWorking: TaxBreakdown;      // Auto-computed: SUM(D8:D17) - SUM(D18:D20)
   rcmInward: TaxBreakdown;             // Reverse charge on inward supplies (Table 3.1(d)) = SUM(D25:D28)
@@ -194,6 +195,7 @@ export function createEmptyMonthData(month: GSTR3BMonthKey, fy: string = '2026-2
       saleIncreaseAmendment: createEmptyTaxBreakdown(),
       saleDecreaseAmendment: createEmptyTaxBreakdown(),
       creditNote: createEmptyTaxBreakdown(),
+      debitNote: createEmptyTaxBreakdown(),
       advanceAdjusted: createEmptyTaxBreakdown(),
       totalSaleWorking: createEmptyTaxBreakdown(),
       rcmInward: createEmptyTaxBreakdown(),
@@ -259,6 +261,22 @@ export function createEmptyAnnualWorking(profile?: Partial<GSTR3BClientProfile>)
 const round2 = (num: number) => Math.round((num + Number.EPSILON) * 100) / 100;
 
 /**
+ * Net credit-note adjustment for Table 3.1: credit notes less debit notes.
+ * Used for the (-) Credit Note row and the ITC "other" line; positive reduces outward sales.
+ */
+export function netOutwardCreditNote(out: OutwardSupplies): TaxBreakdown {
+  const cn = out.creditNote || createEmptyTaxBreakdown();
+  const dn = out.debitNote || createEmptyTaxBreakdown();
+  const net = createEmptyTaxBreakdown();
+  net.taxable = round2((cn.taxable || 0) - (dn.taxable || 0));
+  net.cgst = round2((cn.cgst || 0) - (dn.cgst || 0));
+  net.sgst = round2((cn.sgst || 0) - (dn.sgst || 0));
+  net.igst = round2((cn.igst || 0) - (dn.igst || 0));
+  net.total = round2(net.cgst + net.sgst + net.igst);
+  return net;
+}
+
+/**
  * Calculates a single month's GSTR-3B Working with GST set-off rules (Sec 49/49A/49B)
  */
 export function recalculateMonthData(
@@ -278,10 +296,12 @@ export function recalculateMonthData(
     out.saleIncreaseAmendment
   ].filter(Boolean);
 
-  const decTaxable = (out.saleDecreaseAmendment?.taxable || 0) + (out.creditNote?.taxable || 0) + (out.advanceAdjusted?.taxable || 0);
-  const decCgst = (out.saleDecreaseAmendment?.cgst || 0) + (out.creditNote?.cgst || 0) + (out.advanceAdjusted?.cgst || 0);
-  const decSgst = (out.saleDecreaseAmendment?.sgst || 0) + (out.creditNote?.sgst || 0) + (out.advanceAdjusted?.sgst || 0);
-  const decIgst = (out.saleDecreaseAmendment?.igst || 0) + (out.creditNote?.igst || 0) + (out.advanceAdjusted?.igst || 0);
+  // Debit notes are added to sales, so they are subtracted here like a negative deduction
+  const netCn = netOutwardCreditNote(out);
+  const decTaxable = (out.saleDecreaseAmendment?.taxable || 0) + (netCn.taxable || 0) + (out.advanceAdjusted?.taxable || 0);
+  const decCgst = (out.saleDecreaseAmendment?.cgst || 0) + (netCn.cgst || 0) + (out.advanceAdjusted?.cgst || 0);
+  const decSgst = (out.saleDecreaseAmendment?.sgst || 0) + (netCn.sgst || 0) + (out.advanceAdjusted?.sgst || 0);
+  const decIgst = (out.saleDecreaseAmendment?.igst || 0) + (netCn.igst || 0) + (out.advanceAdjusted?.igst || 0);
 
   out.totalSaleWorking.taxable = round2(posOut.reduce((acc, r) => acc + (r.taxable || 0), 0) - decTaxable);
   out.totalSaleWorking.cgst = round2(posOut.reduce((acc, r) => acc + (r.cgst || 0), 0) - decCgst);
@@ -1028,8 +1048,8 @@ export async function generateGstr3bWorkingExcel(annual: GSTR3BAnnualWorking): P
     const r18 = makeLineVals(18, m.outward.saleDecreaseAmendment || createEmptyTaxBreakdown());
     addRowWithFormulas('', '(-) Sale Decreased through Amendment', r18.d, r18.e, r18.f, r18.g, r18.h);
 
-    const r19 = makeLineVals(19, m.outward.creditNote);
-    addRowWithFormulas('', '(-) Credit Note', r19.d, r19.e, r19.f, r19.g, r19.h);
+    const r19 = makeLineVals(19, netOutwardCreditNote(m.outward));
+    addRowWithFormulas('', '(-) Credit Note less Debit Note (net)', r19.d, r19.e, r19.f, r19.g, r19.h);
 
     const r20 = makeLineVals(20, m.outward.advanceAdjusted);
     addRowWithFormulas('', '(-) Advances Settled Against Services', r20.d, r20.e, r20.f, r20.g, r20.h);
@@ -1540,16 +1560,17 @@ export function generateGstr3bPortalJson(monthData: GSTR3BMonthData, profile: GS
     (monthData.inward.creditNotes?.sgst || 0)
   );
 
+  const netCnPortal = netOutwardCreditNote(monthData.outward); // 3.1(a) is net of debit notes
   const payload: any = {
     gstin: profile.gstin,
     ret_period: retPeriod,
     sup_details: {
       // 3.1(a) Outward taxable supplies (other than zero rated, nil rated and exempted)
       osup_det: {
-        txval: round2(monthData.outward.b2b.taxable + monthData.outward.b2c.taxable + monthData.outward.rentReceived.taxable - monthData.outward.creditNote.taxable),
-        iamt: round2(monthData.outward.b2b.igst + monthData.outward.b2c.igst - monthData.outward.creditNote.igst),
-        camt: round2(monthData.outward.b2b.cgst + monthData.outward.b2c.cgst - monthData.outward.creditNote.cgst),
-        samt: round2(monthData.outward.b2b.sgst + monthData.outward.b2c.sgst - monthData.outward.creditNote.sgst),
+        txval: round2(monthData.outward.b2b.taxable + monthData.outward.b2c.taxable + monthData.outward.rentReceived.taxable - netCnPortal.taxable),
+        iamt: round2(monthData.outward.b2b.igst + monthData.outward.b2c.igst - netCnPortal.igst),
+        camt: round2(monthData.outward.b2b.cgst + monthData.outward.b2c.cgst - netCnPortal.cgst),
+        samt: round2(monthData.outward.b2b.sgst + monthData.outward.b2c.sgst - netCnPortal.sgst),
         csamt: 0
       },
       // 3.1(b) Outward taxable supplies (zero rated)
@@ -1855,7 +1876,9 @@ export async function parseGstr3bWorkingFile(file: File): Promise<GSTR3BAnnualWo
       } else if (rowTxt.includes('SALE DECREASED THROUGH AMENDMENT') || rowTxt.includes('SALE DECREASE')) {
         mData.outward.saleDecreaseAmendment = parseRowTax(r);
       } else if (!inInwardSection && (rowTxt.includes('(-) CREDIT NOTE') || rowTxt.includes('CREDIT NOTE'))) {
+        // Imported row is already net of debit notes, so keep it as the credit bucket and clear debit notes
         mData.outward.creditNote = parseRowTax(r);
+        mData.outward.debitNote = createEmptyTaxBreakdown();
       } else if (rowTxt.includes('ADVANCES SETTLED') || rowTxt.includes('ADVANCE ADJUSTED')) {
         mData.outward.advanceAdjusted = parseRowTax(r);
       }

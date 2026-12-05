@@ -6,9 +6,11 @@ import {
   Info, ShieldCheck, X, XCircle, Save, ArrowDownRight, ArrowUpRight, Clock, Edit3, Lock,
   FileText
 } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { getApiBase, safeApiFetch } from '@/lib/api';
+import { isOutwardDebitNote } from '@/lib/debitNoteSign';
 import {
   GSTR3BMonthKey,
   GSTR3BMonthData,
@@ -38,6 +40,9 @@ interface ReturnsAutoIngestDeckProps {
   onClearMonthIngestion: () => void;
   onClearGstr1?: () => void;
   onClearGstr2b?: () => void;
+  /** Month-tab row element the GSTR-1 pending pill is portalled into (rendered by the parent). */
+  gstr1PillSlot?: HTMLElement | null;
+  onGstr1PhaseChange?: (month: GSTR3BMonthKey, phase: 'idle' | 'pending' | 'ready', requestedAt: number) => void;
   onSaveWorking?: () => void;
   isSavingWorking?: boolean;
   compactMode?: boolean;
@@ -98,6 +103,24 @@ const getTargetPeriod = (month: GSTR3BMonthKey, fy?: string, monthData?: GSTR3BM
   return `${month} ${isNextYear ? endYear : startYear}`;
 };
 
+// Last-known GSTR-1/2B state per GSTIN + period. A remount (tab switch) paints the timer and data at once while the DB refetch runs.
+type CockpitSnapshot = {
+  g1Status: string;
+  g1RequestedAt: number | null;
+  g1: Gstr1IngestSummary | null;
+  g2b: Gstr2bIngestSummary | null;
+  g1Running?: boolean;
+  g2bRunning?: boolean;
+};
+const cockpitSnapshotCache = new Map<string, CockpitSnapshot>();
+// Mounted cockpits subscribe here. A background autopilot that outlives its cockpit (tab switch) saves into the store, and the remounted cockpit applies it.
+const cockpitListeners = new Set<(key: string, patch: Partial<CockpitSnapshot>) => void>();
+const cockpitKeyOf = (gstin: string, period: string) => `${gstin}|${period}`;
+const saveCockpitSnapshot = (key: string, patch: Partial<CockpitSnapshot>) => {
+  cockpitSnapshotCache.set(key, { g1Status: 'PENDING', g1RequestedAt: null, g1: null, g2b: null, ...cockpitSnapshotCache.get(key), ...patch });
+  cockpitListeners.forEach(listener => listener(key, patch));
+};
+
 export default function ReturnsAutoIngestDeck({
   selectedMonth,
   financialYear,
@@ -115,7 +138,9 @@ export default function ReturnsAutoIngestDeck({
   compactMode = false,
   isEditMode = false,
   isLocked = false,
-  onUpdateField
+  onUpdateField,
+  gstr1PillSlot = null,
+  onGstr1PhaseChange
 }: ReturnsAutoIngestDeckProps) {
   const confirm = useConfirm();
   // Local edit states for side deck cards
@@ -166,6 +191,15 @@ export default function ReturnsAutoIngestDeck({
     return () => clearInterval(t);
   }, []);
 
+  // Header download buttons (dashboard) write to DB and dispatch this; re-run the DB hydrate without a month switch
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const hydratedKeyRef = useRef('');
+  useEffect(() => {
+    const onRefresh = () => setRefreshNonce(n => n + 1);
+    window.addEventListener('returns-cockpit-refresh', onRefresh);
+    return () => window.removeEventListener('returns-cockpit-refresh', onRefresh);
+  }, []);
+
   // Listen for external month resets (e.g. Clear Month on 3B Working Sheet bar)
   useEffect(() => {
     const onExternalClear = (e: any) => {
@@ -187,6 +221,9 @@ export default function ReturnsAutoIngestDeck({
     setActiveGstr1(null);
     setGstr1BatchStatus('PENDING');
     setGstr1RequestedAt(null);
+    if (currentGstin) {
+      saveCockpitSnapshot(cockpitKeyOf(currentGstin, getTargetPeriod(selectedMonth, financialYear, currentMonthData)), { g1Status: 'PENDING', g1RequestedAt: null, g1: null });
+    }
     if (onClearGstr1) onClearGstr1();
 
     if (currentGstin && currentGstin !== 'Not Specified' && currentGstin.length >= 15) {
@@ -223,6 +260,15 @@ export default function ReturnsAutoIngestDeck({
 
   const gstr1SecondsLeft = gstr1RequestedAt ? Math.max(0, 1200 - Math.floor((Date.now() - gstr1RequestedAt) / 1000)) : 0;
   const isGstr1ReadyToDownload = (gstr1BatchStatus === 'REQUESTED' || gstr1BatchStatus === 'READY_TO_DOWNLOAD') && gstr1SecondsLeft === 0;
+
+  // Reports each month's GSTR-1 queue state to the parent so its month tab keeps the matching colour while the timer runs,
+  // even when another month is selected. Requested time is sent; 0 means ready / nothing queued. Not cleared on unmount.
+  const gstr1Phase: 'idle' | 'pending' | 'ready' = (gstr1BatchStatus === 'REQUESTED' || gstr1BatchStatus === 'READY_TO_DOWNLOAD')
+    ? (gstr1SecondsLeft > 0 ? 'pending' : 'ready')
+    : 'idle';
+  useEffect(() => {
+    onGstr1PhaseChange?.(selectedMonth, gstr1Phase, gstr1Phase === 'pending' ? (gstr1RequestedAt ?? 0) : 0);
+  }, [gstr1Phase, gstr1RequestedAt, selectedMonth, onGstr1PhaseChange]);
 
   // GSTR-2B State
   const [activeGstr2b, setActiveGstr2b] = useState<Gstr2bIngestSummary | null>(null);
@@ -261,21 +307,63 @@ export default function ReturnsAutoIngestDeck({
   const hasOutwardData = (currentMonthData?.outward?.totalSaleWorking?.taxable || 0) > 0;
   const has2bData = (currentMonthData?.inward?.itc2b?.total || 0) > 0;
 
+  // Apply store updates saved by any autopilot run (including one started before this cockpit remounted).
+  const cockpitKeyNow = currentGstin && currentGstin !== 'Not Specified' && currentGstin.length >= 15
+    ? cockpitKeyOf(currentGstin, getTargetPeriod(selectedMonth, financialYear, currentMonthData))
+    : '';
+  useEffect(() => {
+    if (!cockpitKeyNow) return;
+    const applyPatch = (key: string, patch: Partial<CockpitSnapshot>) => {
+      if (key !== cockpitKeyNow) return;
+      if ('g1' in patch) setActiveGstr1(patch.g1 ?? null);
+      if ('g2b' in patch) setActiveGstr2b(patch.g2b ?? null);
+      if ('g1Status' in patch) setGstr1BatchStatus(patch.g1Status ?? 'PENDING');
+      if ('g1RequestedAt' in patch) setGstr1RequestedAt(patch.g1RequestedAt ?? null);
+      if ('g1Running' in patch) setIsGstr1AutopilotRunning(!!patch.g1Running);
+      if ('g2bRunning' in patch) setIsGstr2bAutopilotRunning(!!patch.g2bRunning);
+    };
+    cockpitListeners.add(applyPatch);
+    return () => {
+      cockpitListeners.delete(applyPatch);
+    };
+  }, [cockpitKeyNow]);
+
   // ─── AUTO-HYDRATE BOTH RETURNS FROM DB ─────────────────────────────────────────
   useEffect(() => {
-    setActiveGstr1(null);
-    setActiveGstr2b(null);
-
-    if (!currentGstin || currentGstin === 'Not Specified' || currentGstin.length < 15) return;
+    if (!currentGstin || currentGstin === 'Not Specified' || currentGstin.length < 15) {
+      setActiveGstr1(null);
+      setActiveGstr2b(null);
+      return;
+    }
     const targetPeriod = getTargetPeriod(selectedMonth, financialYear, currentMonthData);
+    const cacheKey = cockpitKeyOf(currentGstin, targetPeriod);
+    let cancelled = false;
+
+    // Paint last-known state when the period changes; a same-period refresh keeps what is on screen until the DB refetch replaces it (no blank flash).
+    const cached = cockpitSnapshotCache.get(cacheKey);
+    if (hydratedKeyRef.current !== cacheKey) {
+      hydratedKeyRef.current = cacheKey;
+      setActiveGstr1(cached?.g1 ?? null);
+      setActiveGstr2b(cached?.g2b ?? null);
+      setGstr1BatchStatus(cached?.g1Status ?? 'PENDING');
+      setGstr1RequestedAt(cached?.g1RequestedAt ?? null);
+      setIsGstr1AutopilotRunning(!!cached?.g1Running);
+      setIsGstr2bAutopilotRunning(!!cached?.g2bRunning);
+    }
 
     const hydrateFromDb = async () => {
-      // 1. Hydrate GSTR-2B from DB
+      // 1. GSTR-2B runs in parallel with GSTR-1 so the GSTR-1 timer and data do not wait on it.
+      const hydrate2b = (async () => {
       try {
         const res2b = await safeApiFetch(
           `/api/gstr2b/invoices/${encodeURIComponent(currentGstin)}?period=${encodeURIComponent(targetPeriod)}`
         );
         const data2b = await res2b.json();
+        if (cancelled) return;
+        if (!(data2b.success && (data2b.batch || data2b.count > 0))) {
+          setActiveGstr2b(null);
+          saveCockpitSnapshot(cacheKey, { g2b: null });
+        }
         if (data2b.success) {
           if (data2b.batch || (data2b.count && data2b.count > 0)) {
             const b = data2b.batch || {};
@@ -392,12 +480,14 @@ export default function ReturnsAutoIngestDeck({
                 netEligibleTotal: Math.round((eligTotal + rcmTotal + impgIgst + (isdIgst + isdCgst + isdSgst) - cdnrTotal - ineligTotal) * 100) / 100
               };
               setActiveGstr2b(summary2b);
+              saveCockpitSnapshot(cacheKey, { g2b: summary2b });
             }
           }
         }
       } catch (e) {
         console.error('[ReturnsAutoIngestDeck] GSTR-2B DB hydrate error:', e);
       }
+      })();
 
       // 2. Hydrate GSTR-1 from DB
       try {
@@ -405,11 +495,13 @@ export default function ReturnsAutoIngestDeck({
           `/api/gstr1/invoices/${encodeURIComponent(currentGstin)}?period=${encodeURIComponent(targetPeriod)}`
         );
         const dataG1 = await resG1.json();
+        if (cancelled) return;
         if (dataG1.success) {
           const invs = Array.isArray(dataG1.invoices) ? dataG1.invoices : [];
           const b = dataG1.batch || {};
           setGstr1BatchStatus(b?.status || 'PENDING');
           setGstr1RequestedAt(b?.requested_at || null);
+          saveCockpitSnapshot(cacheKey, { g1Status: b?.status || 'PENDING', g1RequestedAt: b?.requested_at || null });
 
           if (invs.length > 0 || (b && (b.total_taxable > 0 || b.total_invoices > 0))) {
             const breakdowns = {
@@ -419,6 +511,7 @@ export default function ReturnsAutoIngestDeck({
               nilRated: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
               exempt: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
               creditNote: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
+              debitNote: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
               advanceReceived: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
               advanceAdjusted: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
               rcmOutward: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 }
@@ -435,11 +528,13 @@ export default function ReturnsAutoIngestDeck({
 
               if (sec.includes('CDNR')) {
                 cdnrCount++;
-                breakdowns.creditNote.taxable += tx;
-                breakdowns.creditNote.cgst += cg;
-                breakdowns.creditNote.sgst += sg;
-                breakdowns.creditNote.igst += ig;
-                breakdowns.creditNote.total += tot;
+                // Credit notes reduce sales; debit notes add to them
+                const bucket = isOutwardDebitNote(inv.inv_typ) ? breakdowns.debitNote : breakdowns.creditNote;
+                bucket.taxable += tx;
+                bucket.cgst += cg;
+                bucket.sgst += sg;
+                bucket.igst += ig;
+                bucket.total += tot;
               } else if (sec.includes('B2CS') || sec.includes('B2C')) {
                 b2csCount++;
                 breakdowns.b2c.taxable += tx;
@@ -470,11 +565,11 @@ export default function ReturnsAutoIngestDeck({
 
             const totalTaxable = b?.total_taxable != null && Number(b.total_taxable) > 0
               ? Number(b.total_taxable)
-              : breakdowns.b2b.taxable + breakdowns.b2c.taxable + breakdowns.zeroRated.taxable - breakdowns.creditNote.taxable;
+              : breakdowns.b2b.taxable + breakdowns.b2c.taxable + breakdowns.zeroRated.taxable - breakdowns.creditNote.taxable + breakdowns.debitNote.taxable;
 
             const totalTax = b?.total_tax != null && Number(b.total_tax) > 0
               ? Number(b.total_tax)
-              : breakdowns.b2b.total + breakdowns.b2c.total + breakdowns.zeroRated.total - breakdowns.creditNote.total;
+              : breakdowns.b2b.total + breakdowns.b2c.total + breakdowns.zeroRated.total - breakdowns.creditNote.total + breakdowns.debitNote.total;
 
             const summaryG1: Gstr1IngestSummary = {
               gstin: currentGstin,
@@ -497,15 +592,23 @@ export default function ReturnsAutoIngestDeck({
               totalOutwardTax: Math.round(totalTax * 100) / 100
             };
             setActiveGstr1(summaryG1);
+            saveCockpitSnapshot(cacheKey, { g1: summaryG1 });
+          } else {
+            setActiveGstr1(null);
+            saveCockpitSnapshot(cacheKey, { g1: null });
           }
         }
       } catch (e) {
         console.error('[ReturnsAutoIngestDeck] GSTR-1 DB hydrate error:', e);
       }
+      await hydrate2b;
     };
 
     hydrateFromDb();
-  }, [currentGstin, selectedMonth, financialYear, currentMonthData?.year]);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentGstin, selectedMonth, financialYear, currentMonthData?.year, refreshNonce]);
 
   // ─── GSTR-1 AUTOPILOT HANDLER ────────────────────────────────────────────────
   const handleGstr1AutopilotSync = async () => {
@@ -516,6 +619,8 @@ export default function ReturnsAutoIngestDeck({
     }
 
     setIsGstr1AutopilotRunning(true);
+    const runKey = cockpitKeyOf(currentGstin, getTargetPeriod(selectedMonth, financialYear, currentMonthData));
+    saveCockpitSnapshot(runKey, { g1Running: true });
     setGstr1AutopilotStep('Connecting to GST Portal...');
     const toastId = toast.loading(`Starting GSTR-1 Autopilot for ${selectedMonth} (${currentGstin})...`);
 
@@ -558,6 +663,7 @@ export default function ReturnsAutoIngestDeck({
           nilRated: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
           exempt: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
           creditNote: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
+          debitNote: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
           advanceReceived: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
           advanceAdjusted: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
           rcmOutward: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 }
@@ -574,11 +680,13 @@ export default function ReturnsAutoIngestDeck({
 
           if (sec.includes('CDNR')) {
             cdnrCount++;
-            breakdowns.creditNote.taxable += tx;
-            breakdowns.creditNote.cgst += cg;
-            breakdowns.creditNote.sgst += sg;
-            breakdowns.creditNote.igst += ig;
-            breakdowns.creditNote.total += tot;
+            // Credit notes reduce sales; debit notes add to them
+            const bucket = isOutwardDebitNote(inv.inv_typ) ? breakdowns.debitNote : breakdowns.creditNote;
+            bucket.taxable += tx;
+            bucket.cgst += cg;
+            bucket.sgst += sg;
+            bucket.igst += ig;
+            bucket.total += tot;
           } else if (sec.includes('B2CS') || sec.includes('B2C')) {
             b2csCount++;
             breakdowns.b2c.taxable += tx;
@@ -605,11 +713,11 @@ export default function ReturnsAutoIngestDeck({
 
         const totalTaxable = b?.total_taxable != null && Number(b.total_taxable) > 0
           ? Number(b.total_taxable)
-          : breakdowns.b2b.taxable + breakdowns.b2c.taxable + breakdowns.zeroRated.taxable - breakdowns.creditNote.taxable;
+          : breakdowns.b2b.taxable + breakdowns.b2c.taxable + breakdowns.zeroRated.taxable - breakdowns.creditNote.taxable + breakdowns.debitNote.taxable;
 
         const totalTax = b?.total_tax != null && Number(b.total_tax) > 0
           ? Number(b.total_tax)
-          : breakdowns.b2b.total + breakdowns.b2c.total + breakdowns.zeroRated.total - breakdowns.creditNote.total;
+          : breakdowns.b2b.total + breakdowns.b2c.total + breakdowns.zeroRated.total - breakdowns.creditNote.total + breakdowns.debitNote.total;
 
         newlyFoundG1 = {
           gstin: currentGstin,
@@ -636,15 +744,16 @@ export default function ReturnsAutoIngestDeck({
       if (newlyFoundG1) {
         setGstr1BatchStatus('SYNCED');
         setActiveGstr1(newlyFoundG1);
-        onApplyIngestedReturns(newlyFoundG1, null);
-        toast.success(`GSTR-1 Autopilot Download Complete & Injected!`, {
+        saveCockpitSnapshot(cockpitKeyOf(currentGstin, targetPeriod), { g1Status: 'SYNCED', g1: newlyFoundG1 });
+        toast.success(`GSTR-1 Autopilot Download Complete!`, {
           id: toastId,
-          description: `Downloaded & applied ${newlyFoundG1.counts.totalDocs} documents for ${newlyFoundG1.monthKey || selectedMonth} (${fmt(newlyFoundG1.totalOutwardTaxable)} Sales) into Table 3.1.`
+          description: `Downloaded ${newlyFoundG1.counts.totalDocs} documents for ${newlyFoundG1.monthKey || selectedMonth} (${fmt(newlyFoundG1.totalOutwardTaxable)} Sales). Click Inject to apply to Table 3.1.`
         });
       } else {
         if (data.status === 'REQUESTED') {
           setGstr1BatchStatus('REQUESTED');
           setGstr1RequestedAt(data.requestedAt || Date.now());
+          saveCockpitSnapshot(cockpitKeyOf(currentGstin, targetPeriod), { g1Status: 'REQUESTED', g1RequestedAt: data.requestedAt || Date.now() });
         }
         toast.info(data.status === 'REQUESTED' ? 'GSTR-1 Generation Requested (20-Min Wait)' : 'GSTR-1 Sync Dispatched', {
           id: toastId,
@@ -659,6 +768,7 @@ export default function ReturnsAutoIngestDeck({
     } finally {
       setIsGstr1AutopilotRunning(false);
       setGstr1AutopilotStep('');
+      saveCockpitSnapshot(runKey, { g1Running: false });
     }
   };
 
@@ -671,6 +781,8 @@ export default function ReturnsAutoIngestDeck({
     }
 
     setIsGstr1PdfAutopilotRunning(true);
+    const runKey = cockpitKeyOf(currentGstin, getTargetPeriod(selectedMonth, financialYear, currentMonthData));
+    saveCockpitSnapshot(runKey, { g1Running: true });
     setGstr1PdfAutopilotStep('Connecting to GST Portal...');
     const toastId = toast.loading(`Starting GSTR-1 PDF Autopilot for ${selectedMonth} (${currentGstin})...`);
 
@@ -698,10 +810,10 @@ export default function ReturnsAutoIngestDeck({
 
       if (data.gstr1) {
         setActiveGstr1(data.gstr1);
-        onApplyIngestedReturns(data.gstr1, null);
-        toast.success(`GSTR-1 PDF Downloaded & Injected!`, {
+        saveCockpitSnapshot(runKey, { g1: data.gstr1 });
+        toast.success(`GSTR-1 PDF Downloaded!`, {
           id: toastId,
-          description: `Extracted ₹${fmt(data.gstr1.totalOutwardTaxable)} Sales (Tax: ₹${fmt(data.gstr1.totalOutwardTax)}) into Table 3.1 for ${data.gstr1.monthKey || selectedMonth}.`
+          description: `Extracted ₹${fmt(data.gstr1.totalOutwardTaxable)} Sales (Tax: ₹${fmt(data.gstr1.totalOutwardTax)}) for ${data.gstr1.monthKey || selectedMonth}. Click Inject to apply to Table 3.1.`
         });
       } else {
         // Fallback: Re-hydrate GSTR-1 from DB
@@ -723,6 +835,7 @@ export default function ReturnsAutoIngestDeck({
     } finally {
       setIsGstr1PdfAutopilotRunning(false);
       setGstr1PdfAutopilotStep('');
+      saveCockpitSnapshot(runKey, { g1Running: false });
     }
   };
 
@@ -737,6 +850,7 @@ export default function ReturnsAutoIngestDeck({
       setGstr1PdfAutopilotStep('');
       setGstr1BatchStatus('IDLE');
       setGstr1RequestedAt(null);
+      saveCockpitSnapshot(cockpitKeyOf(currentGstin, targetPeriod), { g1Status: 'IDLE', g1RequestedAt: null, g1Running: false });
 
       await safeApiFetch('/api/gstr1/cancel', {
         method: 'POST',
@@ -764,6 +878,7 @@ export default function ReturnsAutoIngestDeck({
       gstr2bAbortRef.current?.abort();
       setIsGstr2bAutopilotRunning(false);
       setGstr2bAutopilotStep('');
+      saveCockpitSnapshot(cockpitKeyOf(currentGstin, getTargetPeriod(selectedMonth, financialYear, currentMonthData)), { g2bRunning: false });
 
       await cancelGstr2bJob({
         jobId: gstr2bJobIdRef.current || undefined,
@@ -795,6 +910,7 @@ export default function ReturnsAutoIngestDeck({
         if (dataG1.success) {
           setGstr1BatchStatus(dataG1.batch?.status || 'PENDING');
           setGstr1RequestedAt(dataG1.batch?.requested_at || null);
+          saveCockpitSnapshot(cockpitKeyOf(currentGstin, targetPeriod), { g1Status: dataG1.batch?.status || 'PENDING', g1RequestedAt: dataG1.batch?.requested_at || null });
         }
       } catch (e) { }
     }, 12000);
@@ -810,6 +926,8 @@ export default function ReturnsAutoIngestDeck({
     }
 
     setIsGstr2bAutopilotRunning(true);
+    const runKey2b = cockpitKeyOf(currentGstin, getTargetPeriod(selectedMonth, financialYear, currentMonthData));
+    saveCockpitSnapshot(runKey2b, { g2bRunning: true });
     setGstr2bAutopilotStep('Connecting to GST Portal...');
     const toastId = toast.loading(`Starting GSTR-2B Autopilot for ${selectedMonth} (${currentGstin})...`);
     const controller = new AbortController();
@@ -966,10 +1084,10 @@ export default function ReturnsAutoIngestDeck({
 
       if (newlyFound2b) {
         setActiveGstr2b(newlyFound2b);
-        onApplyIngestedReturns(null, newlyFound2b);
-        toast.success(`GSTR-2B Autopilot Download Complete & Injected!`, {
+        saveCockpitSnapshot(runKey2b, { g2b: newlyFound2b });
+        toast.success(`GSTR-2B Autopilot Download Complete!`, {
           id: toastId,
-          description: `Downloaded & applied ${newlyFound2b.counts.totalInvoices} invoices for ${newlyFound2b.monthKey || selectedMonth} (${fmt(newlyFound2b.netEligibleTotal)} Net ITC) into Table 4.`
+          description: `Downloaded ${newlyFound2b.counts.totalInvoices} invoices for ${newlyFound2b.monthKey || selectedMonth} (${fmt(newlyFound2b.netEligibleTotal)} Net ITC). Allocate them in the ITC allocation step.`
         });
       } else {
         toast.info('GSTR-2B Sync Dispatched', {
@@ -985,6 +1103,7 @@ export default function ReturnsAutoIngestDeck({
     } finally {
       setIsGstr2bAutopilotRunning(false);
       setGstr2bAutopilotStep('');
+      saveCockpitSnapshot(runKey2b, { g2bRunning: false });
       gstr2bJobIdRef.current = null;
       gstr2bAbortRef.current = null;
     }
@@ -1026,10 +1145,9 @@ export default function ReturnsAutoIngestDeck({
       if (!parsedG1) throw new Error('No valid GSTR-1 data found in uploaded file.');
 
       setActiveGstr1(parsedG1);
-      onApplyIngestedReturns(parsedG1, null);
-      toast.success(`GSTR-1 Parsed & Injected!`, {
+      toast.success(`GSTR-1 Parsed!`, {
         id: toastId,
-        description: `Applied ${fmt(parsedG1.totalOutwardTaxable)} Sales into Table 3.1 for ${parsedG1.monthKey || selectedMonth}.`
+        description: `${fmt(parsedG1.totalOutwardTaxable)} Sales for ${parsedG1.monthKey || selectedMonth}. Click Inject to apply to Table 3.1.`
       });
     } catch (err: any) {
       toast.error('GSTR-1 File Parse Error', { id: toastId, description: err?.message });
@@ -1051,10 +1169,9 @@ export default function ReturnsAutoIngestDeck({
       if (!res.gstr1) throw new Error('No valid GSTR-1 data found in uploaded PDF.');
 
       setActiveGstr1(res.gstr1);
-      onApplyIngestedReturns(res.gstr1, null);
-      toast.success(`GSTR-1 PDF Injected into Table 3.1!`, {
+      toast.success(`GSTR-1 PDF Parsed!`, {
         id: toastId,
-        description: `Applied ₹${fmt(res.gstr1.totalOutwardTaxable)} Sales (Tax: ₹${fmt(res.gstr1.totalOutwardTax)}) to ${res.gstr1.monthKey || selectedMonth} Table 3.1. Rule 88A set-off updated.`
+        description: `₹${fmt(res.gstr1.totalOutwardTaxable)} Sales (Tax: ₹${fmt(res.gstr1.totalOutwardTax)}) for ${res.gstr1.monthKey || selectedMonth}. Click Inject to apply to Table 3.1.`
       });
     } catch (err: any) {
       toast.error('GSTR-1 PDF Extraction Error', { id: toastId, description: err?.message });
@@ -1078,17 +1195,15 @@ export default function ReturnsAutoIngestDeck({
         if (res.gstr1 && !res.gstr2b) {
           toast.warning(`Note: Uploaded file contains GSTR-1 data. Routed to GSTR-1 deck.`);
           setActiveGstr1(res.gstr1);
-          onApplyIngestedReturns(res.gstr1, null);
         }
       }
 
       if (!parsed2b) throw new Error('No valid GSTR-2B data found in uploaded file.');
 
       setActiveGstr2b(parsed2b);
-      onApplyIngestedReturns(null, parsed2b);
-      toast.success(`GSTR-2B Parsed & Injected!`, {
+      toast.success(`GSTR-2B Parsed!`, {
         id: toastId,
-        description: `Applied ${fmt(parsed2b.netEligibleTotal)} Net ITC into Table 4 for ${parsed2b.monthKey || selectedMonth}.`
+        description: `${fmt(parsed2b.netEligibleTotal)} Net ITC for ${parsed2b.monthKey || selectedMonth}. Allocate them in the ITC allocation step.`
       });
     } catch (err: any) {
       toast.error('GSTR-2B File Parse Error', { id: toastId, description: err?.message });
@@ -1128,6 +1243,7 @@ export default function ReturnsAutoIngestDeck({
   const g1B2c = activeGstr1?.breakdowns?.b2c || currentMonthData?.outward?.b2c;
   const g1Zero = activeGstr1?.breakdowns?.zeroRated || currentMonthData?.outward?.zeroRated;
   const g1Cdnr = activeGstr1?.breakdowns?.creditNote || currentMonthData?.outward?.creditNote;
+  const g1Dn = activeGstr1?.breakdowns?.debitNote || currentMonthData?.outward?.debitNote;
   const g1NilTaxable = ((activeGstr1?.breakdowns?.nilRated?.taxable || 0) + (activeGstr1?.breakdowns?.exempt?.taxable || 0)) ||
     ((currentMonthData?.outward?.nilRated?.taxable || 0) + (currentMonthData?.outward?.exempt?.taxable || 0));
   // Inward RCM is Table 3.1(d) in GSTR-3B (matches Table 4(A)(3) of GSTR-2B)
@@ -1174,22 +1290,22 @@ export default function ReturnsAutoIngestDeck({
     Math.round((g2bNetCgst + g2bNetSgst + g2bNetIgst) * 100) / 100;
 
   return (
-    <div className={compactMode ? "space-y-4" : "bg-slate-900/95 border border-slate-800 rounded-2xl p-4 shadow-xl backdrop-blur-xl space-y-4"}>
+    <div className={compactMode ? "space-y-4" : "bg-slate-50 border border-slate-200 rounded-2xl p-4 shadow-xl backdrop-blur-xl space-y-4"}>
       {/* ─── COCKPIT LOCKED BANNER NOTIFICATION ─── */}
       {isLocked && (
-        <div className="bg-rose-950/50 border border-rose-500/50 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-rose-200 text-xs shadow-inner">
+        <div className="bg-rose-50 border border-rose-500/50 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-rose-700 text-xs shadow-inner">
           <div className="flex items-center gap-2.5">
-            <div className="w-6 h-6 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-300 flex items-center justify-center shrink-0">
+            <div className="w-6 h-6 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-700 flex items-center justify-center shrink-0">
               <Lock className="w-3.5 h-3.5" />
             </div>
             <div>
               <span className="font-bold uppercase tracking-wide">{selectedMonth} Cockpit & Autopilot Locked</span>
-              <span className="text-rose-300 text-[11px] block sm:inline sm:ml-2">
+              <span className="text-rose-700 text-[11px] block sm:inline sm:ml-2">
                 — Autopilot downloading, file uploads, sub-table edits, and return injections for {selectedMonth} are locked in Read-Only mode.
               </span>
             </div>
           </div>
-          <span className="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 font-mono text-[10px] font-bold uppercase border border-rose-500/30 shrink-0">
+          <span className="px-2.5 py-1 rounded bg-rose-500/20 text-rose-700 font-mono text-[10px] font-bold uppercase border border-rose-500/30 shrink-0">
             🔒 {selectedMonth} Protected
           </span>
         </div>
@@ -1199,15 +1315,15 @@ export default function ReturnsAutoIngestDeck({
       {compactMode ? (
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500/20 via-blue-500/20 to-emerald-500/20 border border-indigo-500/30 text-indigo-400 flex items-center justify-center font-bold">
-              <Layers className="w-4 h-4 text-indigo-400" />
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500/20 via-blue-500/20 to-emerald-500/20 border border-indigo-500/30 text-indigo-600 flex items-center justify-center font-bold">
+              <Layers className="w-4 h-4 text-indigo-600" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-xs font-bold text-slate-900 tracking-wide">
                   Autopilot Ingestion Deck
                 </h3>
-                <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-blue-500/10 border border-blue-500/30 text-blue-400 text-[9px] font-mono font-bold uppercase">
+                <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-blue-500/10 border border-blue-500/30 text-blue-600 text-[9px] font-mono font-bold uppercase">
                   <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" /> Active
                 </span>
               </div>
@@ -1218,28 +1334,6 @@ export default function ReturnsAutoIngestDeck({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Sequential Both Autopilot Button */}
-            <button
-              type="button"
-              onClick={() => {
-                if (isLocked) {
-                  toast.error('Cockpit is Locked', { description: 'Unlock 3B Working Sheet with password to run autopilot.' });
-                  return;
-                }
-                handleSyncBothAutopilot();
-              }}
-              disabled={isLocked || isCombinedAutopilotRunning || isGstr1AutopilotRunning || isGstr2bAutopilotRunning || !currentGstin || currentGstin === 'Not Specified'}
-              className="px-3.5 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-bold rounded-xl shadow-md border border-purple-400/30 flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
-              title={isLocked ? 'Cockpit is locked' : 'Download GSTR-1 and GSTR-2B sequentially in one go'}
-            >
-              {isCombinedAutopilotRunning ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-300" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              )}
-              <span>{isCombinedAutopilotRunning ? 'Syncing Both...' : 'Sync Both Autopilot'}</span>
-            </button>
-
             {/* Cancel Autopilot Button (if any autopilot is running) */}
             {(isGstr1AutopilotRunning || isGstr2bAutopilotRunning || isCombinedAutopilotRunning) && (
               <button
@@ -1248,10 +1342,10 @@ export default function ReturnsAutoIngestDeck({
                   if (isGstr1AutopilotRunning || isCombinedAutopilotRunning) handleCancelGstr1();
                   if (isGstr2bAutopilotRunning || isCombinedAutopilotRunning) handleCancelGstr2b();
                 }}
-                className="px-3 py-1.5 bg-rose-600/30 hover:bg-rose-600/50 text-rose-200 border border-rose-500/50 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer animate-pulse shadow-sm"
+                className="px-3 py-1.5 bg-rose-600/30 hover:bg-rose-600/50 text-rose-700 border border-rose-500/50 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer animate-pulse shadow-sm"
                 title="Cleanly abort and cancel active autopilot session"
               >
-                <XCircle className="w-3.5 h-3.5 text-rose-300" />
+                <XCircle className="w-3.5 h-3.5 text-rose-700" />
                 <span>Cancel Autopilot</span>
               </button>
             )}
@@ -1260,10 +1354,10 @@ export default function ReturnsAutoIngestDeck({
             <button
               type="button"
               onClick={() => setShowBreakdownModal(true)}
-              className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-xl border border-slate-700 flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl border border-slate-300 flex items-center gap-1.5 transition-colors cursor-pointer"
               title="Inspect Returns Ledger"
             >
-              <Eye className="w-3.5 h-3.5 text-purple-400" />
+              <Eye className="w-3.5 h-3.5 text-purple-600" />
               <span>Ledger</span>
             </button>
 
@@ -1279,7 +1373,7 @@ export default function ReturnsAutoIngestDeck({
                 handlePersistClearGstr2b();
                 onClearMonthIngestion();
               }}
-              className="px-2.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 text-xs font-bold rounded-xl border border-rose-500/30 flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="px-2.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 hover:text-rose-700 text-xs font-bold rounded-xl border border-rose-500/30 flex items-center gap-1.5 transition-colors cursor-pointer"
               title={isLocked ? 'Cockpit is locked (Unlock sheet with password first)' : 'Reset figures for active month'}
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -1288,21 +1382,21 @@ export default function ReturnsAutoIngestDeck({
           </div>
         </div>
       ) : (
-        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 pb-4 border-b border-slate-800/80">
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 pb-4 border-b border-slate-200">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500/20 via-blue-500/20 to-emerald-500/20 border border-indigo-500/30 text-indigo-400 flex items-center justify-center font-bold shadow-md shadow-indigo-950/40">
-              <Layers className="w-5 h-5 text-indigo-400" />
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500/20 via-blue-500/20 to-emerald-500/20 border border-indigo-500/30 text-indigo-600 flex items-center justify-center font-bold shadow-md shadow-indigo-950/40">
+              <Layers className="w-5 h-5 text-indigo-600" />
             </div>
             <div>
               <div className="flex items-center gap-2.5">
-                <h3 className="text-sm font-bold text-white tracking-wide flex items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900 tracking-wide flex items-center gap-2">
                   Returns Auto-Pilot & Ingestion Deck
                 </h3>
-                <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-500/10 border border-blue-500/30 text-blue-400 text-[10px] font-mono font-bold uppercase tracking-wider">
+                <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-500/10 border border-blue-500/30 text-blue-600 text-[10px] font-mono font-bold uppercase tracking-wider">
                   <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" /> Split Cockpits Active
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 Independent GSTR-1 Outward Sales & GSTR-2B Inward ITC Cockpits with Rule 88A Cash Cascade Recalculation.
               </p>
             </div>
@@ -1311,8 +1405,8 @@ export default function ReturnsAutoIngestDeck({
           {/* Global Toolbar: FY Selector & Quick Actions */}
           <div className="flex flex-wrap items-center gap-2">
             {/* Financial Year Selector */}
-            <div className="flex items-center gap-1.5 bg-slate-950/70 p-1.5 rounded-xl border border-slate-800">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-1.5">
+            <div className="flex items-center gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200">
+              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider px-1.5">
                 FY:
               </span>
               {AVAILABLE_FYS.map(fy => (
@@ -1321,7 +1415,7 @@ export default function ReturnsAutoIngestDeck({
                   onClick={() => onFinancialYearChange(fy)}
                   className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold transition-all ${financialYear === fy
                     ? 'bg-blue-600 text-white shadow-md shadow-blue-950 ring-1 ring-blue-400/40'
-                    : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
                     }`}
                 >
                   {fy}
@@ -1342,7 +1436,7 @@ export default function ReturnsAutoIngestDeck({
               className="px-3.5 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-bold rounded-xl shadow-md border border-purple-400/30 flex items-center gap-1.5 transition-all disabled:opacity-50"
               title={isLocked ? 'Cockpit is locked' : 'Download GSTR-1 and GSTR-2B sequentially in one go'}
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+              <Sparkles className="w-3.5 h-3.5 text-amber-700" />
               <span>Sync Both Autopilot</span>
             </button>
 
@@ -1353,10 +1447,10 @@ export default function ReturnsAutoIngestDeck({
                   if (isGstr1AutopilotRunning || isCombinedAutopilotRunning) handleCancelGstr1();
                   if (isGstr2bAutopilotRunning || isCombinedAutopilotRunning) handleCancelGstr2b();
                 }}
-                className="px-3.5 py-1.5 bg-rose-600/30 hover:bg-rose-600/50 text-rose-200 border border-rose-500/50 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer animate-pulse shadow-sm"
+                className="px-3.5 py-1.5 bg-rose-600/30 hover:bg-rose-600/50 text-rose-700 border border-rose-500/50 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer animate-pulse shadow-sm"
                 title="Cleanly abort and cancel active autopilot session"
               >
-                <XCircle className="w-3.5 h-3.5 text-rose-300" />
+                <XCircle className="w-3.5 h-3.5 text-rose-700" />
                 <span>Cancel Autopilot</span>
               </button>
             )}
@@ -1364,9 +1458,9 @@ export default function ReturnsAutoIngestDeck({
             {/* Inspect Returns Ledger */}
             <button
               onClick={() => setShowBreakdownModal(true)}
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-xl border border-slate-700 flex items-center gap-1.5 transition-colors"
+              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl border border-slate-300 flex items-center gap-1.5 transition-colors"
             >
-              <Eye className="w-3.5 h-3.5 text-purple-400" />
+              <Eye className="w-3.5 h-3.5 text-purple-600" />
               <span>Ledger</span>
             </button>
 
@@ -1381,7 +1475,7 @@ export default function ReturnsAutoIngestDeck({
                 handlePersistClearGstr2b();
                 onClearMonthIngestion();
               }}
-              className="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 text-xs font-bold rounded-xl border border-rose-500/30 flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 hover:text-rose-700 text-xs font-bold rounded-xl border border-rose-500/30 flex items-center gap-1.5 transition-colors cursor-pointer"
               title={isLocked ? 'Cockpit is locked (Unlock sheet with password first)' : 'Reset figures for active month'}
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -1410,7 +1504,7 @@ export default function ReturnsAutoIngestDeck({
                 </>
               ) : (
                 <>
-                  <Save className="w-3.5 h-3.5 text-emerald-100" />
+                  <Save className="w-3.5 h-3.5 text-emerald-700" />
                   <span>Save 3B Working</span>
                 </>
               )}
@@ -1424,7 +1518,7 @@ export default function ReturnsAutoIngestDeck({
         {/* ========================================================================= */}
         {/* CARD 1: GSTR-1 OUTWARD SALES DECK (BLUE / INDIGO THEME)                    */}
         {/* ========================================================================= */}
-        <div className={`bg-gradient-to-b from-slate-950 via-slate-900 to-blue-950/20 border border-slate-800 hover:border-blue-500/40 rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between shadow-md transition-all duration-300 ease-in-out min-w-0 ${gstr1Collapsed
+        <div className={`bg-gradient-to-b from-white via-white to-blue-50 border border-slate-200 hover:border-blue-500/40 rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between shadow-md transition-all duration-300 ease-in-out min-w-0 ${gstr1Collapsed
           ? 'lg:w-14 w-full overflow-hidden'
           : gstr2bCollapsed
             ? 'lg:flex-1 w-full'
@@ -1432,17 +1526,17 @@ export default function ReturnsAutoIngestDeck({
           } space-y-2.5`}>
           <div>
             {/* Header: Title & Status Badge */}
-            <div className={`flex items-center justify-between pb-2.5 border-b border-slate-800/80 ${gstr1Collapsed ? 'lg:flex-col lg:gap-3' : ''}`}>
+            <div className={`flex items-center justify-between pb-2.5 border-b border-slate-200 ${gstr1Collapsed ? 'lg:flex-col lg:gap-3' : ''}`}>
               <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-blue-500/15 border border-blue-500/30 text-blue-400 flex items-center justify-center font-bold shrink-0">
-                  <ArrowUpRight className="w-3.5 h-3.5 text-blue-400" />
+                <div className="w-7 h-7 rounded-lg bg-blue-500/15 border border-blue-500/30 text-blue-600 flex items-center justify-center font-bold shrink-0">
+                  <ArrowUpRight className="w-3.5 h-3.5 text-blue-600" />
                 </div>
                 {!gstr1Collapsed && (
                   <div>
-                    <h4 className="text-xs font-bold text-white tracking-wide">
+                    <h4 className="text-xs font-bold text-slate-900 tracking-wide">
                       GSTR-1 Outward Sales
                     </h4>
-                    <span className="text-[10px] text-blue-300/80 font-mono">Targets GSTR-3B Table 3.1</span>
+                    <span className="text-[10px] text-blue-700 font-mono">Targets GSTR-3B Table 3.1</span>
                   </div>
                 )}
               </div>
@@ -1451,14 +1545,14 @@ export default function ReturnsAutoIngestDeck({
                 {/* Small Countdown Timer Badge for GSTR-1 */}
                 {!gstr1Collapsed && (gstr1BatchStatus === 'REQUESTED' || gstr1BatchStatus === 'READY_TO_DOWNLOAD') && (
                   gstr1SecondsLeft > 0 ? (
-                    <div className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-mono font-bold flex items-center gap-1.5 shadow-xs shadow-amber-950/40">
-                      <Clock className="w-3 h-3 text-amber-400 animate-spin" style={{ animationDuration: '4s' }} />
+                    <div className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-700 text-[10px] font-mono font-bold flex items-center gap-1.5 shadow-xs shadow-amber-950/40">
+                      <Clock className="w-3 h-3 text-amber-600 animate-spin" style={{ animationDuration: '4s' }} />
                       <span>⏱️ <strong>{Math.floor(gstr1SecondsLeft / 60)}:{String(gstr1SecondsLeft % 60).padStart(2, '0')}</strong></span>
-                      <span className="text-[8px] bg-amber-500/30 text-amber-200 px-1 py-0.2 rounded font-sans uppercase font-bold">Auto-DL</span>
+                      <span className="text-[8px] bg-amber-500/30 text-amber-700 px-1 py-0.2 rounded font-sans uppercase font-bold">Auto-DL</span>
                     </div>
                   ) : (
-                    <div className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono font-bold flex items-center gap-1.5 animate-pulse shadow-xs shadow-emerald-950/40">
-                      <Zap className="w-3 h-3 text-emerald-400" />
+                    <div className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-700 text-[10px] font-mono font-bold flex items-center gap-1.5 animate-pulse shadow-xs shadow-emerald-950/40">
+                      <Zap className="w-3 h-3 text-emerald-600" />
                       <span>⚡ Ready: Auto-Downloading</span>
                     </div>
                   )
@@ -1467,10 +1561,10 @@ export default function ReturnsAutoIngestDeck({
                 {/* Status Pill — hidden when collapsed */}
                 {!gstr1Collapsed && (
                   <div className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold flex items-center gap-1.5 ${hasOutwardData || activeGstr1
-                    ? 'bg-blue-500/10 border-blue-500/30 text-blue-300'
-                    : 'bg-slate-900 border-slate-800 text-slate-500'
+                    ? 'bg-blue-500/10 border-blue-500/30 text-blue-700'
+                    : 'bg-slate-50 border-slate-200 text-slate-500'
                     }`}>
-                    <span className={`w-1.5 h-1.5 rounded-full ${hasOutwardData || activeGstr1 ? 'bg-blue-400' : 'bg-slate-600'}`} />
+                    <span className={`w-1.5 h-1.5 rounded-full ${hasOutwardData || activeGstr1 ? 'bg-blue-400' : 'bg-slate-300'}`} />
                     <span>{hasOutwardData ? 'Table 3.1 Filled' : activeGstr1 ? 'Data Ready' : 'Pending'}</span>
                   </div>
                 )}
@@ -1489,13 +1583,13 @@ export default function ReturnsAutoIngestDeck({
                     disabled={isLocked}
                     title={isLocked ? 'Cockpit is locked' : isG1Editable ? 'Lock GSTR-1 figures' : 'Edit GSTR-1 figures'}
                     className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold flex items-center gap-1 transition-all cursor-pointer ${isLocked
-                      ? 'opacity-40 cursor-not-allowed bg-slate-800 text-slate-500 border border-slate-700'
+                      ? 'opacity-40 cursor-not-allowed bg-slate-100 text-slate-500 border border-slate-300'
                       : isG1Editable
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-xs'
-                        : 'bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 text-slate-300'
+                        ? 'bg-amber-500/20 text-amber-700 border border-amber-500/40 shadow-xs'
+                        : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700'
                       }`}
                   >
-                    <Edit3 className="w-3 h-3 text-amber-300" />
+                    <Edit3 className="w-3 h-3 text-amber-700" />
                     <span>{isG1Editable ? 'Lock' : 'Edit'}</span>
                   </button>
                 )}
@@ -1504,7 +1598,7 @@ export default function ReturnsAutoIngestDeck({
                 <button
                   onClick={() => setGstr1Collapsed(c => !c)}
                   title={gstr1Collapsed ? 'Expand GSTR-1 panel' : 'Collapse GSTR-1 panel'}
-                  className="w-6 h-6 flex items-center justify-center rounded-lg bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 text-slate-300 hover:text-white transition-all shrink-0 cursor-pointer"
+                  className="w-6 h-6 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 hover:text-slate-900 transition-all shrink-0 cursor-pointer"
                 >
                   <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-300 ${gstr1Collapsed ? '-rotate-90' : 'rotate-0'
                     }`} />
@@ -1515,78 +1609,56 @@ export default function ReturnsAutoIngestDeck({
             {/* Collapsible body: Live Metrics + Dropzone */}
             <div className={`overflow-hidden transition-all duration-300 ease-in-out ${gstr1Collapsed ? 'max-h-0 opacity-0 mt-0' : 'max-h-[9999px] opacity-100 mt-0'
               }`}>
-              {/* Dedicated Timer Notification Banner if GSTR-1 is currently in generation request stage */}
-              {(gstr1BatchStatus === 'REQUESTED' || gstr1BatchStatus === 'READY_TO_DOWNLOAD') && (
-                <div className={`mt-2.5 p-2.5 rounded-xl border flex items-center justify-between gap-3 shadow-md ${gstr1SecondsLeft > 0
-                  ? 'bg-gradient-to-r from-amber-950/40 via-slate-900 to-amber-950/20 border-amber-500/40 shadow-amber-950/20'
-                  : 'bg-gradient-to-r from-emerald-950/40 via-slate-900 to-emerald-950/20 border-emerald-500/40 shadow-emerald-950/20'
-                  }`}>
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border ${gstr1SecondsLeft > 0 ? 'bg-amber-500/20 border-amber-500/40' : 'bg-emerald-500/20 border-emerald-500/40'
-                      }`}>
-                      {gstr1SecondsLeft > 0 ? (
-                        <Clock className="w-4 h-4 text-amber-400 animate-spin" style={{ animationDuration: '6s' }} />
-                      ) : (
-                        <Zap className="w-4 h-4 text-emerald-400 animate-pulse" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-bold text-white tracking-wide">
-                          {gstr1SecondsLeft > 0 ? 'GSTR-1 File Generation in Progress' : '⚡ GSTR-1 File Ready!'}
-                        </span>
-                        {gstr1SecondsLeft > 0 ? (
-                          <span className="font-mono text-amber-300 font-extrabold bg-amber-500/25 border border-amber-500/40 px-2 py-0.5 rounded-md text-[11px]">
-                            ⏱️ {Math.floor(gstr1SecondsLeft / 60)}m {String(gstr1SecondsLeft % 60).padStart(2, '0')}s remaining
-                          </span>
-                        ) : (
-                          <span className="font-mono text-emerald-300 font-extrabold bg-emerald-500/25 border border-emerald-500/40 px-2 py-0.5 rounded-md text-[11px] animate-pulse">
-                            Auto-Downloading...
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[10.5px] text-slate-300 mt-0.5">
-                        {gstr1SecondsLeft > 0 ? (
-                          <>GST Portal generation request active for <strong>{selectedMonth}</strong>. Autopilot will <strong>automatically trigger download</strong> when 20-min wait finishes.</>
-                        ) : (
-                          <>20-minute waiting window passed. Autopilot is retrieving the file to populate Table 3.1.</>
-                        )}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => handleGstr1AutopilotSync()}
-                      disabled={isGstr1AutopilotRunning}
-                      className={`px-3 py-1.5 border rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-xs ${gstr1SecondsLeft > 0
-                        ? 'bg-amber-600/25 hover:bg-amber-600/40 text-amber-200 border-amber-500/50'
-                        : 'bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-200 border-emerald-500/50 animate-pulse'
-                        }`}
-                      title="Trigger download immediately without waiting"
-                    >
-                      <Zap className="w-3.5 h-3.5 text-amber-300" />
-                      <span>{gstr1SecondsLeft > 0 ? 'Download Now' : 'Fetch Now'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleCancelGstr1}
-                      className="px-2.5 py-1.5 bg-rose-600/25 hover:bg-rose-600/45 text-rose-200 border border-rose-500/50 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1 shadow-xs"
-                      title="Cancel GSTR-1 automatic download timer and reset request"
-                    >
-                      <XCircle className="w-3.5 h-3.5 text-rose-300" />
-                      <span>Cancel Auto-Download</span>
-                    </button>
-                  </div>
-                </div>
+              {/* GSTR-1 pending pill: rendered beside the month tabs via portal, timer only */}
+              {gstr1PillSlot && gstr1Phase !== 'idle' && createPortal(
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={`flex items-center gap-1 h-7 pl-2 pr-1 rounded-full border text-xs font-semibold whitespace-nowrap shadow-sm ${gstr1Phase === 'pending'
+                    ? 'bg-amber-50 border-amber-300 text-amber-800'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    }`}
+                >
+                  {gstr1Phase === 'pending' ? (
+                    <>
+                      <Clock aria-hidden="true" className="w-3 h-3 animate-spin" style={{ animationDuration: '6s' }} />
+                      <span className="font-mono tabular-nums" title="GSTR-1 generation timer">
+                        {Math.floor(gstr1SecondsLeft / 60)}:{String(gstr1SecondsLeft % 60).padStart(2, '0')}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Zap aria-hidden="true" className="w-3 h-3 animate-pulse" />
+                      <span>Ready</span>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleGstr1AutopilotSync()}
+                    disabled={isGstr1AutopilotRunning}
+                    aria-label={gstr1Phase === 'pending' ? 'Download GSTR-1 now' : 'Fetch GSTR-1 now'}
+                    title={gstr1Phase === 'pending' ? 'Download now without waiting' : 'Fetch now'}
+                    className="ml-0.5 w-5 h-5 rounded-full flex items-center justify-center hover:bg-white/80 disabled:opacity-50 cursor-pointer transition-colors"
+                  >
+                    <DownloadCloud aria-hidden="true" className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCancelGstr1}
+                    aria-label="Cancel GSTR-1 auto-download"
+                    title="Cancel auto-download and reset request"
+                    className="w-5 h-5 rounded-full flex items-center justify-center text-rose-600 hover:bg-rose-100 cursor-pointer transition-colors"
+                  >
+                    <XCircle aria-hidden="true" className="w-3 h-3" />
+                  </button>
+                </div>,
+                gstr1PillSlot
               )}
               {/* Live Metrics Bifurcation Matrix (Table 3.1) */}
-              <div className="mt-2.5 bg-slate-950/80 rounded-xl border border-blue-500/20 overflow-hidden shadow-inner">
+              <div className="mt-2.5 bg-white rounded-xl border border-blue-500/20 overflow-hidden shadow-inner">
                 <div className="h-[245px] overflow-y-auto overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700">
                   <table className="w-full text-left text-[10px] table-auto min-w-0">
-                    <thead className="sticky top-0 z-10 bg-slate-900 text-slate-400 font-semibold border-b border-slate-800 text-[9.5px] uppercase tracking-wider">
+                    <thead className="sticky top-0 z-10 bg-slate-50 text-slate-500 font-semibold border-b border-slate-200 text-[9.5px] uppercase tracking-wider">
                       <tr>
                         <th className="py-1.5 px-1.5 text-left whitespace-nowrap">Particulars</th>
                         <th className="py-1.5 px-1 text-right whitespace-nowrap">Taxable</th>
@@ -1596,94 +1668,114 @@ export default function ReturnsAutoIngestDeck({
                         <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Total</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/50 font-mono text-[10px]">
+                    <tbody className="divide-y divide-slate-200 font-mono text-[10px]">
                       {/* B2B Registered Sales */}
-                      <tr className="hover:bg-blue-950/20 transition-colors">
-                        <td className="py-1 px-2 font-sans font-medium text-slate-200 whitespace-nowrap">
+                      <tr className="hover:bg-blue-50 transition-colors">
+                        <td className="py-1 px-2 font-sans font-medium text-slate-700 whitespace-nowrap">
                           B2B Registered (3.1a)
                         </td>
-                        <td className="py-1 px-1.5 text-right text-slate-300 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1B2b?.taxable, 'outward', 'b2b', 'taxable', 'text-slate-200')}
+                        <td className="py-1 px-1.5 text-right text-slate-700 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1B2b?.taxable, 'outward', 'b2b', 'taxable', 'text-slate-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right text-blue-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1B2b?.cgst, 'outward', 'b2b', 'cgst', 'text-blue-300')}
+                        <td className="py-1 px-1.5 text-right text-blue-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1B2b?.cgst, 'outward', 'b2b', 'cgst', 'text-blue-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right text-blue-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1B2b?.sgst, 'outward', 'b2b', 'sgst', 'text-blue-300')}
+                        <td className="py-1 px-1.5 text-right text-blue-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1B2b?.sgst, 'outward', 'b2b', 'sgst', 'text-blue-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right text-blue-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1B2b?.igst, 'outward', 'b2b', 'igst', 'text-blue-300')}
+                        <td className="py-1 px-1.5 text-right text-blue-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1B2b?.igst, 'outward', 'b2b', 'igst', 'text-blue-700')}
                         </td>
-                        <td className="py-1 px-2 text-right font-bold text-white tabular-nums whitespace-nowrap">{fmtCell(g1B2b?.total)}</td>
+                        <td className="py-1 px-2 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">{fmtCell(g1B2b?.total)}</td>
                       </tr>
 
                       {/* B2C Consumer Sales */}
-                      <tr className="hover:bg-blue-950/20 transition-colors">
-                        <td className="py-1 px-2 font-sans font-medium text-slate-200 whitespace-nowrap">
+                      <tr className="hover:bg-blue-50 transition-colors">
+                        <td className="py-1 px-2 font-sans font-medium text-slate-700 whitespace-nowrap">
                           B2C Consumer (3.1a)
                         </td>
-                        <td className="py-1 px-1.5 text-right text-slate-300 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1B2c?.taxable, 'outward', 'b2c', 'taxable', 'text-slate-200')}
+                        <td className="py-1 px-1.5 text-right text-slate-700 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1B2c?.taxable, 'outward', 'b2c', 'taxable', 'text-slate-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right text-blue-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1B2c?.cgst, 'outward', 'b2c', 'cgst', 'text-blue-300')}
+                        <td className="py-1 px-1.5 text-right text-blue-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1B2c?.cgst, 'outward', 'b2c', 'cgst', 'text-blue-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right text-blue-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1B2c?.sgst, 'outward', 'b2c', 'sgst', 'text-blue-300')}
+                        <td className="py-1 px-1.5 text-right text-blue-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1B2c?.sgst, 'outward', 'b2c', 'sgst', 'text-blue-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right text-blue-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1B2c?.igst, 'outward', 'b2c', 'igst', 'text-blue-300')}
+                        <td className="py-1 px-1.5 text-right text-blue-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1B2c?.igst, 'outward', 'b2c', 'igst', 'text-blue-700')}
                         </td>
-                        <td className="py-1 px-2 text-right font-bold text-white tabular-nums whitespace-nowrap">{fmtCell(g1B2c?.total)}</td>
+                        <td className="py-1 px-2 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">{fmtCell(g1B2c?.total)}</td>
                       </tr>
 
                       {/* Zero-Rated / Exports */}
-                      <tr className="hover:bg-blue-950/20 transition-colors">
-                        <td className="py-1 px-2 font-sans font-medium text-slate-200 whitespace-nowrap">
+                      <tr className="hover:bg-blue-50 transition-colors">
+                        <td className="py-1 px-2 font-sans font-medium text-slate-700 whitespace-nowrap">
                           Zero-Rated / Exp (3.1b)
                         </td>
-                        <td className="py-1 px-1.5 text-right text-slate-300 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1Zero?.taxable, 'outward', 'zeroRated', 'taxable', 'text-slate-200')}
+                        <td className="py-1 px-1.5 text-right text-slate-700 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1Zero?.taxable, 'outward', 'zeroRated', 'taxable', 'text-slate-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right text-blue-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1Zero?.cgst, 'outward', 'zeroRated', 'cgst', 'text-blue-300')}
+                        <td className="py-1 px-1.5 text-right text-blue-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1Zero?.cgst, 'outward', 'zeroRated', 'cgst', 'text-blue-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right text-blue-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1Zero?.sgst, 'outward', 'zeroRated', 'sgst', 'text-blue-300')}
+                        <td className="py-1 px-1.5 text-right text-blue-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1Zero?.sgst, 'outward', 'zeroRated', 'sgst', 'text-blue-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right text-blue-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1Zero?.igst, 'outward', 'zeroRated', 'igst', 'text-blue-300')}
+                        <td className="py-1 px-1.5 text-right text-blue-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1Zero?.igst, 'outward', 'zeroRated', 'igst', 'text-blue-700')}
                         </td>
-                        <td className="py-1 px-2 text-right font-bold text-white tabular-nums whitespace-nowrap">{fmtCell(g1Zero?.total)}</td>
+                        <td className="py-1 px-2 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">{fmtCell(g1Zero?.total)}</td>
                       </tr>
 
                       {/* (-) Credit Notes / CDNR */}
-                      <tr className="hover:bg-rose-950/20 bg-rose-950/10 transition-colors text-rose-300">
-                        <td className="py-1 px-2 font-sans font-medium text-rose-400 whitespace-nowrap">
+                      <tr className="hover:bg-rose-50 bg-rose-50 transition-colors text-rose-700">
+                        <td className="py-1 px-2 font-sans font-medium text-rose-600 whitespace-nowrap">
                           <span>(-) Credit Notes (CDNR)</span>
                         </td>
                         <td className="py-1 px-1.5 text-right tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1Cdnr?.taxable, 'outward', 'creditNote', 'taxable', 'text-rose-300', true)}
+                          {renderDeckInput(g1Cdnr?.taxable, 'outward', 'creditNote', 'taxable', 'text-rose-700', true)}
                         </td>
                         <td className="py-1 px-1.5 text-right tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1Cdnr?.cgst, 'outward', 'creditNote', 'cgst', 'text-rose-300', true)}
+                          {renderDeckInput(g1Cdnr?.cgst, 'outward', 'creditNote', 'cgst', 'text-rose-700', true)}
                         </td>
                         <td className="py-1 px-1.5 text-right tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1Cdnr?.sgst, 'outward', 'creditNote', 'sgst', 'text-rose-300', true)}
+                          {renderDeckInput(g1Cdnr?.sgst, 'outward', 'creditNote', 'sgst', 'text-rose-700', true)}
                         </td>
                         <td className="py-1 px-1.5 text-right tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1Cdnr?.igst, 'outward', 'creditNote', 'igst', 'text-rose-300', true)}
+                          {renderDeckInput(g1Cdnr?.igst, 'outward', 'creditNote', 'igst', 'text-rose-700', true)}
                         </td>
                         <td className="py-1 px-2 text-right font-bold tabular-nums whitespace-nowrap">{fmtCell(g1Cdnr?.total, true)}</td>
                       </tr>
 
+                      {/* (+) Debit Notes / CDNR */}
+                      <tr className="hover:bg-emerald-50 bg-emerald-50 transition-colors text-emerald-700">
+                        <td className="py-1 px-2 font-sans font-medium text-emerald-700 whitespace-nowrap">
+                          <span>(+) Debit Notes (CDNR)</span>
+                        </td>
+                        <td className="py-1 px-1.5 text-right tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1Dn?.taxable, 'outward', 'debitNote', 'taxable', 'text-emerald-700')}
+                        </td>
+                        <td className="py-1 px-1.5 text-right tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1Dn?.cgst, 'outward', 'debitNote', 'cgst', 'text-emerald-700')}
+                        </td>
+                        <td className="py-1 px-1.5 text-right tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1Dn?.sgst, 'outward', 'debitNote', 'sgst', 'text-emerald-700')}
+                        </td>
+                        <td className="py-1 px-1.5 text-right tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1Dn?.igst, 'outward', 'debitNote', 'igst', 'text-emerald-700')}
+                        </td>
+                        <td className="py-1 px-2 text-right font-bold tabular-nums whitespace-nowrap">{fmtCell(g1Dn?.total)}</td>
+                      </tr>
+
                       {/* Nil Rated / Exempt */}
-                      <tr className="hover:bg-blue-950/20 transition-colors">
-                        <td className="py-1 px-2 font-sans font-medium text-slate-400 whitespace-nowrap">
+                      <tr className="hover:bg-blue-50 transition-colors">
+                        <td className="py-1 px-2 font-sans font-medium text-slate-500 whitespace-nowrap">
                           Nil / Exempt (3.1c)
                         </td>
-                        <td className="py-1 px-1.5 text-right text-slate-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g1NilTaxable, 'outward', 'nilRated', 'taxable', 'text-slate-300')}
+                        <td className="py-1 px-1.5 text-right text-slate-500 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g1NilTaxable, 'outward', 'nilRated', 'taxable', 'text-slate-700')}
                         </td>
                         <td className="py-1 px-1.5 text-right text-slate-600">—</td>
                         <td className="py-1 px-1.5 text-right text-slate-600">—</td>
@@ -1692,126 +1784,126 @@ export default function ReturnsAutoIngestDeck({
                       </tr>
 
                       {/* Inward RCM Liability Header */}
-                      <tr className="hover:bg-purple-950/20 bg-purple-950/10 transition-colors">
-                        <td className="py-1 px-1.5 font-sans font-medium text-purple-300 whitespace-nowrap flex items-center justify-between gap-1">
+                      <tr className="hover:bg-purple-50 bg-purple-50 transition-colors">
+                        <td className="py-1 px-1.5 font-sans font-medium text-purple-700 whitespace-nowrap flex items-center justify-between gap-1">
                           <span>Inward RCM (3.1d)</span>
                           <button
                             type="button"
                             onClick={() => setShowG1RcmBreakdown(v => !v)}
-                            className="text-[9px] bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border border-purple-500/30 px-1 py-0.2 rounded font-mono cursor-pointer transition-all"
+                            className="text-[9px] bg-purple-500/20 hover:bg-purple-500/30 text-purple-700 border border-purple-500/30 px-1 py-0.2 rounded font-mono cursor-pointer transition-all"
                             title="Toggle RCM categories breakdown"
                           >
                             {showG1RcmBreakdown ? 'Cat ▴' : 'Cat ▾'}
                           </button>
                         </td>
-                        <td className="py-1 px-1.5 text-right text-slate-300 tabular-nums whitespace-nowrap font-semibold">
-                          {renderDeckInput(g1Rcm?.taxable, 'outward', 'rcmInward', 'taxable', 'text-purple-300')}
+                        <td className="py-1 px-1.5 text-right text-slate-700 tabular-nums whitespace-nowrap font-semibold">
+                          {renderDeckInput(g1Rcm?.taxable, 'outward', 'rcmInward', 'taxable', 'text-purple-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right text-purple-400 tabular-nums whitespace-nowrap font-semibold">
-                          {renderDeckInput(g1Rcm?.cgst, 'outward', 'rcmInward', 'cgst', 'text-purple-300')}
+                        <td className="py-1 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap font-semibold">
+                          {renderDeckInput(g1Rcm?.cgst, 'outward', 'rcmInward', 'cgst', 'text-purple-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right text-purple-400 tabular-nums whitespace-nowrap font-semibold">
-                          {renderDeckInput(g1Rcm?.sgst, 'outward', 'rcmInward', 'sgst', 'text-purple-300')}
+                        <td className="py-1 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap font-semibold">
+                          {renderDeckInput(g1Rcm?.sgst, 'outward', 'rcmInward', 'sgst', 'text-purple-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right text-purple-400 tabular-nums whitespace-nowrap font-semibold">
-                          {renderDeckInput(g1Rcm?.igst, 'outward', 'rcmInward', 'igst', 'text-purple-300')}
+                        <td className="py-1 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap font-semibold">
+                          {renderDeckInput(g1Rcm?.igst, 'outward', 'rcmInward', 'igst', 'text-purple-700')}
                         </td>
-                        <td className="py-1 px-2 text-right font-bold text-purple-200 tabular-nums whitespace-nowrap">{fmtCell(g1Rcm?.total)}</td>
+                        <td className="py-1 px-2 text-right font-bold text-purple-700 tabular-nums whitespace-nowrap">{fmtCell(g1Rcm?.total)}</td>
                       </tr>
 
                       {/* RCM Subcategories in Table 3.1 */}
                       {showG1RcmBreakdown && (
                         <>
-                          <tr className="hover:bg-purple-950/20 bg-purple-950/5 text-[10px] transition-colors border-t border-purple-900/30">
-                            <td className="py-0.5 px-2 pl-4 text-purple-300/80 font-sans whitespace-nowrap flex items-center gap-1">
+                          <tr className="hover:bg-purple-50 bg-purple-50 text-[10px] transition-colors border-t border-purple-900/30">
+                            <td className="py-0.5 px-2 pl-4 text-purple-700 font-sans whitespace-nowrap flex items-center gap-1">
                               <span>↳</span>
                               <span>RCM on Transport</span>
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-slate-400 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmTransport?.taxable, 'outward', 'rcmTransport', 'taxable', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-slate-500 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmTransport?.taxable, 'outward', 'rcmTransport', 'taxable', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-purple-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmTransport?.cgst, 'outward', 'rcmTransport', 'cgst', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmTransport?.cgst, 'outward', 'rcmTransport', 'cgst', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-purple-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmTransport?.sgst, 'outward', 'rcmTransport', 'sgst', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmTransport?.sgst, 'outward', 'rcmTransport', 'sgst', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-purple-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmTransport?.igst, 'outward', 'rcmTransport', 'igst', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmTransport?.igst, 'outward', 'rcmTransport', 'igst', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-2 text-right text-purple-300/90 tabular-nums whitespace-nowrap">{fmtCell(rcmTransport?.total)}</td>
+                            <td className="py-0.5 px-2 text-right text-purple-700 tabular-nums whitespace-nowrap">{fmtCell(rcmTransport?.total)}</td>
                           </tr>
-                          <tr className="hover:bg-purple-950/20 bg-purple-950/5 text-[10px] transition-colors">
-                            <td className="py-0.5 px-2 pl-4 text-purple-300/80 font-sans whitespace-nowrap flex items-center gap-1">
+                          <tr className="hover:bg-purple-50 bg-purple-50 text-[10px] transition-colors">
+                            <td className="py-0.5 px-2 pl-4 text-purple-700 font-sans whitespace-nowrap flex items-center gap-1">
                               <span>↳</span>
                               <span>RCM on Security</span>
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-slate-400 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmSecurity?.taxable, 'outward', 'rcmSecurity', 'taxable', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-slate-500 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmSecurity?.taxable, 'outward', 'rcmSecurity', 'taxable', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-purple-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmSecurity?.cgst, 'outward', 'rcmSecurity', 'cgst', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmSecurity?.cgst, 'outward', 'rcmSecurity', 'cgst', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-purple-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmSecurity?.sgst, 'outward', 'rcmSecurity', 'sgst', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmSecurity?.sgst, 'outward', 'rcmSecurity', 'sgst', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-purple-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmSecurity?.igst, 'outward', 'rcmSecurity', 'igst', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmSecurity?.igst, 'outward', 'rcmSecurity', 'igst', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-2 text-right text-purple-300/90 tabular-nums whitespace-nowrap">{fmtCell(rcmSecurity?.total)}</td>
+                            <td className="py-0.5 px-2 text-right text-purple-700 tabular-nums whitespace-nowrap">{fmtCell(rcmSecurity?.total)}</td>
                           </tr>
-                          <tr className="hover:bg-purple-950/20 bg-purple-950/5 text-[10px] transition-colors">
-                            <td className="py-0.5 px-2 pl-4 text-purple-300/80 font-sans whitespace-nowrap flex items-center gap-1">
+                          <tr className="hover:bg-purple-50 bg-purple-50 text-[10px] transition-colors">
+                            <td className="py-0.5 px-2 pl-4 text-purple-700 font-sans whitespace-nowrap flex items-center gap-1">
                               <span>↳</span>
                               <span>RCM on Guest House</span>
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-slate-400 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmGuestHouse?.taxable, 'outward', 'rcmGuestHouse', 'taxable', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-slate-500 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmGuestHouse?.taxable, 'outward', 'rcmGuestHouse', 'taxable', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-purple-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmGuestHouse?.cgst, 'outward', 'rcmGuestHouse', 'cgst', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmGuestHouse?.cgst, 'outward', 'rcmGuestHouse', 'cgst', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-purple-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmGuestHouse?.sgst, 'outward', 'rcmGuestHouse', 'sgst', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmGuestHouse?.sgst, 'outward', 'rcmGuestHouse', 'sgst', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-purple-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmGuestHouse?.igst, 'outward', 'rcmGuestHouse', 'igst', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmGuestHouse?.igst, 'outward', 'rcmGuestHouse', 'igst', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-2 text-right text-purple-300/90 tabular-nums whitespace-nowrap">{fmtCell(rcmGuestHouse?.total)}</td>
+                            <td className="py-0.5 px-2 text-right text-purple-700 tabular-nums whitespace-nowrap">{fmtCell(rcmGuestHouse?.total)}</td>
                           </tr>
-                          <tr className="hover:bg-purple-950/20 bg-purple-950/5 text-[10px] transition-colors">
-                            <td className="py-0.5 px-2 pl-4 text-purple-300/80 font-sans whitespace-nowrap flex items-center gap-1">
+                          <tr className="hover:bg-purple-50 bg-purple-50 text-[10px] transition-colors">
+                            <td className="py-0.5 px-2 pl-4 text-purple-700 font-sans whitespace-nowrap flex items-center gap-1">
                               <span>↳</span>
                               <span>RCM on Advocate</span>
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-slate-400 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmAdvocate?.taxable, 'outward', 'rcmAdvocate', 'taxable', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-slate-500 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmAdvocate?.taxable, 'outward', 'rcmAdvocate', 'taxable', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-purple-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmAdvocate?.cgst, 'outward', 'rcmAdvocate', 'cgst', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmAdvocate?.cgst, 'outward', 'rcmAdvocate', 'cgst', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-purple-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmAdvocate?.sgst, 'outward', 'rcmAdvocate', 'sgst', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmAdvocate?.sgst, 'outward', 'rcmAdvocate', 'sgst', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-purple-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmAdvocate?.igst, 'outward', 'rcmAdvocate', 'igst', 'text-purple-300')}
+                            <td className="py-0.5 px-1.5 text-right text-purple-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmAdvocate?.igst, 'outward', 'rcmAdvocate', 'igst', 'text-purple-700')}
                             </td>
-                            <td className="py-0.5 px-2 text-right text-purple-300/90 tabular-nums whitespace-nowrap">{fmtCell(rcmAdvocate?.total)}</td>
+                            <td className="py-0.5 px-2 text-right text-purple-700 tabular-nums whitespace-nowrap">{fmtCell(rcmAdvocate?.total)}</td>
                           </tr>
                         </>
                       )}
                     </tbody>
                     {/* Summary Footer Row */}
-                    <tfoot className="sticky bottom-0 z-10 bg-[#0b152a] border-t-2 border-blue-500/40 font-mono text-[10px] font-bold">
+                    <tfoot className="sticky bottom-0 z-10 bg-slate-50 border-t-2 border-blue-500/40 font-mono text-[10px] font-bold">
                       <tr>
-                        <td className="py-1.5 px-1.5 font-sans text-blue-200 uppercase tracking-wide whitespace-nowrap">
+                        <td className="py-1.5 px-1.5 font-sans text-blue-700 uppercase tracking-wide whitespace-nowrap">
                           Total Outward (3.1)
                         </td>
-                        <td className="py-1.5 px-1 text-right text-white font-extrabold tabular-nums whitespace-nowrap">{fmtTotalCell(g1TotalTaxable)}</td>
-                        <td className="py-1.5 px-1 text-right text-blue-300 tabular-nums whitespace-nowrap">{fmtTotalCell(g1TotalCgst)}</td>
-                        <td className="py-1.5 px-1 text-right text-blue-300 tabular-nums whitespace-nowrap">{fmtTotalCell(g1TotalSgst)}</td>
-                        <td className="py-1.5 px-1 text-right text-blue-300 tabular-nums whitespace-nowrap">{fmtTotalCell(g1TotalIgst)}</td>
-                        <td className="py-1.5 px-1.5 text-right text-emerald-400 font-extrabold text-[10.5px] tabular-nums whitespace-nowrap">{fmtTotalCell(g1TotalTax)}</td>
+                        <td className="py-1.5 px-1 text-right text-slate-900 font-extrabold tabular-nums whitespace-nowrap">{fmtTotalCell(g1TotalTaxable)}</td>
+                        <td className="py-1.5 px-1 text-right text-blue-700 tabular-nums whitespace-nowrap">{fmtTotalCell(g1TotalCgst)}</td>
+                        <td className="py-1.5 px-1 text-right text-blue-700 tabular-nums whitespace-nowrap">{fmtTotalCell(g1TotalSgst)}</td>
+                        <td className="py-1.5 px-1 text-right text-blue-700 tabular-nums whitespace-nowrap">{fmtTotalCell(g1TotalIgst)}</td>
+                        <td className="py-1.5 px-1.5 text-right text-emerald-600 font-extrabold text-[10.5px] tabular-nums whitespace-nowrap">{fmtTotalCell(g1TotalTax)}</td>
                       </tr>
                     </tfoot>
                   </table>
@@ -1819,13 +1911,13 @@ export default function ReturnsAutoIngestDeck({
               </div>
 
               {/* Quick GSTR-1 Doc Stats Badges (fixed height slot for cross-card alignment) */}
-              <div className="mt-1.5 h-5 flex items-center justify-between px-1 text-[10px] text-slate-400 font-mono">
+              <div className="mt-1.5 h-5 flex items-center justify-between px-1 text-[10px] text-slate-500 font-mono">
                 {(activeGstr1?.counts?.totalDocs || 0) > 0 ? (
                   <>
-                    <span>Docs: <strong className="text-blue-300">{activeGstr1?.counts?.totalDocs}</strong></span>
-                    <span>• B2B: <strong className="text-slate-300">{activeGstr1?.counts?.b2b}</strong></span>
-                    <span>• B2C: <strong className="text-slate-300">{(activeGstr1?.counts?.b2cs || 0) + (activeGstr1?.counts?.b2cl || 0)}</strong></span>
-                    <span>• CDNR: <strong className="text-rose-300">{activeGstr1?.counts?.cdnr}</strong></span>
+                    <span>Docs: <strong className="text-blue-700">{activeGstr1?.counts?.totalDocs}</strong></span>
+                    <span>• B2B: <strong className="text-slate-700">{activeGstr1?.counts?.b2b}</strong></span>
+                    <span>• B2C: <strong className="text-slate-700">{(activeGstr1?.counts?.b2cs || 0) + (activeGstr1?.counts?.b2cl || 0)}</strong></span>
+                    <span>• CDNR: <strong className="text-rose-700">{activeGstr1?.counts?.cdnr}</strong></span>
                   </>
                 ) : (
                   <span className="text-slate-600 text-[10px]">No GSTR-1 source loaded for {selectedMonth}</span>
@@ -1859,10 +1951,10 @@ export default function ReturnsAutoIngestDeck({
                   gstr1FileInputRef.current?.click();
                 }}
                 className={`mt-2 border-2 border-dashed rounded-xl px-3 py-2.5 transition-all flex items-center justify-between ${isLocked
-                  ? 'border-slate-800/50 bg-slate-950/20 opacity-50 cursor-not-allowed'
+                  ? 'border-slate-200 bg-white opacity-50 cursor-not-allowed'
                   : isGstr1Dragging
                     ? 'border-blue-400 bg-blue-500/10 scale-[1.01] cursor-pointer'
-                    : 'border-slate-800 bg-slate-950/40 hover:border-blue-500/50 hover:bg-slate-950/70 cursor-pointer'
+                    : 'border-slate-200 bg-white hover:border-blue-500/50 hover:bg-white cursor-pointer'
                   }`}
               >
                 <input
@@ -1874,13 +1966,13 @@ export default function ReturnsAutoIngestDeck({
                   className="hidden"
                 />
                 <div className="flex items-center gap-2.5">
-                  <UploadCloud className={`w-4 h-4 text-blue-400 ${isProcessingGstr1 ? 'animate-bounce' : ''}`} />
+                  <UploadCloud className={`w-4 h-4 text-blue-600 ${isProcessingGstr1 ? 'animate-bounce' : ''}`} />
                   <div>
-                    <p className="text-xs text-slate-200 font-semibold">Drop GSTR-1 File (.json, .xlsx, .zip, .pdf)</p>
-                    <p className="text-[10px] text-slate-400">Or click to browse from system</p>
+                    <p className="text-xs text-slate-700 font-semibold">Drop GSTR-1 File (.json, .xlsx, .zip, .pdf)</p>
+                    <p className="text-[10px] text-slate-500">Or click to browse from system</p>
                   </div>
                 </div>
-                <span className="text-[10px] font-mono text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20">
+                <span className="text-[10px] font-mono text-blue-600 bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20">
                   Browse
                 </span>
               </div>
@@ -1889,7 +1981,7 @@ export default function ReturnsAutoIngestDeck({
 
           {/* Action Deck: Dropdown (JSON / PDF / Local) + Launch + Clear + Inject — hidden when collapsed */}
           {!gstr1Collapsed && (
-            <div className="pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
+            <div className="pt-2.5 border-t border-slate-200 flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
               <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap min-w-0">
                 {/* Hidden Local PDF Input */}
                 <input
@@ -1907,14 +1999,14 @@ export default function ReturnsAutoIngestDeck({
                     value={gstr1SourceMode}
                     onChange={e => setGstr1SourceMode(e.target.value as 'json' | 'pdf' | 'local')}
                     disabled={isLocked || isGstr1AutopilotRunning || isGstr1PdfAutopilotRunning}
-                    className="h-9 bg-slate-900/95 hover:bg-slate-800/90 text-slate-200 border border-slate-700 focus:border-blue-500 rounded-xl px-2.5 pr-7 text-xs font-semibold outline-none cursor-pointer appearance-none disabled:opacity-50 transition-all shadow-inner"
+                    className="h-9 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-300 focus:border-blue-500 rounded-xl px-2.5 pr-7 text-xs font-semibold outline-none cursor-pointer appearance-none disabled:opacity-50 transition-all shadow-inner"
                     title="Select GSTR-1 import/download source"
                   >
                     <option value="json">⚡ GSTR-1 JSON</option>
                     <option value="pdf">📄 GSTR-1 PDF</option>
                     <option value="local">📁 Local PDF</option>
                   </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 pointer-events-none" />
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2 pointer-events-none" />
                 </div>
 
                 {/* Launch Action Button right next to Dropdown */}
@@ -1944,7 +2036,7 @@ export default function ReturnsAutoIngestDeck({
                   className={`h-9 px-3.5 font-bold text-xs rounded-xl border transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-md ${gstr1SourceMode === 'json' && isGstr1ReadyToDownload
                     ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400/50 shadow-emerald-950/40'
                     : gstr1SourceMode === 'json' && gstr1BatchStatus === 'REQUESTED' && gstr1SecondsLeft > 0
-                      ? 'bg-amber-600/30 hover:bg-amber-600/50 text-amber-300 border-amber-500/40'
+                      ? 'bg-amber-600/30 hover:bg-amber-600/50 text-amber-700 border-amber-500/40'
                       : gstr1SourceMode === 'pdf'
                         ? 'bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white border-purple-400/40 shadow-purple-950/40'
                         : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white border-blue-400/40 shadow-blue-950/40'
@@ -1964,17 +2056,17 @@ export default function ReturnsAutoIngestDeck({
                     </>
                   ) : gstr1SourceMode === 'json' && isGstr1ReadyToDownload ? (
                     <>
-                      <Zap className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
+                      <Zap className="w-3.5 h-3.5 text-amber-700 animate-pulse" />
                       <span>Fetch Now</span>
                     </>
                   ) : gstr1SourceMode === 'json' && gstr1BatchStatus === 'REQUESTED' && gstr1SecondsLeft > 0 ? (
                     <>
-                      <Clock className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
+                      <Clock className="w-3.5 h-3.5 text-amber-700 animate-pulse" />
                       <span>{Math.floor(gstr1SecondsLeft / 60)}m {gstr1SecondsLeft % 60}s</span>
                     </>
                   ) : (
                     <>
-                      <Zap className="w-3.5 h-3.5 text-amber-300" />
+                      <Zap className="w-3.5 h-3.5 text-amber-700" />
                       <span>{gstr1SourceMode === 'local' ? 'Browse File' : 'Run GSTR-1 Autopilot'}</span>
                     </>
                   )}
@@ -1985,10 +2077,10 @@ export default function ReturnsAutoIngestDeck({
                   <button
                     type="button"
                     onClick={handleCancelGstr1}
-                    className="h-9 px-2.5 bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/40 font-bold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer shrink-0 animate-pulse"
+                    className="h-9 px-2.5 bg-rose-500/20 hover:bg-rose-500/35 text-rose-700 border border-rose-500/40 font-bold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer shrink-0 animate-pulse"
                     title="Cancel GSTR-1 automatic download or running autopilot session"
                   >
-                    <XCircle className="w-3.5 h-3.5 text-rose-400" />
+                    <XCircle className="w-3.5 h-3.5 text-rose-600" />
                     <span>Cancel</span>
                   </button>
                 )}
@@ -2013,10 +2105,10 @@ export default function ReturnsAutoIngestDeck({
                         toast.success(`Permanently cleared GSTR-1 data for ${selectedMonth}`);
                       }
                     }}
-                    className="h-9 px-3 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 font-semibold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer shrink-0"
+                    className="h-9 px-3 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 border border-rose-500/30 font-semibold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer shrink-0"
                     title={isLocked ? 'Cockpit is locked (Unlock sheet with password first)' : 'Permanently clear GSTR-1 figures & DB cache for this month'}
                   >
-                    <RotateCcw className="w-3 h-3 text-rose-400" />
+                    <RotateCcw className="w-3 h-3 text-rose-600" />
                     <span>Clear</span>
                   </button>
                 )}
@@ -2042,7 +2134,7 @@ export default function ReturnsAutoIngestDeck({
                 className={`h-9 px-3.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap ${isLocked || !activeGstr1 ? 'opacity-40 cursor-not-allowed' : ''
                   }`}
               >
-                <CheckCircle2 className="w-3.5 h-3.5 text-indigo-200" />
+                <CheckCircle2 className="w-3.5 h-3.5 text-indigo-700" />
                 <span>Inject into Table 3.1</span>
               </button>
             </div>
@@ -2052,7 +2144,7 @@ export default function ReturnsAutoIngestDeck({
         {/* ========================================================================= */}
         {/* CARD 2: GSTR-2B INWARD ITC DECK (EMERALD / TEAL THEME)                     */}
         {/* ========================================================================= */}
-        <div className={`bg-gradient-to-b from-slate-950 via-slate-900 to-emerald-950/20 border border-slate-800 hover:border-emerald-500/40 rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between shadow-md transition-all duration-300 ease-in-out min-w-0 ${gstr2bCollapsed
+        <div className={`bg-gradient-to-b from-white via-white to-emerald-50 border border-slate-200 hover:border-emerald-500/40 rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between shadow-md transition-all duration-300 ease-in-out min-w-0 ${gstr2bCollapsed
           ? 'lg:w-14 w-full overflow-hidden'
           : gstr1Collapsed
             ? 'lg:flex-1 w-full'
@@ -2060,17 +2152,17 @@ export default function ReturnsAutoIngestDeck({
           } space-y-2.5`}>
           <div>
             {/* Header: Title & Status Badge */}
-            <div className={`flex items-center justify-between pb-2.5 border-b border-slate-800/80 ${gstr2bCollapsed ? 'lg:flex-col lg:gap-3' : ''}`}>
+            <div className={`flex items-center justify-between pb-2.5 border-b border-slate-200 ${gstr2bCollapsed ? 'lg:flex-col lg:gap-3' : ''}`}>
               <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center font-bold shrink-0">
-                  <ArrowDownRight className="w-3.5 h-3.5 text-emerald-400" />
+                <div className="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 flex items-center justify-center font-bold shrink-0">
+                  <ArrowDownRight className="w-3.5 h-3.5 text-emerald-600" />
                 </div>
                 {!gstr2bCollapsed && (
                   <div>
-                    <h4 className="text-xs font-bold text-white tracking-wide">
+                    <h4 className="text-xs font-bold text-slate-900 tracking-wide">
                       GSTR-2B Inward ITC
                     </h4>
-                    <span className="text-[10px] text-emerald-300/80 font-mono">Targets GSTR-3B Table 4</span>
+                    <span className="text-[10px] text-emerald-700 font-mono">Targets GSTR-3B Table 4</span>
                   </div>
                 )}
               </div>
@@ -2079,10 +2171,10 @@ export default function ReturnsAutoIngestDeck({
                 {/* Status Pill — hidden when collapsed */}
                 {!gstr2bCollapsed && (
                   <div className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold flex items-center gap-1.5 ${has2bData || activeGstr2b
-                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                    : 'bg-slate-900 border-slate-800 text-slate-500'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700'
+                    : 'bg-slate-50 border-slate-200 text-slate-500'
                     }`}>
-                    <span className={`w-1.5 h-1.5 rounded-full ${has2bData || activeGstr2b ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+                    <span className={`w-1.5 h-1.5 rounded-full ${has2bData || activeGstr2b ? 'bg-emerald-400' : 'bg-slate-300'}`} />
                     <span>{has2bData ? 'Table 4 Filled' : activeGstr2b ? 'Data Ready' : 'Pending'}</span>
                   </div>
                 )}
@@ -2101,13 +2193,13 @@ export default function ReturnsAutoIngestDeck({
                     disabled={isLocked}
                     title={isLocked ? 'Cockpit is locked' : isG2bEditable ? 'Lock GSTR-2B figures' : 'Edit GSTR-2B figures'}
                     className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold flex items-center gap-1 transition-all cursor-pointer ${isLocked
-                      ? 'opacity-40 cursor-not-allowed bg-slate-800 text-slate-500 border border-slate-700'
+                      ? 'opacity-40 cursor-not-allowed bg-slate-100 text-slate-500 border border-slate-300'
                       : isG2bEditable
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-xs'
-                        : 'bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 text-slate-300'
+                        ? 'bg-amber-500/20 text-amber-700 border border-amber-500/40 shadow-xs'
+                        : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700'
                       }`}
                   >
-                    <Edit3 className="w-3 h-3 text-amber-300" />
+                    <Edit3 className="w-3 h-3 text-amber-700" />
                     <span>{isG2bEditable ? 'Lock' : 'Edit'}</span>
                   </button>
                 )}
@@ -2116,7 +2208,7 @@ export default function ReturnsAutoIngestDeck({
                 <button
                   onClick={() => setGstr2bCollapsed(c => !c)}
                   title={gstr2bCollapsed ? 'Expand GSTR-2B panel' : 'Collapse GSTR-2B panel'}
-                  className="w-6 h-6 flex items-center justify-center rounded-lg bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 text-slate-300 hover:text-white transition-all shrink-0 cursor-pointer"
+                  className="w-6 h-6 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 hover:text-slate-900 transition-all shrink-0 cursor-pointer"
                 >
                   <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-300 ${gstr2bCollapsed ? 'rotate-90' : 'rotate-0'
                     }`} />
@@ -2128,10 +2220,10 @@ export default function ReturnsAutoIngestDeck({
             <div className={`overflow-hidden transition-all duration-300 ease-in-out ${gstr2bCollapsed ? 'max-h-0 opacity-0 mt-0' : 'max-h-[9999px] opacity-100 mt-0'
               }`}>
               {/* Live Metrics Bifurcation Matrix (Table 4) */}
-              <div className="mt-2.5 bg-slate-950/80 rounded-xl border border-emerald-500/20 overflow-hidden shadow-inner">
+              <div className="mt-2.5 bg-white rounded-xl border border-emerald-500/20 overflow-hidden shadow-inner">
                 <div className="h-[245px] overflow-y-auto overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700">
                   <table className="w-full text-left text-xs min-w-0">
-                    <thead className="sticky top-0 z-10 bg-slate-900 text-slate-400 font-semibold border-b border-slate-800 text-[9.5px] uppercase tracking-wider">
+                    <thead className="sticky top-0 z-10 bg-slate-50 text-slate-500 font-semibold border-b border-slate-200 text-[9.5px] uppercase tracking-wider">
                       <tr>
                         <th className="py-1.5 px-1.5 text-left whitespace-nowrap">ITC Head / Particulars</th>
                         <th className="py-1.5 px-1 text-right whitespace-nowrap">Taxable</th>
@@ -2141,224 +2233,224 @@ export default function ReturnsAutoIngestDeck({
                         <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Total ITC</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/50 font-mono text-[10px]">
+                    <tbody className="divide-y divide-slate-200 font-mono text-[10px]">
                       {/* Table 4(A)(5) All Other ITC */}
-                      <tr className="hover:bg-emerald-950/20 transition-colors">
-                        <td className="py-1 px-1.5 font-sans font-medium text-slate-200 whitespace-nowrap">
+                      <tr className="hover:bg-emerald-50 transition-colors">
+                        <td className="py-1 px-1.5 font-sans font-medium text-slate-700 whitespace-nowrap">
                           4(A)(5) All Other ITC
                         </td>
-                        <td className="py-1 px-1 text-right text-slate-300 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bItc2b?.taxable, 'inward', 'itc2b', 'taxable', 'text-slate-200')}
+                        <td className="py-1 px-1 text-right text-slate-700 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g2bItc2b?.taxable, 'inward', 'itc2b', 'taxable', 'text-slate-700')}
                         </td>
-                        <td className="py-1 px-1 text-right text-emerald-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bItc2b?.cgst, 'inward', 'itc2b', 'cgst', 'text-emerald-300')}
+                        <td className="py-1 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g2bItc2b?.cgst, 'inward', 'itc2b', 'cgst', 'text-emerald-700')}
                         </td>
-                        <td className="py-1 px-1 text-right text-emerald-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bItc2b?.sgst, 'inward', 'itc2b', 'sgst', 'text-emerald-300')}
+                        <td className="py-1 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g2bItc2b?.sgst, 'inward', 'itc2b', 'sgst', 'text-emerald-700')}
                         </td>
-                        <td className="py-1 px-1 text-right text-emerald-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bItc2b?.igst, 'inward', 'itc2b', 'igst', 'text-emerald-300')}
+                        <td className="py-1 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g2bItc2b?.igst, 'inward', 'itc2b', 'igst', 'text-emerald-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right font-bold text-white tabular-nums whitespace-nowrap">{fmtCell(g2bItc2b?.total)}</td>
+                        <td className="py-1 px-1.5 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">{fmtCell(g2bItc2b?.total)}</td>
                       </tr>
 
                       {/* Table 4(A)(3) Inward Reverse Charge Supplies */}
-                      <tr className="hover:bg-emerald-950/20 bg-emerald-950/10 transition-colors">
-                        <td className="py-1 px-1.5 font-sans font-medium text-slate-200 whitespace-nowrap flex items-center justify-between gap-1">
+                      <tr className="hover:bg-emerald-50 bg-emerald-50 transition-colors">
+                        <td className="py-1 px-1.5 font-sans font-medium text-slate-700 whitespace-nowrap flex items-center justify-between gap-1">
                           <span>4(A)(3) Inward RCM</span>
                           <button
                             type="button"
                             onClick={() => setShowG2bRcmBreakdown(v => !v)}
-                            className="text-[9px] bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 px-1 py-0.2 rounded font-mono cursor-pointer transition-all shrink-0"
+                            className="text-[9px] bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 border border-emerald-500/30 px-1 py-0.2 rounded font-mono cursor-pointer transition-all shrink-0"
                             title="Toggle RCM categories breakdown"
                           >
                             {showG2bRcmBreakdown ? 'Cat ▴' : 'Cat ▾'}
                           </button>
                         </td>
-                        <td className="py-1 px-1 text-right text-slate-300 tabular-nums whitespace-nowrap font-semibold">
-                          {renderDeckInput(g2bRcm?.taxable, 'inward', 'rcmPaid', 'taxable', 'text-slate-200')}
+                        <td className="py-1 px-1 text-right text-slate-700 tabular-nums whitespace-nowrap font-semibold">
+                          {renderDeckInput(g2bRcm?.taxable, 'inward', 'rcmPaid', 'taxable', 'text-slate-700')}
                         </td>
-                        <td className="py-1 px-1 text-right text-emerald-400 tabular-nums whitespace-nowrap font-semibold">
-                          {renderDeckInput(g2bRcm?.cgst, 'inward', 'rcmPaid', 'cgst', 'text-emerald-300')}
+                        <td className="py-1 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap font-semibold">
+                          {renderDeckInput(g2bRcm?.cgst, 'inward', 'rcmPaid', 'cgst', 'text-emerald-700')}
                         </td>
-                        <td className="py-1 px-1 text-right text-emerald-400 tabular-nums whitespace-nowrap font-semibold">
-                          {renderDeckInput(g2bRcm?.sgst, 'inward', 'rcmPaid', 'sgst', 'text-emerald-300')}
+                        <td className="py-1 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap font-semibold">
+                          {renderDeckInput(g2bRcm?.sgst, 'inward', 'rcmPaid', 'sgst', 'text-emerald-700')}
                         </td>
-                        <td className="py-1 px-1 text-right text-emerald-400 tabular-nums whitespace-nowrap font-semibold">
-                          {renderDeckInput(g2bRcm?.igst, 'inward', 'rcmPaid', 'igst', 'text-emerald-300')}
+                        <td className="py-1 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap font-semibold">
+                          {renderDeckInput(g2bRcm?.igst, 'inward', 'rcmPaid', 'igst', 'text-emerald-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right font-bold text-white tabular-nums whitespace-nowrap">{fmtCell(g2bRcm?.total)}</td>
+                        <td className="py-1 px-1.5 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">{fmtCell(g2bRcm?.total)}</td>
                       </tr>
 
                       {/* RCM Subcategories in Table 4 */}
                       {showG2bRcmBreakdown && (
                         <>
-                          <tr className="hover:bg-emerald-950/20 bg-emerald-950/5 text-[9.5px] transition-colors border-t border-emerald-900/30">
-                            <td className="py-0.5 px-1.5 pl-3 text-emerald-300/80 font-sans whitespace-nowrap flex items-center gap-1">
+                          <tr className="hover:bg-emerald-50 bg-emerald-50 text-[9.5px] transition-colors border-t border-emerald-900/30">
+                            <td className="py-0.5 px-1.5 pl-3 text-emerald-700 font-sans whitespace-nowrap flex items-center gap-1">
                               <span>↳</span>
                               <span>RCM on Transport</span>
                             </td>
-                            <td className="py-0.5 px-1 text-right text-slate-400 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmTransport?.taxable, 'outward', 'rcmTransport', 'taxable', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-slate-500 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmTransport?.taxable, 'outward', 'rcmTransport', 'taxable', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1 text-right text-emerald-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmTransport?.cgst, 'outward', 'rcmTransport', 'cgst', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmTransport?.cgst, 'outward', 'rcmTransport', 'cgst', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1 text-right text-emerald-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmTransport?.sgst, 'outward', 'rcmTransport', 'sgst', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmTransport?.sgst, 'outward', 'rcmTransport', 'sgst', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1 text-right text-emerald-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmTransport?.igst, 'outward', 'rcmTransport', 'igst', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmTransport?.igst, 'outward', 'rcmTransport', 'igst', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-emerald-300/90 tabular-nums whitespace-nowrap">{fmtCell(rcmTransport?.total)}</td>
+                            <td className="py-0.5 px-1.5 text-right text-emerald-700 tabular-nums whitespace-nowrap">{fmtCell(rcmTransport?.total)}</td>
                           </tr>
-                          <tr className="hover:bg-emerald-950/20 bg-emerald-950/5 text-[9.5px] transition-colors">
-                            <td className="py-0.5 px-1.5 pl-3 text-emerald-300/80 font-sans whitespace-nowrap flex items-center gap-1">
+                          <tr className="hover:bg-emerald-50 bg-emerald-50 text-[9.5px] transition-colors">
+                            <td className="py-0.5 px-1.5 pl-3 text-emerald-700 font-sans whitespace-nowrap flex items-center gap-1">
                               <span>↳</span>
                               <span>RCM on Security</span>
                             </td>
-                            <td className="py-0.5 px-1 text-right text-slate-400 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmSecurity?.taxable, 'outward', 'rcmSecurity', 'taxable', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-slate-500 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmSecurity?.taxable, 'outward', 'rcmSecurity', 'taxable', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1 text-right text-emerald-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmSecurity?.cgst, 'outward', 'rcmSecurity', 'cgst', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmSecurity?.cgst, 'outward', 'rcmSecurity', 'cgst', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1 text-right text-emerald-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmSecurity?.sgst, 'outward', 'rcmSecurity', 'sgst', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmSecurity?.sgst, 'outward', 'rcmSecurity', 'sgst', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1 text-right text-emerald-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmSecurity?.igst, 'outward', 'rcmSecurity', 'igst', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmSecurity?.igst, 'outward', 'rcmSecurity', 'igst', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-emerald-300/90 tabular-nums whitespace-nowrap">{fmtCell(rcmSecurity?.total)}</td>
+                            <td className="py-0.5 px-1.5 text-right text-emerald-700 tabular-nums whitespace-nowrap">{fmtCell(rcmSecurity?.total)}</td>
                           </tr>
-                          <tr className="hover:bg-emerald-950/20 bg-emerald-950/5 text-[9.5px] transition-colors">
-                            <td className="py-0.5 px-1.5 pl-3 text-emerald-300/80 font-sans whitespace-nowrap flex items-center gap-1">
+                          <tr className="hover:bg-emerald-50 bg-emerald-50 text-[9.5px] transition-colors">
+                            <td className="py-0.5 px-1.5 pl-3 text-emerald-700 font-sans whitespace-nowrap flex items-center gap-1">
                               <span>↳</span>
                               <span>RCM on Guest House</span>
                             </td>
-                            <td className="py-0.5 px-1 text-right text-slate-400 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmGuestHouse?.taxable, 'outward', 'rcmGuestHouse', 'taxable', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-slate-500 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmGuestHouse?.taxable, 'outward', 'rcmGuestHouse', 'taxable', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1 text-right text-emerald-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmGuestHouse?.cgst, 'outward', 'rcmGuestHouse', 'cgst', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmGuestHouse?.cgst, 'outward', 'rcmGuestHouse', 'cgst', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1 text-right text-emerald-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmGuestHouse?.sgst, 'outward', 'rcmGuestHouse', 'sgst', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmGuestHouse?.sgst, 'outward', 'rcmGuestHouse', 'sgst', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1 text-right text-emerald-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmGuestHouse?.igst, 'outward', 'rcmGuestHouse', 'igst', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmGuestHouse?.igst, 'outward', 'rcmGuestHouse', 'igst', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-emerald-300/90 tabular-nums whitespace-nowrap">{fmtCell(rcmGuestHouse?.total)}</td>
+                            <td className="py-0.5 px-1.5 text-right text-emerald-700 tabular-nums whitespace-nowrap">{fmtCell(rcmGuestHouse?.total)}</td>
                           </tr>
-                          <tr className="hover:bg-emerald-950/20 bg-emerald-950/5 text-[9.5px] transition-colors">
-                            <td className="py-0.5 px-1.5 pl-3 text-emerald-300/80 font-sans whitespace-nowrap flex items-center gap-1">
+                          <tr className="hover:bg-emerald-50 bg-emerald-50 text-[9.5px] transition-colors">
+                            <td className="py-0.5 px-1.5 pl-3 text-emerald-700 font-sans whitespace-nowrap flex items-center gap-1">
                               <span>↳</span>
                               <span>RCM on Advocate</span>
                             </td>
-                            <td className="py-0.5 px-1 text-right text-slate-400 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmAdvocate?.taxable, 'outward', 'rcmAdvocate', 'taxable', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-slate-500 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmAdvocate?.taxable, 'outward', 'rcmAdvocate', 'taxable', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1 text-right text-emerald-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmAdvocate?.cgst, 'outward', 'rcmAdvocate', 'cgst', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmAdvocate?.cgst, 'outward', 'rcmAdvocate', 'cgst', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1 text-right text-emerald-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmAdvocate?.sgst, 'outward', 'rcmAdvocate', 'sgst', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmAdvocate?.sgst, 'outward', 'rcmAdvocate', 'sgst', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1 text-right text-emerald-400/80 tabular-nums whitespace-nowrap">
-                              {renderDeckInput(rcmAdvocate?.igst, 'outward', 'rcmAdvocate', 'igst', 'text-emerald-300')}
+                            <td className="py-0.5 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                              {renderDeckInput(rcmAdvocate?.igst, 'outward', 'rcmAdvocate', 'igst', 'text-emerald-700')}
                             </td>
-                            <td className="py-0.5 px-1.5 text-right text-emerald-300/90 tabular-nums whitespace-nowrap">{fmtCell(rcmAdvocate?.total)}</td>
+                            <td className="py-0.5 px-1.5 text-right text-emerald-700 tabular-nums whitespace-nowrap">{fmtCell(rcmAdvocate?.total)}</td>
                           </tr>
                         </>
                       )}
 
                       {/* Table 4(A)(1) Import of Goods */}
-                      <tr className="hover:bg-emerald-950/20 transition-colors">
-                        <td className="py-1 px-1.5 font-sans font-medium text-slate-200 whitespace-nowrap">
+                      <tr className="hover:bg-emerald-50 transition-colors">
+                        <td className="py-1 px-1.5 font-sans font-medium text-slate-700 whitespace-nowrap">
                           4(A)(1) Import of Goods
                         </td>
-                        <td className="py-1 px-1 text-right text-slate-300 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bImpg?.taxable, 'inward', 'importGoods', 'taxable', 'text-slate-200')}
+                        <td className="py-1 px-1 text-right text-slate-700 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g2bImpg?.taxable, 'inward', 'importGoods', 'taxable', 'text-slate-700')}
                         </td>
                         <td className="py-1 px-1 text-right text-slate-600">—</td>
                         <td className="py-1 px-1 text-right text-slate-600">—</td>
-                        <td className="py-1 px-1 text-right text-emerald-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bImpg?.igst, 'inward', 'importGoods', 'igst', 'text-emerald-300')}
+                        <td className="py-1 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g2bImpg?.igst, 'inward', 'importGoods', 'igst', 'text-emerald-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right font-bold text-white tabular-nums whitespace-nowrap">{fmtCell(g2bImpg?.total)}</td>
+                        <td className="py-1 px-1.5 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">{fmtCell(g2bImpg?.total)}</td>
                       </tr>
 
                       {/* (+) 2B Supplier Debit Notes (Row 36) */}
-                      <tr className="hover:bg-emerald-950/30 bg-emerald-950/10 transition-colors text-emerald-300">
-                        <td className="py-1 px-1.5 font-sans font-medium text-emerald-400 whitespace-nowrap">
+                      <tr className="hover:bg-emerald-50 bg-emerald-50 transition-colors text-emerald-700">
+                        <td className="py-1 px-1.5 font-sans font-medium text-emerald-600 whitespace-nowrap">
                           (+) Debit Notes (R36)
                         </td>
-                        <td className="py-1 px-1 text-right text-emerald-300 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bDebitNotes?.taxable, 'inward', 'creditNotes', 'taxable', 'text-emerald-300')}
+                        <td className="py-1 px-1 text-right text-emerald-700 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g2bDebitNotes?.taxable, 'inward', 'creditNotes', 'taxable', 'text-emerald-700')}
                         </td>
-                        <td className="py-1 px-1 text-right text-emerald-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bDebitNotes?.cgst, 'inward', 'creditNotes', 'cgst', 'text-emerald-300')}
+                        <td className="py-1 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g2bDebitNotes?.cgst, 'inward', 'creditNotes', 'cgst', 'text-emerald-700')}
                         </td>
-                        <td className="py-1 px-1 text-right text-emerald-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bDebitNotes?.sgst, 'inward', 'creditNotes', 'sgst', 'text-emerald-300')}
+                        <td className="py-1 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g2bDebitNotes?.sgst, 'inward', 'creditNotes', 'sgst', 'text-emerald-700')}
                         </td>
-                        <td className="py-1 px-1 text-right text-emerald-400 tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bDebitNotes?.igst, 'inward', 'creditNotes', 'igst', 'text-emerald-300')}
+                        <td className="py-1 px-1 text-right text-emerald-600 tabular-nums whitespace-nowrap">
+                          {renderDeckInput(g2bDebitNotes?.igst, 'inward', 'creditNotes', 'igst', 'text-emerald-700')}
                         </td>
-                        <td className="py-1 px-1.5 text-right font-bold text-emerald-300 tabular-nums whitespace-nowrap">{fmtCell(g2bDebitNotes?.total)}</td>
+                        <td className="py-1 px-1.5 text-right font-bold text-emerald-700 tabular-nums whitespace-nowrap">{fmtCell(g2bDebitNotes?.total)}</td>
                       </tr>
 
                       {/* (-) 2B Supplier Credit Notes (Row 38) */}
-                      <tr className="hover:bg-rose-950/20 bg-rose-950/10 transition-colors text-rose-300">
-                        <td className="py-1 px-1.5 font-sans font-medium text-rose-400 whitespace-nowrap">
+                      <tr className="hover:bg-rose-50 bg-rose-50 transition-colors text-rose-700">
+                        <td className="py-1 px-1.5 font-sans font-medium text-rose-600 whitespace-nowrap">
                           (-) Credit Notes (R38)
                         </td>
                         <td className="py-1 px-1 text-right tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bCreditNotes?.taxable, 'inward', 'debitNotes', 'taxable', 'text-rose-300', true)}
+                          {renderDeckInput(g2bCreditNotes?.taxable, 'inward', 'debitNotes', 'taxable', 'text-rose-700', true)}
                         </td>
                         <td className="py-1 px-1 text-right tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bCreditNotes?.cgst, 'inward', 'debitNotes', 'cgst', 'text-rose-300', true)}
+                          {renderDeckInput(g2bCreditNotes?.cgst, 'inward', 'debitNotes', 'cgst', 'text-rose-700', true)}
                         </td>
                         <td className="py-1 px-1 text-right tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bCreditNotes?.sgst, 'inward', 'debitNotes', 'sgst', 'text-rose-300', true)}
+                          {renderDeckInput(g2bCreditNotes?.sgst, 'inward', 'debitNotes', 'sgst', 'text-rose-700', true)}
                         </td>
                         <td className="py-1 px-1 text-right tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bCreditNotes?.igst, 'inward', 'debitNotes', 'igst', 'text-rose-300', true)}
+                          {renderDeckInput(g2bCreditNotes?.igst, 'inward', 'debitNotes', 'igst', 'text-rose-700', true)}
                         </td>
                         <td className="py-1 px-1.5 text-right font-bold tabular-nums whitespace-nowrap">{fmtCell(g2bCreditNotes?.total, true)}</td>
                       </tr>
 
                       {/* (-) Table 4(B) ITC Reversals / Ineligible (Row 39) */}
-                      <tr className="hover:bg-rose-950/20 bg-rose-950/10 transition-colors text-rose-300">
-                        <td className="py-1 px-1.5 font-sans font-medium text-rose-400 whitespace-nowrap">
+                      <tr className="hover:bg-rose-50 bg-rose-50 transition-colors text-rose-700">
+                        <td className="py-1 px-1.5 font-sans font-medium text-rose-600 whitespace-nowrap">
                           (-) 4(B) Reversals (R39)
                         </td>
                         <td className="py-1 px-1 text-right tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bInelig?.taxable, 'inward', 'itcReversed', 'taxable', 'text-rose-300', true)}
+                          {renderDeckInput(g2bInelig?.taxable, 'inward', 'itcReversed', 'taxable', 'text-rose-700', true)}
                         </td>
                         <td className="py-1 px-1 text-right tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bInelig?.cgst, 'inward', 'itcReversed', 'cgst', 'text-rose-300', true)}
+                          {renderDeckInput(g2bInelig?.cgst, 'inward', 'itcReversed', 'cgst', 'text-rose-700', true)}
                         </td>
                         <td className="py-1 px-1 text-right tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bInelig?.sgst, 'inward', 'itcReversed', 'sgst', 'text-rose-300', true)}
+                          {renderDeckInput(g2bInelig?.sgst, 'inward', 'itcReversed', 'sgst', 'text-rose-700', true)}
                         </td>
                         <td className="py-1 px-1 text-right tabular-nums whitespace-nowrap">
-                          {renderDeckInput(g2bInelig?.igst, 'inward', 'itcReversed', 'igst', 'text-rose-300', true)}
+                          {renderDeckInput(g2bInelig?.igst, 'inward', 'itcReversed', 'igst', 'text-rose-700', true)}
                         </td>
                         <td className="py-1 px-1.5 text-right font-bold tabular-nums whitespace-nowrap">{fmtCell(g2bInelig?.total, true)}</td>
                       </tr>
                     </tbody>
                     {/* Summary Footer Row */}
-                    <tfoot className="sticky bottom-0 z-10 bg-[#091c18] border-t-2 border-emerald-500/40 font-mono text-[10px] font-bold">
+                    <tfoot className="sticky bottom-0 z-10 bg-slate-50 border-t-2 border-emerald-500/40 font-mono text-[10px] font-bold">
                       <tr>
-                        <td className="py-1.5 px-1.5 font-sans text-emerald-200 uppercase tracking-wide whitespace-nowrap">
+                        <td className="py-1.5 px-1.5 font-sans text-emerald-700 uppercase tracking-wide whitespace-nowrap">
                           Net Available ITC (4C)
                         </td>
                         <td className="py-1.5 px-1 text-right text-slate-500 whitespace-nowrap">—</td>
-                        <td className="py-1.5 px-1 text-right text-emerald-300 tabular-nums whitespace-nowrap">{fmtTotalCell(g2bNetCgst)}</td>
-                        <td className="py-1.5 px-1 text-right text-emerald-300 tabular-nums whitespace-nowrap">{fmtTotalCell(g2bNetSgst)}</td>
-                        <td className="py-1.5 px-1 text-right text-emerald-300 tabular-nums whitespace-nowrap">{fmtTotalCell(g2bNetIgst)}</td>
-                        <td className="py-1.5 px-1.5 text-right text-teal-300 font-extrabold text-[10.5px] tabular-nums whitespace-nowrap">{fmtTotalCell(g2bNetTotal)}</td>
+                        <td className="py-1.5 px-1 text-right text-emerald-700 tabular-nums whitespace-nowrap">{fmtTotalCell(g2bNetCgst)}</td>
+                        <td className="py-1.5 px-1 text-right text-emerald-700 tabular-nums whitespace-nowrap">{fmtTotalCell(g2bNetSgst)}</td>
+                        <td className="py-1.5 px-1 text-right text-emerald-700 tabular-nums whitespace-nowrap">{fmtTotalCell(g2bNetIgst)}</td>
+                        <td className="py-1.5 px-1.5 text-right text-teal-700 font-extrabold text-[10.5px] tabular-nums whitespace-nowrap">{fmtTotalCell(g2bNetTotal)}</td>
                       </tr>
                     </tfoot>
                   </table>
@@ -2366,13 +2458,13 @@ export default function ReturnsAutoIngestDeck({
               </div>
 
               {/* Quick GSTR-2B Invoice Stats Badges */}
-              <div className="mt-1.5 h-5 flex items-center justify-between px-1 text-[10px] text-slate-400 font-mono">
+              <div className="mt-1.5 h-5 flex items-center justify-between px-1 text-[10px] text-slate-500 font-mono">
                 {(activeGstr2b?.counts?.totalInvoices || 0) > 0 ? (
                   <>
-                    <span>Invoices: <strong className="text-emerald-300">{activeGstr2b?.counts?.totalInvoices}</strong></span>
-                    <span>• B2B: <strong className="text-slate-300">{activeGstr2b?.counts?.b2b}</strong></span>
-                    <span>• CDNR: <strong className="text-rose-300">{activeGstr2b?.counts?.cdnr}</strong></span>
-                    <span>• ISD/Imp: <strong className="text-slate-300">{(activeGstr2b?.counts?.isd || 0) + (activeGstr2b?.counts?.impg || 0)}</strong></span>
+                    <span>Invoices: <strong className="text-emerald-700">{activeGstr2b?.counts?.totalInvoices}</strong></span>
+                    <span>• B2B: <strong className="text-slate-700">{activeGstr2b?.counts?.b2b}</strong></span>
+                    <span>• CDNR: <strong className="text-rose-700">{activeGstr2b?.counts?.cdnr}</strong></span>
+                    <span>• ISD/Imp: <strong className="text-slate-700">{(activeGstr2b?.counts?.isd || 0) + (activeGstr2b?.counts?.impg || 0)}</strong></span>
                   </>
                 ) : (
                   <span className="text-slate-500">No GSTR-2B source loaded for {selectedMonth}</span>
@@ -2406,10 +2498,10 @@ export default function ReturnsAutoIngestDeck({
                   gstr2bFileInputRef.current?.click();
                 }}
                 className={`mt-2 border-2 border-dashed rounded-xl px-3 py-2.5 transition-all flex items-center justify-between ${isLocked
-                  ? 'border-slate-800/50 bg-slate-950/20 opacity-50 cursor-not-allowed'
+                  ? 'border-slate-200 bg-white opacity-50 cursor-not-allowed'
                   : isGstr2bDragging
                     ? 'border-emerald-400 bg-emerald-500/10 scale-[1.01] cursor-pointer'
-                    : 'border-slate-800 bg-slate-950/40 hover:border-emerald-500/50 hover:bg-slate-950/70 cursor-pointer'
+                    : 'border-slate-200 bg-white hover:border-emerald-500/50 hover:bg-white cursor-pointer'
                   }`}
               >
                 <input
@@ -2421,13 +2513,13 @@ export default function ReturnsAutoIngestDeck({
                   className="hidden"
                 />
                 <div className="flex items-center gap-2.5">
-                  <UploadCloud className={`w-4 h-4 text-emerald-400 ${isProcessingGstr2b ? 'animate-bounce' : ''}`} />
+                  <UploadCloud className={`w-4 h-4 text-emerald-600 ${isProcessingGstr2b ? 'animate-bounce' : ''}`} />
                   <div>
-                    <p className="text-xs text-slate-200 font-semibold">Drop GSTR-2B File (.json, .xlsx, .zip)</p>
-                    <p className="text-[10px] text-slate-400">Or click to browse from system</p>
+                    <p className="text-xs text-slate-700 font-semibold">Drop GSTR-2B File (.json, .xlsx, .zip)</p>
+                    <p className="text-[10px] text-slate-500">Or click to browse from system</p>
                   </div>
                 </div>
-                <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                <span className="text-[10px] font-mono text-emerald-600 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
                   Browse
                 </span>
               </div>
@@ -2436,7 +2528,7 @@ export default function ReturnsAutoIngestDeck({
 
           {/* Action Deck: Sync GSTR-2B Autopilot + Clear + Inject — hidden when collapsed */}
           {!gstr2bCollapsed && (
-            <div className="pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
+            <div className="pt-2.5 border-t border-slate-200 flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
               <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap min-w-0">
                 <button
                   type="button"
@@ -2459,7 +2551,7 @@ export default function ReturnsAutoIngestDeck({
                     </>
                   ) : (
                     <>
-                      <Zap className="w-3.5 h-3.5 text-emerald-200" />
+                      <Zap className="w-3.5 h-3.5 text-emerald-700" />
                       <span>Sync GSTR-2B Autopilot</span>
                     </>
                   )}
@@ -2470,10 +2562,10 @@ export default function ReturnsAutoIngestDeck({
                   <button
                     type="button"
                     onClick={handleCancelGstr2b}
-                    className="h-9 px-2.5 bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/40 font-bold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer shrink-0 shadow-xs animate-pulse"
+                    className="h-9 px-2.5 bg-rose-500/20 hover:bg-rose-500/35 text-rose-700 border border-rose-500/40 font-bold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer shrink-0 shadow-xs animate-pulse"
                     title="Cancel GSTR-2B autopilot session"
                   >
-                    <XCircle className="w-3.5 h-3.5 text-rose-400" />
+                    <XCircle className="w-3.5 h-3.5 text-rose-600" />
                     <span>Cancel Sync</span>
                   </button>
                 )}
@@ -2502,10 +2594,10 @@ export default function ReturnsAutoIngestDeck({
                         toast.success(`Cleared GSTR-2B data for ${selectedMonth}`);
                       }
                     }}
-                    className="h-9 px-3 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 font-semibold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer shrink-0"
+                    className="h-9 px-3 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 border border-rose-500/30 font-semibold text-xs rounded-xl transition-all flex items-center gap-1 cursor-pointer shrink-0"
                     title={isLocked ? 'Cockpit is locked (Unlock sheet with password first)' : 'Clear GSTR-2B figures from Table 4'}
                   >
-                    <RotateCcw className="w-3 h-3 text-rose-400" />
+                    <RotateCcw className="w-3 h-3 text-rose-600" />
                     <span>Clear</span>
                   </button>
                 )}
@@ -2532,7 +2624,7 @@ export default function ReturnsAutoIngestDeck({
                 className={`h-9 px-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap ${isLocked || !activeGstr2b ? 'opacity-40 cursor-not-allowed' : ''
                   }`}
               >
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-200" />
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
                 <span>Inject into Table 4</span>
               </button>
             </div>
@@ -2617,6 +2709,16 @@ export default function ReturnsAutoIngestDeck({
                             <td className="py-1.5 px-3 text-right">-{fmt(confirmModal.gstr1?.breakdowns?.creditNote?.sgst)}</td>
                             <td className="py-1.5 px-3 text-right">-{fmt(confirmModal.gstr1?.breakdowns?.creditNote?.igst)}</td>
                             <td className="py-1.5 px-3 text-right font-bold">-{fmt(confirmModal.gstr1?.breakdowns?.creditNote?.total)}</td>
+                          </tr>
+                        )}
+                        {((confirmModal.gstr1?.breakdowns?.debitNote?.total || 0) > 0 || (confirmModal.gstr1?.breakdowns?.debitNote?.taxable || 0) > 0) && (
+                          <tr className="hover:bg-emerald-950/20 text-emerald-300">
+                            <td className="py-1.5 px-3 font-sans text-emerald-400">(+) Table 3.1: Debit Notes (CDNR)</td>
+                            <td className="py-1.5 px-3 text-right">+{fmt(confirmModal.gstr1?.breakdowns?.debitNote?.taxable)}</td>
+                            <td className="py-1.5 px-3 text-right">+{fmt(confirmModal.gstr1?.breakdowns?.debitNote?.cgst)}</td>
+                            <td className="py-1.5 px-3 text-right">+{fmt(confirmModal.gstr1?.breakdowns?.debitNote?.sgst)}</td>
+                            <td className="py-1.5 px-3 text-right">+{fmt(confirmModal.gstr1?.breakdowns?.debitNote?.igst)}</td>
+                            <td className="py-1.5 px-3 text-right font-bold">+{fmt(confirmModal.gstr1?.breakdowns?.debitNote?.total)}</td>
                           </tr>
                         )}
                         {((confirmModal.gstr1?.breakdowns?.rcmOutward?.total || 0) > 0 || (confirmModal.gstr1?.breakdowns?.rcmOutward?.taxable || 0) > 0) && (
@@ -2766,6 +2868,7 @@ export default function ReturnsAutoIngestDeck({
                         { label: 'Nil Rated (Table 3.1(c))', row: currentMonthData.outward.nilRated },
                         { label: 'Exempted (Table 3.1(c))', row: currentMonthData.outward.exempt },
                         { label: '(-) Credit Notes', row: currentMonthData.outward.creditNote },
+                        { label: '(+) Debit Notes', row: currentMonthData.outward.debitNote ?? { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 } },
                         { label: 'Inward RCM Liability (Table 3.1(d))', row: currentMonthData.outward.rcmInward }
                       ].map(({ label, row }, idx) => (
                         <tr key={idx} className="hover:bg-slate-900/40">

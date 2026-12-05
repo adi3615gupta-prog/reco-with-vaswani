@@ -63,6 +63,7 @@ export function parseGstr1Json(raw, fallbackGstin = '', fallbackPeriod = '') {
             nilRated: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 },
             exempt: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 },
             creditNote: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 },
+            debitNote: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 },
             creditNoteUr: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 },
             advanceReceived: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 },
             rcmOutward: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 }
@@ -232,11 +233,13 @@ export function parseGstr1Json(raw, fallbackGstin = '', fallbackPeriod = '') {
                 const samt = cleanNum(d.samt);
                 const csamt = cleanNum(d.csamt);
 
-                summary.breakdowns.creditNote.taxable += txval;
-                summary.breakdowns.creditNote.igst += iamt;
-                summary.breakdowns.creditNote.cgst += camt;
-                summary.breakdowns.creditNote.sgst += samt;
-                summary.breakdowns.creditNote.cess += csamt;
+                // Credit note (C) reduces sales; debit note (D) adds to them
+                const bucket = summary.breakdowns[ntTyp === 'C' ? 'creditNote' : 'debitNote'];
+                bucket.taxable += txval;
+                bucket.igst += iamt;
+                bucket.cgst += camt;
+                bucket.sgst += samt;
+                bucket.cess += csamt;
 
                 invoices.push({
                     section: 'CDNR',
@@ -580,6 +583,7 @@ export function parseGstr1Excel(filePath, fallbackGstin = '', fallbackPeriod = '
             nilRated: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 },
             exempt: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 },
             creditNote: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 },
+            debitNote: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 },
             creditNoteUr: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 },
             advanceReceived: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 },
             rcmOutward: { taxable: 0, cgst: 0, sgst: 0, igst: 0, cess: 0, total: 0 }
@@ -734,9 +738,11 @@ export function parseGstr1Excel(filePath, fallbackGstin = '', fallbackPeriod = '
         const b = summary.breakdowns[k];
         b.total = (b.cgst || 0) + (b.sgst || 0) + (b.igst || 0) + (b.cess || 0);
         if (k !== 'rcmOutward') {
-            totTx += (b.taxable || 0);
-            totTax += (b.cgst || 0) + (b.sgst || 0) + (b.igst || 0);
-            totCess += (b.cess || 0);
+            // Credit-note buckets reduce outward turnover; debit notes add to it
+            const sgn = (k === 'creditNote' || k === 'creditNoteUr') ? -1 : 1;
+            totTx += sgn * (b.taxable || 0);
+            totTax += sgn * ((b.cgst || 0) + (b.sgst || 0) + (b.igst || 0));
+            totCess += sgn * (b.cess || 0);
         }
     }
 

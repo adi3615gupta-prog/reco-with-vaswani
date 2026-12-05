@@ -59,7 +59,8 @@ function excelDate(v) {
 }
 
 // Reference file writes Tax Rate as 0 for every row.
-const rateOf = () => 0;
+// Real GST rate of the invoice line (stored per line from the portal); 0 when unknown.
+const rateOf = (inv) => Number(inv.tax_rate) || 0;
 
 /** Reference writes IRN generated date as text dd/mm/yyyy. */
 const dmySlash = (v) => {
@@ -123,31 +124,6 @@ function sortRows(rows, nameOf, invOf) {
     });
 }
 
-const MONTH_INDEX = { january: 0, february: 1, march: 2, april: 3, may: 4, june: 5, july: 6, august: 7, september: 8, october: 9, november: 10, december: 11 };
-/** Calendar value of a return period ("July 2026" -> 2026*12+6), used to pick the latest version. */
-const periodValue = (p) => {
-    const [m, y] = String(p || '').trim().split(/\s+/);
-    const i = MONTH_INDEX[(m || '').toLowerCase()];
-    const yr = parseInt(y, 10);
-    return i === undefined || !Number.isFinite(yr) ? -1 : yr * 12 + i;
-};
-
-/**
- * One row per supplier invoice number. When the same invoice number shows up in more than one
- * return (original B2B and a later amended B2BA), keep the latest return. Matches the reference file.
- */
-function keepLatestPerInvoice(list) {
-    const best = new Map();
-    for (const r of list) {
-        const key = `${String(r.ctin || '').toUpperCase()}|${String(r.inum || '').toUpperCase()}`;
-        const cur = best.get(key);
-        const better = !cur
-            || periodValue(r.return_period) > periodValue(cur.return_period)
-            || (periodValue(r.return_period) === periodValue(cur.return_period) && /B2BA/i.test(r.section || '') && !/B2BA/i.test(cur.section || ''));
-        if (better) best.set(key, r);
-    }
-    return [...best.values()];
-}
 
 let CLIENT_POS = '';
 
@@ -181,7 +157,7 @@ function b2bRow(inv) {
     return [
         periodLabel(inv.return_period), supplierName(inv.supplier_name), inv.ctin || '', CLIENT_POS,
         invTypeLabel(inv.inv_typ), inv.rchrg === 'Y' ? 'Yes' : 'No', inv.inum || '', excelDate(inv.idt),
-        num(inv.total_val), num(inv.txval), rateOf(), num(inv.igst), num(inv.cgst), num(inv.sgst), num(inv.cess),
+        num(inv.total_val), num(inv.txval), rateOf(inv), num(inv.igst), num(inv.cgst), num(inv.sgst), num(inv.cess),
         filingCodeOf(inv), dmySlash(inv.filing_date), itcYesNo(inv.itc_available), inv.itc_reason || '',
         inv.source_type || '', '', inv.irn || '', dmySlash(inv.irn_date), '', ''
     ];
@@ -192,7 +168,7 @@ function cdnrRow(inv) {
     return [
         periodLabel(inv.return_period), supplierName(inv.supplier_name), inv.ctin || '', CLIENT_POS,
         'Regular', inv.rchrg === 'Y' ? 'Yes' : 'No', isDebit ? 'Debit' : 'Credit', inv.inum || '', excelDate(inv.idt),
-        num(inv.total_val), num(inv.txval), rateOf(), num(inv.igst), num(inv.cgst), num(inv.sgst), num(inv.cess),
+        num(inv.total_val), num(inv.txval), rateOf(inv), num(inv.igst), num(inv.cgst), num(inv.sgst), num(inv.cess),
         filingCodeOf(inv), dmySlash(inv.filing_date), itcYesNo(inv.itc_available), inv.itc_reason || '',
         inv.source_type || '', '', inv.irn || '', dmySlash(inv.irn_date), '', ''
     ];
@@ -201,7 +177,7 @@ function cdnrRow(inv) {
 function ecoRow(inv) {
     return [
         periodLabel(inv.return_period), inv.supplier_name || '', inv.ctin || '', CLIENT_POS, inv.inv_typ || 'Regular',
-        inv.inum || '', excelDate(inv.idt), num(inv.total_val), num(inv.txval), rateOf(),
+        inv.inum || '', excelDate(inv.idt), num(inv.total_val), num(inv.txval), rateOf(inv),
         num(inv.igst), num(inv.cgst), num(inv.sgst), num(inv.cess),
         filingCodeOf(inv), dmySlash(inv.filing_date), itcYesNo(inv.itc_available), inv.itc_reason || '',
         inv.source_type || '', '', '', '', '', ''
@@ -275,7 +251,7 @@ export function generateAmendmentSectionWorkbook({ clientInfo = {}, financialYea
 
     const wb = XLSX.utils.book_new();
     const add = (name, ws) => XLSX.utils.book_append_sheet(wb, ws, name);
-    add('B2B', sheetFor('B2B Invoices', dealerName, gstin, fyLabel, ts, HDR_B2B, sorted(keepLatestPerInvoice(b2b)).map(b2bRow)));
+    add('B2B', sheetFor('B2B Invoices', dealerName, gstin, fyLabel, ts, HDR_B2B, sorted(b2b).map(b2bRow)));
     add('CDNR', sheetFor('CDNR Invoices', dealerName, gstin, fyLabel, ts, HDR_CDNR, sorted(cdnr).map(cdnrRow)));
     // (CDNR rows: note date order, same as B2B)
     add('ECO', sheetFor('ECO Invoices', dealerName, gstin, fyLabel, ts, HDR_ECO, sorted(eco).map(ecoRow)));

@@ -1,4 +1,12 @@
-import * as XLSX from 'xlsx';
+﻿import * as XLSX from 'xlsx';
+
+/** Portal dates (dd-mm-yyyy or yyyy-mm-dd) written as dd/mm/yyyy text, as the TaxPower reports do. */
+export function fmtDate(v?: string): string {
+  const s = String(v || '').trim();
+  const m = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/) || s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return s;
+  return m[0].length === 10 && m[1].length === 4 ? `${m[3]}/${m[2]}/${m[1]}` : `${m[1]}/${m[2]}/${m[3]}`;
+}
 
 export interface Gstr2bExportInvoice {
   return_period?: string;
@@ -25,6 +33,7 @@ export interface Gstr2bExportInvoice {
   irn?: string;
   irn_date?: string;
   source_type?: string;
+  tax_rate?: number;
 }
 
 const MONTH_ORDER = [
@@ -164,9 +173,9 @@ export function toExcelDateCell(value: any): Date | string {
   return s;
 }
 
-/** Tax rate column: 0 on every row, as in the TaxPower reports (the stored data has no per-invoice rate). */
-export function deriveTaxRate(_inv: Gstr2bExportInvoice): number {
-  return 0;
+/** Tax rate of the invoice line as stored from the portal (0 when the portal gave none). */
+export function deriveTaxRate(inv: Gstr2bExportInvoice): number {
+  return Number(inv.tax_rate) || 0;
 }
 
 export { removeAllMergesFromWorkbook } from './excel/styles/zeroMergeGuard';
@@ -304,7 +313,7 @@ export function generateGstr2bFullYearWorkbook({
   ];
   const filingFields = (inv: Gstr2bExportInvoice) => [
     filingNumeric ? formatFilingPeriodNumeric(inv.source_period) : formatFilingPeriodLabel(inv.source_period),
-    inv.filing_date || '',
+    fmtDate(inv.filing_date),
     inv.itc_available === 'Y' ? 'Yes' : 'No',
     inv.itc_reason || ''
   ];
@@ -334,7 +343,7 @@ export function generateGstr2bFullYearWorkbook({
       toExcelDateCell(inv.idt),
       ...taxFields(inv),
       ...filingFields(inv),
-      inv.source_type || '', '', inv.irn || '', inv.irn_date || '', '', ''
+      inv.source_type || '', '', inv.irn || '', fmtDate(inv.irn_date), '', ''
     ]);
   }
   const b2bWs = XLSX.utils.aoa_to_sheet(b2bData, cellOpts);
@@ -382,7 +391,7 @@ export function generateGstr2bFullYearWorkbook({
       toExcelDateCell(inv.idt),
       ...taxFields(inv),
       ...filingFields(inv),
-      inv.source_type || '', '', inv.irn || '', inv.irn_date || '', '', ''
+      inv.source_type || '', '', inv.irn || '', fmtDate(inv.irn_date), '', ''
     ]);
   }
   const cdnrWs = XLSX.utils.aoa_to_sheet(cdnrData, cellOpts);
@@ -431,7 +440,7 @@ export function generateGstr2bFullYearWorkbook({
           inv.return_period || '', inv.supplier_name || '', (inv.ctin || '').toUpperCase(),
           'ISD Invoice', inv.inum || '', inv.idt || '', '', '', round2(inv.igst),
           round2(inv.cgst), round2(inv.sgst), round2(inv.cess), inv.source_period || '',
-          inv.filing_date || '', inv.itc_available === 'Y' ? 'Yes' : 'No', '', ''
+          fmtDate(inv.filing_date), inv.itc_available === 'Y' ? 'Yes' : 'No', '', ''
         ]);
       } else if (name === 'IMPG') {
         sData.push([
@@ -450,7 +459,7 @@ export function generateGstr2bFullYearWorkbook({
           inv.pos || '', inv.inv_typ || 'Regular', inv.rchrg === 'Y' ? 'Yes' : 'No',
           inv.inum || '', inv.idt || '', round2(inv.total_val), round2(inv.txval), deriveTaxRate(inv),
           round2(inv.igst), round2(inv.cgst), round2(inv.sgst), round2(inv.cess),
-          inv.source_period || '', inv.filing_date || '', 'No', inv.itc_reason || 'Ineligible ITC',
+          inv.source_period || '', fmtDate(inv.filing_date), 'No', inv.itc_reason || 'Ineligible ITC',
           '', '', '', ''
         ]);
       } else if (name === 'CDNR(Rejected)') {
@@ -459,7 +468,7 @@ export function generateGstr2bFullYearWorkbook({
           inv.pos || '', inv.inv_typ || 'Credit Note', inv.rchrg === 'Y' ? 'Yes' : 'No',
           'Credit', inv.inum || '', inv.idt || '', round2(inv.total_val), round2(inv.txval),
           deriveTaxRate(inv), round2(inv.igst), round2(inv.cgst), round2(inv.sgst), round2(inv.cess),
-          inv.source_period || '', inv.filing_date || '', 'No', inv.itc_reason || 'Ineligible ITC',
+          inv.source_period || '', fmtDate(inv.filing_date), 'No', inv.itc_reason || 'Ineligible ITC',
           '', '', '', ''
         ]);
       } else {
@@ -467,7 +476,7 @@ export function generateGstr2bFullYearWorkbook({
           inv.return_period || '', inv.supplier_name || '', (inv.ctin || '').toUpperCase(),
           inv.pos || '', inv.inv_typ || 'Regular', inv.inum || '', inv.idt || '',
           round2(inv.total_val), round2(inv.txval), 0, round2(inv.igst), round2(inv.cgst),
-          round2(inv.sgst), round2(inv.cess), inv.source_period || '', inv.filing_date || '',
+          round2(inv.sgst), round2(inv.cess), inv.source_period || '', fmtDate(inv.filing_date),
           inv.itc_available === 'Y' ? 'Yes' : 'No', inv.itc_reason || '', '', '', '', '', '', ''
         ]);
       }
@@ -565,3 +574,4 @@ export function exportGstr2bFullYearExcel({
   const fname = filename || `GSTR2B_SectionWiseSummary_${clientInfo.gstin || 'Client'}_${financialYear.replace(/[^0-9]/g, '')}.xlsx`;
   XLSX.writeFile(wb, fname);
 }
+

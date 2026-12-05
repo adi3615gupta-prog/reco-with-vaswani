@@ -7,7 +7,7 @@
  */
 
 import { jsPDF } from 'jspdf';
-import { GSTR3BMonthData, GSTR3BClientProfile } from './gstr3bEngine';
+import { GSTR3BMonthData, GSTR3BClientProfile, netOutwardCreditNote } from './gstr3bEngine';
 
 interface TableRowItem {
   section: string;
@@ -115,7 +115,8 @@ export function exportGstr3bMonthPdf(
     { section: '3.1(a)', particulars: 'Rent Received', taxable: out.rentReceived.taxable, cgst: out.rentReceived.cgst, sgst: out.rentReceived.sgst, igst: out.rentReceived.igst, total: out.rentReceived.total },
     { section: '3.1(a)', particulars: '(+) Sale Increased through Amendment', taxable: out.saleIncreaseAmendment?.taxable, cgst: out.saleIncreaseAmendment?.cgst, sgst: out.saleIncreaseAmendment?.sgst, igst: out.saleIncreaseAmendment?.igst, total: out.saleIncreaseAmendment?.total },
     { section: '3.1 Adj', particulars: '(-) Sale Decreased through Amendment', taxable: out.saleDecreaseAmendment?.taxable, cgst: out.saleDecreaseAmendment?.cgst, sgst: out.saleDecreaseAmendment?.sgst, igst: out.saleDecreaseAmendment?.igst, total: out.saleDecreaseAmendment?.total },
-    { section: '3.1 Adj', particulars: '(-) Credit Note', taxable: out.creditNote.taxable, cgst: out.creditNote.cgst, sgst: out.creditNote.sgst, igst: out.creditNote.igst, total: out.creditNote.total },
+    { section: '3.1 Adj', particulars: '(-) Credit Note less Debit Note (net)', taxable: netOutwardCreditNote(out).taxable, cgst: netOutwardCreditNote(out).cgst, sgst: netOutwardCreditNote(out).sgst, igst: netOutwardCreditNote(out).igst, total: netOutwardCreditNote(out).total },
+
     { section: '3.1 Adj', particulars: '(-) Advances Settled Against Services', taxable: out.advanceAdjusted.taxable, cgst: out.advanceAdjusted.cgst, sgst: out.advanceAdjusted.sgst, igst: out.advanceAdjusted.igst, total: out.advanceAdjusted.total },
     {
       section: 'Subtotal',

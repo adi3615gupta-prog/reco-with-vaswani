@@ -48,6 +48,7 @@ export interface Gstr1IngestSummary {
     nilRated: TaxBreakdown;
     exempt: TaxBreakdown;
     creditNote: TaxBreakdown;
+    debitNote: TaxBreakdown;
     advanceReceived: TaxBreakdown;
     advanceAdjusted: TaxBreakdown;
     rcmOutward: TaxBreakdown;
@@ -153,6 +154,7 @@ export async function parseGstr1JsonContent(rawJson: any, fileName: string = 'GS
   const nilRated = createEmptyTaxBreakdown();
   const exempt = createEmptyTaxBreakdown();
   const creditNote = createEmptyTaxBreakdown();
+  const debitNote = createEmptyTaxBreakdown();
   const advanceReceived = createEmptyTaxBreakdown();
   const advanceAdjusted = createEmptyTaxBreakdown();
   const rcmOutward = createEmptyTaxBreakdown();
@@ -250,15 +252,14 @@ export async function parseGstr1JsonContent(rawJson: any, fileName: string = 'GS
     for (const nt of notes) {
       if (!nt.nt_num && !nt.inum) continue;
       cdnrCount++;
-      const isCredit = cleanStr(nt.ntty).toUpperCase().startsWith('C');
-      const factor = isCredit ? 1 : -1; // In 3B, credit notes are subtracted, so positive in creditNote row
+      const bucket = cleanStr(nt.ntty).toUpperCase().startsWith('D') ? debitNote : creditNote;
 
       for (const itm of (nt.itms || nt.items || [])) {
         const d = itm.itm_det || itm;
-        creditNote.taxable += cleanNum(d.txval) * factor;
-        creditNote.igst += cleanNum(d.iamt || d.igst) * factor;
-        creditNote.cgst += cleanNum(d.camt || d.cgst) * factor;
-        creditNote.sgst += cleanNum(d.samt || d.sgst) * factor;
+        bucket.taxable += cleanNum(d.txval);
+        bucket.igst += cleanNum(d.iamt || d.igst);
+        bucket.cgst += cleanNum(d.camt || d.cgst);
+        bucket.sgst += cleanNum(d.samt || d.sgst);
       }
     }
   }
@@ -288,7 +289,7 @@ export async function parseGstr1JsonContent(rawJson: any, fileName: string = 'GS
   }
 
   // Compute sub-totals
-  [b2b, b2c, zeroRated, nilRated, exempt, creditNote, advanceReceived, advanceAdjusted, rcmOutward].forEach(tb => {
+  [b2b, b2c, zeroRated, nilRated, exempt, creditNote, debitNote, advanceReceived, advanceAdjusted, rcmOutward].forEach(tb => {
     tb.taxable = Math.round(tb.taxable * 100) / 100;
     tb.igst = Math.round(tb.igst * 100) / 100;
     tb.cgst = Math.round(tb.cgst * 100) / 100;
@@ -296,8 +297,8 @@ export async function parseGstr1JsonContent(rawJson: any, fileName: string = 'GS
     tb.total = Math.round((tb.igst + tb.cgst + tb.sgst) * 100) / 100;
   });
 
-  const totalTaxable = Math.round((b2b.taxable + b2c.taxable + zeroRated.taxable + nilRated.taxable + exempt.taxable - creditNote.taxable) * 100) / 100;
-  const totalTax = Math.round((b2b.total + b2c.total + zeroRated.total - creditNote.total) * 100) / 100;
+  const totalTaxable = Math.round((b2b.taxable + b2c.taxable + zeroRated.taxable + nilRated.taxable + exempt.taxable - creditNote.taxable + debitNote.taxable) * 100) / 100;
+  const totalTax = Math.round((b2b.total + b2c.total + zeroRated.total - creditNote.total + debitNote.total) * 100) / 100;
 
   return {
     gstin,
@@ -322,6 +323,7 @@ export async function parseGstr1JsonContent(rawJson: any, fileName: string = 'GS
       nilRated,
       exempt,
       creditNote,
+      debitNote,
       advanceReceived,
       advanceAdjusted,
       rcmOutward
@@ -341,6 +343,7 @@ export async function parseGstr1ExcelContent(buffer: ArrayBuffer, fileName: stri
   const nilRated = createEmptyTaxBreakdown();
   const exempt = createEmptyTaxBreakdown();
   const creditNote = createEmptyTaxBreakdown();
+  const debitNote = createEmptyTaxBreakdown();
   const advanceReceived = createEmptyTaxBreakdown();
   const advanceAdjusted = createEmptyTaxBreakdown();
   const rcmOutward = createEmptyTaxBreakdown();
@@ -430,12 +433,12 @@ export async function parseGstr1ExcelContent(buffer: ArrayBuffer, fileName: stri
     const txval = cleanNum(row['Taxable Value'] || row['txval']);
     if (txval === 0) return;
     cdnrCount++;
-    const isCredit = cleanStr(row['Note Type'] || row['Document Type'] || row['ntty']).toLowerCase().includes('c');
-    const factor = isCredit ? 1 : -1;
-    creditNote.taxable += txval * factor;
-    creditNote.igst += cleanNum(row['Integrated Tax'] || row['IGST'] || row['iamt']) * factor;
-    creditNote.cgst += cleanNum(row['Central Tax'] || row['CGST'] || row['camt']) * factor;
-    creditNote.sgst += cleanNum(row['State/UT Tax'] || row['SGST'] || row['samt']) * factor;
+    const noteType = cleanStr(row['Note Type'] || row['Document Type'] || row['ntty']).toLowerCase();
+    const bucket = noteType.includes('debit') || noteType.startsWith('d') ? debitNote : creditNote;
+    bucket.taxable += txval;
+    bucket.igst += cleanNum(row['Integrated Tax'] || row['IGST'] || row['iamt']);
+    bucket.cgst += cleanNum(row['Central Tax'] || row['CGST'] || row['camt']);
+    bucket.sgst += cleanNum(row['State/UT Tax'] || row['SGST'] || row['samt']);
   };
   scanSheet('CDNR', handleCdnr);
   scanSheet('CDNUR', handleCdnr);
@@ -448,7 +451,7 @@ export async function parseGstr1ExcelContent(buffer: ArrayBuffer, fileName: stri
   });
 
   // Round sub-totals
-  [b2b, b2c, zeroRated, nilRated, exempt, creditNote, advanceReceived, advanceAdjusted, rcmOutward].forEach(tb => {
+  [b2b, b2c, zeroRated, nilRated, exempt, creditNote, debitNote, advanceReceived, advanceAdjusted, rcmOutward].forEach(tb => {
     tb.taxable = Math.round(tb.taxable * 100) / 100;
     tb.igst = Math.round(tb.igst * 100) / 100;
     tb.cgst = Math.round(tb.cgst * 100) / 100;
@@ -456,8 +459,8 @@ export async function parseGstr1ExcelContent(buffer: ArrayBuffer, fileName: stri
     tb.total = Math.round((tb.igst + tb.cgst + tb.sgst) * 100) / 100;
   });
 
-  const totalTaxable = Math.round((b2b.taxable + b2c.taxable + zeroRated.taxable + nilRated.taxable + exempt.taxable - creditNote.taxable) * 100) / 100;
-  const totalTax = Math.round((b2b.total + b2c.total + zeroRated.total - creditNote.total) * 100) / 100;
+  const totalTaxable = Math.round((b2b.taxable + b2c.taxable + zeroRated.taxable + nilRated.taxable + exempt.taxable - creditNote.taxable + debitNote.taxable) * 100) / 100;
+  const totalTax = Math.round((b2b.total + b2c.total + zeroRated.total - creditNote.total + debitNote.total) * 100) / 100;
 
   return {
     gstin: detectedGstin,
@@ -482,6 +485,7 @@ export async function parseGstr1ExcelContent(buffer: ArrayBuffer, fileName: stri
       nilRated,
       exempt,
       creditNote,
+      debitNote,
       advanceReceived,
       advanceAdjusted,
       rcmOutward
@@ -1148,6 +1152,7 @@ export function applyReturnsToAnnualWorking(
     month.outward.nilRated = { ...breakdowns.nilRated };
     month.outward.exempt = { ...breakdowns.exempt };
     month.outward.creditNote = { ...breakdowns.creditNote };
+    month.outward.debitNote = { ...(breakdowns.debitNote || createEmptyTaxBreakdown()) };
     month.outward.advanceReceived = { ...breakdowns.advanceReceived };
     month.outward.advanceAdjusted = { ...breakdowns.advanceAdjusted };
     if (breakdowns.rcmOutward && (breakdowns.rcmOutward.total > 0 || breakdowns.rcmOutward.taxable > 0)) {

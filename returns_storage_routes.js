@@ -12,6 +12,7 @@ import { runGstr3bUploadAutopilot } from './gstr3b/autopilot.js';
 import { runGstr1UploadAutopilot } from './gstr1/autopilot.js';
 import multer from 'multer';
 import { parseGstr1PdfBuffer } from './gstr1PdfParser.js';
+import { verifyGstr3bUnlockPassword } from './returnsUnlockAuth.js';
 
 const uploadMemory = multer({
   storage: multer.memoryStorage(),
@@ -1382,7 +1383,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
   // 4d. POST Toggle GSTR-3B Month Lock across all network workstations (Multi-PC Sync)
   app.post('/api/returns/month-lock', async (req, res) => {
     try {
-      const { gstin, fy, month, locked, clientName } = req.body;
+      const { gstin, fy, month, locked, clientName, unlockPassword } = req.body;
       if (!gstin || !month) {
         return res.status(400).json({ success: false, error: 'gstin and month are required' });
       }
@@ -1391,6 +1392,9 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
       const fyClean = String(fy || '2026-27').trim();
       const monthClean = String(month).trim();
       const isLocked = Boolean(locked);
+      if (!isLocked && !verifyGstr3bUnlockPassword(unlockPassword)) {
+        return res.status(403).json({ success: false, error: 'Incorrect unlock password' });
+      }
       const now = Date.now();
       const firmName = clientName || '';
 
@@ -1844,6 +1848,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
         const advRec = out.advanceReceived || { taxable: 0, igst: 0, cgst: 0, sgst: 0, total: 0 };
         const rentRec = out.rentReceived || { taxable: 0, igst: 0, cgst: 0, sgst: 0, total: 0 };
         const crNote = out.creditNote || { taxable: 0, igst: 0, cgst: 0, sgst: 0, total: 0 };
+        const dbNote = out.debitNote || { taxable: 0, igst: 0, cgst: 0, sgst: 0, total: 0 };
         const advAdj = out.advanceAdjusted || { taxable: 0, igst: 0, cgst: 0, sgst: 0, total: 0 };
         const incAmend = out.saleIncreaseAmendment || { taxable: 0, igst: 0, cgst: 0, sgst: 0, total: 0 };
         const decAmend = out.saleDecreaseAmendment || { taxable: 0, igst: 0, cgst: 0, sgst: 0, total: 0 };
@@ -1861,6 +1866,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
           ['Table 11A - Advances Received', '3.1(a)', advRec.taxable || 0, advRec.igst || 0, advRec.cgst || 0, advRec.sgst || 0, advRec.total || 0],
           ['Commercial Rent Received', '3.1(a)', rentRec.taxable || 0, rentRec.igst || 0, rentRec.cgst || 0, rentRec.sgst || 0, rentRec.total || 0],
           ['Table 9B - Credit Notes (Sales)', '3.1(a)', crNote.taxable || 0, crNote.igst || 0, crNote.cgst || 0, crNote.sgst || 0, crNote.total || 0],
+          ['Table 9B - Debit Notes (Sales)', '3.1(a)', dbNote.taxable || 0, dbNote.igst || 0, dbNote.cgst || 0, dbNote.sgst || 0, dbNote.total || 0],
           ['Table 11B - Advances Adjusted', '3.1(a)', advAdj.taxable || 0, advAdj.igst || 0, advAdj.cgst || 0, advAdj.sgst || 0, advAdj.total || 0],
           ['Table 9A - Sales Increase Amendment', '3.1(a)', incAmend.taxable || 0, incAmend.igst || 0, incAmend.cgst || 0, incAmend.sgst || 0, incAmend.total || 0],
           ['Table 9A - Sales Decrease Amendment', '3.1(a)', decAmend.taxable || 0, decAmend.igst || 0, decAmend.cgst || 0, decAmend.sgst || 0, decAmend.total || 0],
@@ -1869,7 +1875,8 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
         const gstr1Rows = await queryDbSafe(
           `SELECT section AS table_type, inum AS invoice_number, idt AS invoice_date, ctin AS customer_gstin, cname AS customer_name,
-                  txval AS taxable_value, iamt AS igst, camt AS cgst, samt AS sgst, csamt AS cess, val AS total_invoice_value
+                  txval AS taxable_value, iamt AS igst, camt AS cgst, samt AS sgst, csamt AS cess, val AS total_invoice_value,
+                  inv_typ AS note_type
            FROM gstr1_invoices
            WHERE client_gstin = ? AND (return_period = ? OR return_period = ? OR return_period LIKE ? OR return_period LIKE ?)
            ORDER BY idt DESC`,
@@ -1882,10 +1889,10 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
         if (gstr1Rows.length > 0) {
           const invAoa = [
-            ['Table', 'Invoice Number', 'Invoice Date', 'Customer GSTIN', 'Customer Name', 'Taxable Value', 'IGST', 'CGST', 'SGST', 'Cess', 'Total Value'],
+            ['Table', 'Invoice Number', 'Invoice Date', 'Customer GSTIN', 'Customer Name', 'Taxable Value', 'IGST', 'CGST', 'SGST', 'Cess', 'Total Value', 'Note Type'],
             ...gstr1Rows.map(r => [
               r.table_type || '', r.invoice_number || '', r.invoice_date || '', r.customer_gstin || '', r.customer_name || '',
-              r.taxable_value || 0, r.igst || 0, r.cgst || 0, r.sgst || 0, r.cess || 0, r.total_invoice_value || 0
+              r.taxable_value || 0, r.igst || 0, r.cgst || 0, r.sgst || 0, r.cess || 0, r.total_invoice_value || 0, r.note_type || ''
             ])
           ];
           r1Sheets['Outward Invoices Register'] = invAoa;
@@ -1978,6 +1985,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
         const cnSummaryAoa = [
           ['Credit Note Category', 'Applicable Table', 'Taxable Value', 'IGST', 'CGST', 'SGST', 'Total'],
           ['Outward Credit Notes (Sales Adjustment)', 'Table 3.1(a) / GSTR-1 Table 9B', crNote.taxable || 0, crNote.igst || 0, crNote.cgst || 0, crNote.sgst || 0, crNote.total || 0],
+          ['Outward Debit Notes (Sales Addition)', 'Table 3.1(a) / GSTR-1 Table 9B', dbNote.taxable || 0, dbNote.igst || 0, dbNote.cgst || 0, dbNote.sgst || 0, dbNote.total || 0],
           ['Inward Credit Notes (ITC Reduction)', 'Table 4(A)(5) / GSTR-2B CDNR', crNotesInw.taxable || 0, crNotesInw.igst || 0, crNotesInw.cgst || 0, crNotesInw.sgst || 0, crNotesInw.total || 0],
           ['Inward Debit Notes (ITC Addition)', 'Table 4(A)(5) / GSTR-2B CDNR', debNotesInw.taxable || 0, debNotesInw.igst || 0, debNotesInw.cgst || 0, debNotesInw.sgst || 0, debNotesInw.total || 0]
         ];
@@ -1991,10 +1999,10 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
         if (cdnrOutward.length > 0) {
           cnSheets['Outward Sales Credit Notes'] = [
-            ['Table', 'Invoice Number', 'Invoice Date', 'Customer GSTIN', 'Customer Name', 'Taxable Value', 'IGST', 'CGST', 'SGST', 'Cess', 'Total Value'],
+            ['Table', 'Invoice Number', 'Invoice Date', 'Customer GSTIN', 'Customer Name', 'Taxable Value', 'IGST', 'CGST', 'SGST', 'Cess', 'Total Value', 'Note Type'],
             ...cdnrOutward.map(r => [
               r.table_type || '', r.invoice_number || '', r.invoice_date || '', r.customer_gstin || '', r.customer_name || '',
-              r.taxable_value || 0, r.igst || 0, r.cgst || 0, r.sgst || 0, r.cess || 0, r.total_invoice_value || 0
+              r.taxable_value || 0, r.igst || 0, r.cgst || 0, r.sgst || 0, r.cess || 0, r.total_invoice_value || 0, r.note_type || ''
             ])
           ];
         }

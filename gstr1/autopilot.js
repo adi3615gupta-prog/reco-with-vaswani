@@ -13,6 +13,7 @@ import { parseGstr1Json, parseGstr1Excel, parseGstr1Zip } from './parsers.js';
 import { buildGstr1FullYearWorkbookFromDb } from './fullYearExcel.js';
 import { launchAutopilotBrowser } from '../gstr2b/browserLauncher.js';
 import { parseGstr1PdfBuffer } from '../gstr1PdfParser.js';
+import { releaseSession } from '../gstr2b/portalSessionKeeper.js';
 
 const MONTH_INDEX = { january: 0, february: 1, march: 2, april: 3, may: 4, june: 5, july: 6, august: 7, september: 8, october: 9, november: 10, december: 11 };
 
@@ -76,12 +77,14 @@ export async function runGstr1Autopilot({
     req,
     res,
     browserState = null,
-    onEvent = null
+    onEvent = null,
+    keepSessionOpen = false
 }) {
     const emit = (evt, data) => { try { onEvent?.(evt, data); } catch (e) {} };
     let browser = null;
     let context = null;
     let page = null;
+    let handedToKeeper = false;
 
     let activeSyncPeriod = returnPeriod;
     let parsedInvoices = null;
@@ -161,7 +164,7 @@ export async function runGstr1Autopilot({
         // Close cleanly on request abort from UI
         if (req && typeof req.on === 'function') {
             req.on('close', async () => {
-                if (browser && !parsedInvoices && !capturedSummary) {
+                if (browser && !handedToKeeper && !parsedInvoices && !capturedSummary) {
                     console.log('[Autopilot GSTR-1] Request aborted from UI, closing browser');
                     await browser.close().catch(() => {});
                     if (browserState) browserState.current = null;
@@ -200,7 +203,7 @@ export async function runGstr1Autopilot({
 
         // Download event listener
         const activeGstr1DownloadPromises = new Set();
-        page.on('download', (download) => {
+        const onGstr1Download = (download) => {
             const dlTask = (async () => {
                 try {
                     const suggestedFilename = download.suggestedFilename();
@@ -269,7 +272,8 @@ export async function runGstr1Autopilot({
             })();
             activeGstr1DownloadPromises.add(dlTask);
             dlTask.finally(() => activeGstr1DownloadPromises.delete(dlTask));
-        });
+        };
+        page.on('download', onGstr1Download);
 
         // Banner update helper
         const updateBanner = async (stepText, color = '#8b5cf6') => {
@@ -1908,7 +1912,8 @@ export async function runGstr1Autopilot({
             }
 
             await page.waitForTimeout(2000);
-            await browser.close().catch(() => {});
+            if (keepSessionOpen) { handedToKeeper = true; page.off('download', onGstr1Download); }
+            await releaseSession(gstinUpper, { browser, context, page }, { keep: keepSessionOpen });
             if (browserState) browserState.current = null;
 
             if (monthFailed) {

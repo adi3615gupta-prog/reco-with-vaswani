@@ -842,7 +842,7 @@ export function setupGstr2bRoutes(app, db, authenticateToken = (req, res, next) 
 
     // ─── 3A. PLAYWRIGHT AUTOPILOT 2B & GSTR-1 DOWNLOADER (DUAL MODE) ───────────
     app.post('/api/gstr2b/portal-sync-browser', async (req, res) => {
-        const { gstin, returnPeriod, financialYear, isFullYear, onlyPeriods, skipSynced, portal_username, portal_password, portalUsername, portalPassword, async: isAsyncMode } = req.body || {};
+        const { gstin, returnPeriod, financialYear, isFullYear, onlyPeriods, skipSynced, portal_username, portal_password, portalUsername, portalPassword, async: isAsyncMode, reuseSession } = req.body || {};
         if (!gstin || (!returnPeriod && !isFullYear)) {
             return res.status(400).json({ success: false, error: 'gstin and returnPeriod required' });
         }
@@ -889,7 +889,8 @@ export function setupGstr2bRoutes(app, db, authenticateToken = (req, res, next) 
                 skipSynced: Boolean(skipSynced),
                 portal_username: portal_username || portalUsername,
                 portal_password: portal_password || portalPassword,
-                forceRestart: true
+                forceRestart: true,
+                reuseSession: Boolean(reuseSession)
             });
 
             res.setHeader('X-Autopilot-Job-Id', jobId);

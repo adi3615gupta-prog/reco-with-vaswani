@@ -474,7 +474,7 @@ export default function setupGstr1Routes(app, db, authenticateToken = (req, res,
 
         // ─── 4. PLAYWRIGHT AUTOPILOT GSTR-1 DOWNLOADER (OFFLINE JSON/EXCEL) ────
     app.post('/api/gstr1/portal-sync-browser', async (req, res) => {
-        const { gstin, returnPeriod, financialYear, isFullYear, targetMonth, isDownloadOnly, downloadFormat } = req.body;
+        const { gstin, returnPeriod, financialYear, isFullYear, targetMonth, isDownloadOnly, downloadFormat, keepSessionOpen } = req.body;
         if (!gstin) {
             return res.status(400).json({ success: false, error: 'gstin required' });
         }
@@ -498,6 +498,7 @@ export default function setupGstr1Routes(app, db, authenticateToken = (req, res,
                 targetMonth: targetMonth || null,
                 isDownloadOnly: Boolean(isDownloadOnly),
                 downloadFormat: downloadFormat || 'JSON',
+                keepSessionOpen: Boolean(keepSessionOpen),
                 req,
                 res,
                 browserState: clientBrowserState
@@ -601,6 +602,36 @@ export default function setupGstr1Routes(app, db, authenticateToken = (req, res,
         const job = getJob(req.params.jobId);
         if (!job) return res.status(404).json({ success: false, error: `Job ${req.params.jobId} not found` });
         res.json({ success: true, job });
+    });
+
+    // ─── 4b. GSTR-1 QUEUE: months with a portal request still waiting or ready to download ───
+    app.get('/api/gstr1/queue/:gstin', (req, res) => {
+        const gstin = String(req.params.gstin || '').trim().toUpperCase();
+        const startYr = parseInt(String(req.query.fy || '').match(/\d{4}/)?.[0] || '', 10);
+        if (!gstin || isNaN(startYr)) {
+            return res.status(400).json({ success: false, error: 'gstin path param and fy (e.g. 2026-27) query parameter required' });
+        }
+        const endYr = startYr + 1;
+        const fyMonths = [
+            `April ${startYr}`, `May ${startYr}`, `June ${startYr}`,
+            `July ${startYr}`, `August ${startYr}`, `September ${startYr}`,
+            `October ${startYr}`, `November ${startYr}`, `December ${startYr}`,
+            `January ${endYr}`, `February ${endYr}`, `March ${endYr}`
+        ];
+        db.all(
+            `SELECT return_period, requested_at FROM gstr1_batches
+             WHERE UPPER(client_gstin) = ? AND status IN ('REQUESTED', 'READY_TO_DOWNLOAD')
+               AND requested_at IS NOT NULL AND return_period IN (${fyMonths.map(() => '?').join(',')})`,
+            [gstin, ...fyMonths],
+            (err, rows) => {
+                if (err) return res.status(500).json({ success: false, error: err.message });
+                const queue = {};
+                for (const r of rows || []) {
+                    queue[String(r.return_period).split(' ')[0]] = Number(r.requested_at);
+                }
+                res.json({ success: true, queue });
+            }
+        );
     });
 
     // ─── 5. EXPORT CONSOLIDATED 12M GSTR-1 EXCEL ────────────────────────────

@@ -7,7 +7,7 @@ import {
   ChevronDown, Globe, HardDrive, Server, FolderOpen, Search, Database, Network, Users,
   ArrowUpRight, Clock, CreditCard, Wallet, Boxes, Landmark, CheckCheck, ListChecks,
   Mail, Loader2, Layers, Lock, Unlock, KeyRound, EyeOff, Eye, History,
-  Zap, XCircle
+  Zap, XCircle, ArrowRight, Scale
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useConfirm } from '@/components/ui/confirm-dialog';
@@ -27,6 +27,9 @@ import {
   normalizeFy,
   parseFyYears
 } from '@/lib/gstr3bEngine';
+import { buildTieOutRows, fyClosingBalances, kpis, ruleEightAEnvelope } from '@/lib/gstr3bMatrixView';
+import { isOutwardDebitNote } from '@/lib/debitNoteSign';
+import { sha256Hex } from '@/lib/contentHash';
 import { exportGstr3bMonthPdf } from '@/lib/gstr3bPdf';
 import {
   Gstr1IngestSummary,
@@ -34,6 +37,9 @@ import {
   applyReturnsToAnnualWorking
 } from '@/lib/gstrAutoIngest';
 import ReturnsAutoIngestDeck from '@/components/ReturnsAutoIngestDeck';
+import { ReturnsStepperBar } from '@/components/returns/ReturnsStepperBar';
+import { ReturnsStartCycle } from '@/components/returns/ReturnsStartCycle';
+import { buildReturnSteps, nextReturnStep, previousReturnStep, type ReturnStepId } from '@/lib/returnsStepper';
 import CredentialsVaultModal, { VaultClient } from '@/components/CredentialsVaultModal';
 import ImsMasterManager from '@/components/ImsMasterManager';
 import Gstr2bMasterDownloader from '@/components/Gstr2bMasterDownloader';
@@ -44,6 +50,8 @@ import ReturnsTrackingMaster from '@/components/ReturnsTrackingMaster';
 import Gstr3bItcAllocationWorkbench, { AllocationSummary, Gstr2bInvoiceRow } from '@/components/Gstr3bItcAllocationWorkbench';
 import { pingTally, fetchCompanyInfo } from '@/lib/tallyApi';
 import { normalizeActionMonth } from '@/lib/geminiApi';
+
+type PortalSyncOpts = { keepSessionOpen?: boolean; reuseSession?: boolean };
 
 interface ReturnsDashboardProps {
   onBack: () => void;
@@ -68,14 +76,41 @@ export default function ReturnsDashboard({
   // Navigation & View States
   const [activeTab, setActiveTab] = useState<'working3b' | 'matrix' | 'ims2b' | 'gstr2b_downloader' | 'gstr3b_downloader' | 'gstr1_working' | 'gstr1_downloader' | 'returns_tracking'>(initialTab || 'working3b');
   const [selectedMonth, setSelectedMonth] = useState<GSTR3BMonthKey>('April');
+  // GSTR-1 queue per month: requestedAt (ms) while the portal timer runs, 0 once ready. Reported by the auto-ingest deck,
+  // kept across month switches so every queued tab keeps its colour.
+  const [gstr1Queue, setGstr1Queue] = useState<Partial<Record<GSTR3BMonthKey, number>>>({});
+  const [gstr1PillSlot, setGstr1PillSlot] = useState<HTMLSpanElement | null>(null);
+  const handleGstr1PhaseChange = useCallback((month: GSTR3BMonthKey, phase: 'idle' | 'pending' | 'ready', requestedAt: number) => {
+    setGstr1Queue(prev => {
+      if (phase === 'idle') {
+        if (!(month in prev)) return prev;
+        const next = { ...prev };
+        delete next[month];
+        return next;
+      }
+      if (prev[month] === requestedAt) return prev;
+      return { ...prev, [month]: requestedAt };
+    });
+  }, []);
+  const gstr1Queued = Object.keys(gstr1Queue).length > 0;
+  const [, setGstr1Tick] = useState(0);
+  useEffect(() => {
+    if (!gstr1Queued) return;
+    const id = window.setInterval(() => setGstr1Tick(t => t + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [gstr1Queued]);
+  const gstr1TabPhase = (month: GSTR3BMonthKey): 'idle' | 'pending' | 'ready' => {
+    const at = gstr1Queue[month];
+    if (at === undefined) return 'idle';
+    return at > 0 && Date.now() < at + 20 * 60 * 1000 ? 'pending' : 'ready';
+  };
   const [matrixDensity, setMatrixDensity] = useState<'compact' | 'relaxed'>('compact');
   const [matrixViewMode, setMatrixViewMode] = useState<'monthly' | 'cumulative'>('monthly');
-  const [isCrossVerifyActive, setIsCrossVerifyActive] = useState<boolean>(true);
+  const [contentHash, setContentHash] = useState<string | null>(null);
   const [showTieOutSheet, setShowTieOutSheet] = useState<boolean>(false);
   const [showQuickGuide, setShowQuickGuide] = useState(false);
   const [showDetailedWorksheet, setShowDetailedWorksheet] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
-  const [isMatrixEditMode, setIsMatrixEditMode] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isGstr1Downloading, setIsGstr1Downloading] = useState(false);
   const [isGstr2bDownloading, setIsGstr2bDownloading] = useState(false);
@@ -93,9 +128,34 @@ export default function ReturnsDashboard({
 
   // Core Working Data State - Empty by default, no hardcoded practice data
   const [workingData, setWorkingData] = useState<GSTR3BAnnualWorking>(() => createEmptyAnnualWorking());
+  // Server-side queue for the whole FY, so months queued before a reload keep their colour. Polled, so a download that
+  // finishes in the background drops its tab back to normal. The visible month stays owned by its deck's live reports.
+  const gstr1QueueGstin = (workingData?.profile?.gstin || '').trim().toUpperCase();
+  const gstr1QueueFy = workingData?.profile?.financialYear || '2026-27';
+  const fetchGstr1Queue = useCallback(async () => {
+    if (!gstr1QueueGstin || gstr1QueueGstin === 'DEFAULT' || gstr1QueueGstin === 'NOT SPECIFIED') return;
+    try {
+      const res = await safeApiFetch(`/api/gstr1/queue/${encodeURIComponent(gstr1QueueGstin)}?fy=${encodeURIComponent(gstr1QueueFy)}`);
+      if (!res.ok) return;
+      const json = await res.json();
+      if (!json?.success || !json.queue || typeof json.queue !== 'object') return;
+      setGstr1Queue(prev => {
+        const next: Partial<Record<GSTR3BMonthKey, number>> = { ...json.queue };
+        if (prev[selectedMonth] !== undefined) next[selectedMonth] = prev[selectedMonth];
+        else delete next[selectedMonth];
+        return next;
+      });
+    } catch (e) {
+      console.warn('[GSTR-1 queue] fetch failed:', e);
+    }
+  }, [gstr1QueueGstin, gstr1QueueFy, selectedMonth]);
+  useEffect(() => {
+    fetchGstr1Queue();
+    const id = window.setInterval(fetchGstr1Queue, 30000);
+    return () => window.clearInterval(id);
+  }, [fetchGstr1Queue]);
 
   // ─── GSTR-3B Complete Lock / Security State (Month-Wise Isolation & Multi-PC LAN Sync) ───
-  const GSTR3B_UNLOCK_PASSWORD = 'Sourav@1234';
   const [lockedMonths, setLockedMonths] = useState<Record<string, boolean>>(() => {
     try {
       // Purge any legacy whole-FY lock keys so old global locks never freeze other months
@@ -213,10 +273,11 @@ export default function ReturnsDashboard({
     }));
     setIsEditMode(false);
 
-    // Immediately sync to server so all PCs on LAN are locked
+    // Sync to server so other PCs see the lock; report honestly whether it was confirmed
+    let synced = false;
     if (gstin && gstin !== 'DEFAULT' && gstin !== 'NOT SPECIFIED') {
       try {
-        await safeApiFetch('/api/returns/month-lock', {
+        const res = await safeApiFetch('/api/returns/month-lock', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -227,14 +288,21 @@ export default function ReturnsDashboard({
             clientName
           })
         });
+        synced = Boolean((await res.json())?.success);
       } catch (e) {
         console.warn('[Returns Lock Sync] Failed to sync lock to server:', e);
       }
     }
 
-    toast.success(`${targetMonth} Sheet & Cockpits Locked!`, {
-      description: `All figures, tables, and ingestion cockpits for ${targetMonth} are now completely read-only on all PCs.`
-    });
+    if (synced) {
+      toast.success(`${targetMonth} Sheet & Cockpits Locked!`, {
+        description: `Read-only on all PCs for ${targetMonth}.`
+      });
+    } else {
+      toast.warning(`${targetMonth} locked on this PC only`, {
+        description: 'The server did not confirm the lock, so other PCs may still edit this month. Lock again when online.'
+      });
+    }
   };
 
   const handleToggleSheetLock = () => {
@@ -249,57 +317,58 @@ export default function ReturnsDashboard({
 
   const handleUnlockSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (unlockPassword === GSTR3B_UNLOCK_PASSWORD) {
-      const targetMonth = selectedMonth;
-      const gstin = (workingData?.profile?.gstin || 'DEFAULT').trim().toUpperCase();
-      const fy = normalizeFy(workingData?.profile?.financialYear || '2026-27');
-      const clientName = workingData?.profile?.firmName || '';
+    const targetMonth = selectedMonth;
+    const gstin = (workingData?.profile?.gstin || 'DEFAULT').trim().toUpperCase();
+    const fy = normalizeFy(workingData?.profile?.financialYear || '2026-27');
+    const clientName = workingData?.profile?.firmName || '';
 
-      setLockedMonths(prev => {
-        const next = { ...prev, [targetMonth]: false };
-        try {
-          localStorage.setItem(`gstr3b_locked_months_${gstin}_${fy}`, JSON.stringify(next));
-        } catch (e) {
-          console.warn('Error clearing lock status for month:', e);
-        }
-        return next;
+    // The server checks the password. The sheet unlocks only after it confirms.
+    let res: Response;
+    try {
+      res = await safeApiFetch('/api/returns/month-lock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gstin, fy, month: targetMonth, locked: false, clientName, unlockPassword })
       });
-      setWorkingData(prev => ({
-        ...prev,
-        lockedMonths: { ...(prev.lockedMonths || {}), [targetMonth]: false }
-      }));
+    } catch (err) {
+      console.warn('[Returns Lock Sync] Unlock request failed:', err);
+      setUnlockError('Could not reach the server. Sheet stays locked.');
+      return;
+    }
 
-      // Immediately sync unlock to server across all PCs
-      if (gstin && gstin !== 'DEFAULT' && gstin !== 'NOT SPECIFIED') {
-        try {
-          await safeApiFetch('/api/returns/month-lock', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              gstin,
-              fy,
-              month: targetMonth,
-              locked: false,
-              clientName
-            })
-          });
-        } catch (e) {
-          console.warn('[Returns Lock Sync] Failed to sync unlock to server:', e);
-        }
-      }
-
-      setShowUnlockModal(false);
-      setUnlockPassword('');
-      setUnlockError('');
-      toast.success(`${targetMonth} Sheet & Cockpits Unlocked!`, {
-        description: `Editing and cockpit synchronization have been enabled for ${targetMonth} across all PCs.`
-      });
-    } else {
+    if (res.status === 403) {
       setUnlockError('Incorrect password! Access denied.');
       toast.error('Invalid Password', {
         description: 'The password entered is incorrect. Working sheet remains locked.'
       });
+      return;
     }
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      setUnlockError('Server did not confirm the unlock. Sheet stays locked.');
+      return;
+    }
+
+    setLockedMonths(prev => {
+      const next = { ...prev, [targetMonth]: false };
+      try {
+        localStorage.setItem(`gstr3b_locked_months_${gstin}_${fy}`, JSON.stringify(next));
+      } catch (err) {
+        console.warn('Error clearing lock status for month:', err);
+      }
+      return next;
+    });
+    setWorkingData(prev => ({
+      ...prev,
+      lockedMonths: { ...(prev.lockedMonths || {}), [targetMonth]: false }
+    }));
+
+    setShowUnlockModal(false);
+    setUnlockPassword('');
+    setUnlockError('');
+    toast.success(`${targetMonth} Sheet & Cockpits Unlocked!`, {
+      description: `Editing enabled for ${targetMonth} on all PCs.`
+    });
   };
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isSyncingTally, setIsSyncingTally] = useState(false);
@@ -354,6 +423,8 @@ export default function ReturnsDashboard({
 
   // ─── Revision History & Hydration Lock States ───
   const isHydratingClientRef = useRef<boolean>(false);
+  const [activeReturnStep, setActiveReturnStep] = useState<ReturnStepId>('setup');
+  const [isReturnsStarted, setIsReturnsStarted] = useState<boolean>(false);
   const [isRevisionsDrawerOpen, setIsRevisionsDrawerOpen] = useState(false);
   const [revisionsList, setRevisionsList] = useState<any[]>([]);
   const [isLoadingRevisions, setIsLoadingRevisions] = useState(false);
@@ -707,7 +778,11 @@ export default function ReturnsDashboard({
         resData = JSON.parse(text);
       } catch (parseErr) {
         console.warn('[Save Bundle] Server returned non-JSON response, falling back to storage:', parseErr);
-        await saveToServerStorage(workingData);
+        const fallbackOk = await saveToServerStorage(workingData);
+        if (!fallbackOk) {
+          toast.error('Server did not confirm the save', { id, description: 'Changes are kept on this PC. Try Save again.' });
+          return;
+        }
       }
 
       if (resData && resData.success) {
@@ -731,10 +806,15 @@ export default function ReturnsDashboard({
             }
           }
         });
-      } else {
+      } else if (resData === null) {
         toast.success(`3B Working Sheet Saved!`, {
           id,
-          description: `All base files generated and saved to client directory.`
+          description: `Saved on this PC; server copy confirmed by the fallback save.`
+        });
+      } else {
+        toast.error('Server did not confirm the save', {
+          id,
+          description: resData?.error || 'Changes are kept on this PC. Try Save again.'
         });
       }
     } catch (err: any) {
@@ -744,6 +824,15 @@ export default function ReturnsDashboard({
       setIsSyncingToServer(false);
     }
   };
+
+  // Fingerprint of the current working data (SHA-256). A fingerprint, not a seal.
+  useEffect(() => {
+    let cancelled = false;
+    sha256Hex(JSON.stringify(workingData)).then(h => {
+      if (!cancelled) setContentHash(h);
+    });
+    return () => { cancelled = true; };
+  }, [workingData]);
 
   // Debounced auto-save effect
   const saveDebounceTimer = useRef<any>(null);
@@ -1339,9 +1428,7 @@ export default function ReturnsDashboard({
       };
 
       // 6. Recalculate annual working & Rule 88A cross set-off cascade
-      const recalculated = recalculateAnnualWorking(cloned);
-      saveToServerStorage(recalculated).catch(console.error);
-      return recalculated;
+      return recalculateAnnualWorking(cloned);
     });
 
     toast.success(
@@ -1350,6 +1437,7 @@ export default function ReturnsDashboard({
       `₹${((summary.ineligible_4d1.total || 0) + (summary.ineligible_4d2.total || 0)).toLocaleString('en-IN')} Ineligible (4D)!`
     );
     setIsViewing2bAllocations(false);
+    setActiveReturnStep('review');
   };
 
   // Callback from GSTR-1 Downloader: Apply verified Outward Supplies to Table 3.1
@@ -1492,13 +1580,12 @@ export default function ReturnsDashboard({
     }
     setWorkingData(prev => {
       const updated = applyReturnsToAnnualWorking(prev, effectiveMonth, gstr1, gstr2b);
-      saveToServerStorage(updated).catch(() => {});
       return updated;
     });
   };
 
   // Autonomous GSTR-1 Portal Download & Ingest into Table 3.1 (in-place background automation)
-  const handleDownloadGstr1Data = async () => {
+  const handleDownloadGstr1Data = async (opts: PortalSyncOpts = {}) => {
     const currentGstin = workingData?.profile?.gstin;
     if (!currentGstin || currentGstin === 'Not Specified' || currentGstin.length < 15) {
       return toast.error('Valid GSTIN Required', {
@@ -1522,7 +1609,8 @@ export default function ReturnsDashboard({
           gstin: currentGstin,
           returnPeriod: targetPeriod,
           financialYear,
-          targetMonth: selectedMonth
+          targetMonth: selectedMonth,
+          keepSessionOpen: !!opts.keepSessionOpen
         })
       });
 
@@ -1548,6 +1636,7 @@ export default function ReturnsDashboard({
           nilRated: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
           exempt: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
           creditNote: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
+          debitNote: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
           advanceReceived: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
           advanceAdjusted: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 },
           rcmOutward: { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 }
@@ -1564,11 +1653,13 @@ export default function ReturnsDashboard({
 
           if (sec.includes('CDNR')) {
             cdnrCount++;
-            breakdowns.creditNote.taxable += tx;
-            breakdowns.creditNote.cgst += cg;
-            breakdowns.creditNote.sgst += sg;
-            breakdowns.creditNote.igst += ig;
-            breakdowns.creditNote.total += tot;
+            // Credit notes reduce sales; debit notes add to them
+            const bucket = isOutwardDebitNote(inv.inv_typ) ? breakdowns.debitNote : breakdowns.creditNote;
+            bucket.taxable += tx;
+            bucket.cgst += cg;
+            bucket.sgst += sg;
+            bucket.igst += ig;
+            bucket.total += tot;
           } else if (sec.includes('B2CS') || sec.includes('B2C')) {
             b2csCount++;
             breakdowns.b2c.taxable += tx;
@@ -1595,11 +1686,11 @@ export default function ReturnsDashboard({
 
         const totalTaxable = b?.total_taxable != null && Number(b.total_taxable) > 0
           ? Number(b.total_taxable)
-          : breakdowns.b2b.taxable + breakdowns.b2c.taxable + breakdowns.zeroRated.taxable - breakdowns.creditNote.taxable;
+          : breakdowns.b2b.taxable + breakdowns.b2c.taxable + breakdowns.zeroRated.taxable - breakdowns.creditNote.taxable + breakdowns.debitNote.taxable;
 
         const totalTax = b?.total_tax != null && Number(b.total_tax) > 0
           ? Number(b.total_tax)
-          : breakdowns.b2b.total + breakdowns.b2c.total + breakdowns.zeroRated.total - breakdowns.creditNote.total;
+          : breakdowns.b2b.total + breakdowns.b2c.total + breakdowns.zeroRated.total - breakdowns.creditNote.total + breakdowns.debitNote.total;
 
         newlyFoundG1 = {
           gstin: currentGstin,
@@ -1623,14 +1714,14 @@ export default function ReturnsDashboard({
         };
       }
 
+      // Header download writes to DB only; tell the cockpit to re-read it so the data shows without a month switch
+      window.dispatchEvent(new CustomEvent('returns-cockpit-refresh', { detail: { gstin: currentGstin, period: targetPeriod } }));
       if (newlyFoundG1) {
-        handleApplyIngestedReturns(newlyFoundG1, null);
+        // Not applied to Table 3.1 here: values are injected only by the explicit Inject action
 
-        // GSTR-1 decoupled from 3B push
-
-        toast.success(`GSTR-1 Portal Download Complete & Ingested!`, {
+        toast.success(`GSTR-1 Portal Download Complete!`, {
           id: toastId,
-          description: `Ingested ${newlyFoundG1.counts.totalDocs} outward documents (₹ ${newlyFoundG1.totalOutwardTaxable.toLocaleString('en-IN')} Sales) into Table 3.1 for ${selectedMonth}.`
+          description: `Downloaded ${newlyFoundG1.counts.totalDocs} outward documents (₹ ${newlyFoundG1.totalOutwardTaxable.toLocaleString('en-IN')} Sales) for ${selectedMonth}. Inject from the GSTR-1 cockpit.`
         });
       } else {
         toast.info('GSTR-1 Automation Dispatched', {
@@ -1649,7 +1740,7 @@ export default function ReturnsDashboard({
   };
 
   // Autonomous GSTR-2B Portal Download & Ingest into Table 4 (in-place background automation)
-  const handleDownloadGstr2bData = async () => {
+  const handleDownloadGstr2bData = async (opts: PortalSyncOpts = {}) => {
     const currentGstin = workingData?.profile?.gstin;
     if (!currentGstin || currentGstin === 'Not Specified' || currentGstin.length < 15) {
       return toast.error('Valid GSTIN Required', {
@@ -1673,7 +1764,8 @@ export default function ReturnsDashboard({
           gstin: currentGstin,
           returnPeriod: targetPeriod,
           financialYear,
-          targetMonth: selectedMonth
+          targetMonth: selectedMonth,
+          reuseSession: !!opts.reuseSession
         })
       });
 
@@ -1802,14 +1894,14 @@ export default function ReturnsDashboard({
         };
       }
 
+      // Header download writes to DB only; tell the cockpit to re-read it so the data shows without a month switch
+      window.dispatchEvent(new CustomEvent('returns-cockpit-refresh', { detail: { gstin: currentGstin, period: targetPeriod } }));
       if (newlyFound2b) {
-        handleApplyIngestedReturns(null, newlyFound2b);
-
-        // GSTR-2B decoupled from 3B push
+        // Not applied to Table 4 here: values are injected only when allocated in the ITC allocation step
 
         toast.success(`GSTR-2B Portal Download Complete & Ingested!`, {
           id: toastId,
-          description: `Ingested ${newlyFound2b.counts.totalInvoices} inward invoices (₹ ${newlyFound2b.netEligibleTotal.toLocaleString('en-IN')} Net ITC) into Table 4 for ${selectedMonth}.`
+          description: `Downloaded ${newlyFound2b.counts.totalInvoices} inward invoices (₹ ${newlyFound2b.netEligibleTotal.toLocaleString('en-IN')} Net ITC) for ${selectedMonth}. Allocate them in the ITC allocation step.`
         });
       } else {
         toast.info('GSTR-2B Automation Dispatched', {
@@ -1874,9 +1966,9 @@ export default function ReturnsDashboard({
 
     try {
       // 1. Download GSTR-1 Outward Supplies
-      await handleDownloadGstr1Data();
+      await handleDownloadGstr1Data({ keepSessionOpen: true });
       // 2. Download GSTR-2B Inward Supplies
-      await handleDownloadGstr2bData();
+      await handleDownloadGstr2bData({ reuseSession: true });
 
       toast.success(`Dual Autopilot Sync Complete!`, {
         id: combinedToastId,
@@ -2000,9 +2092,7 @@ export default function ReturnsDashboard({
         }
       }
 
-      const updated = recalculateAnnualWorking(cloned);
-      saveToServerStorage(updated).catch(() => {});
-      return updated;
+      return recalculateAnnualWorking(cloned);
     });
   };
 
@@ -2064,9 +2154,7 @@ export default function ReturnsDashboard({
         targetMonth.setoff.adjustment = { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
       }
 
-      const updated = recalculateAnnualWorking(cloned);
-      saveToServerStorage(updated).catch(() => {});
-      return updated;
+      return recalculateAnnualWorking(cloned);
     });
   };
 
@@ -2396,7 +2484,27 @@ export default function ReturnsDashboard({
       return;
     }
 
-    const id = toast.loading('Reading GSTR-3B Working Excel...');
+    const ok = await confirm({
+      title: 'Replace all 12 months?',
+      description: `Importing ${file.name} replaces every figure in this working sheet. The current data is saved as a revision first.`,
+      confirmText: 'Replace',
+      variant: 'destructive',
+    });
+    if (!ok) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    const id = toast.loading('Saving snapshot, then reading Excel...');
+    // Golden rule: never replace data without a saved copy of what is being replaced
+    saveClientWorkingData(workingData);
+    const snapshotOk = await saveToServerStorage(workingData, true, `Pre-import snapshot (${file.name})`);
+    if (!snapshotOk) {
+      toast.error('Import cancelled: snapshot not saved', { id, description: 'Current data is unchanged. Check the server and retry.' });
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
     try {
       const parsed = await parseGstr3bWorkingFile(file);
       setWorkingData(parsed);
@@ -2477,7 +2585,7 @@ export default function ReturnsDashboard({
             <div className="flex flex-col text-left min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-base sm:text-lg font-bold tracking-wide uppercase text-slate-900 leading-tight truncate">
-                  {workingData.profile.firmName || 'DYP INFRAPROJECTS PRIVATE LIMITED'}
+                  {workingData.profile.firmName || 'Client not selected'}
                 </h1>
                 <span className="text-[10px] font-mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-bold uppercase tracking-wider shrink-0">
                   {workingData.profile.gstnStatus || 'Active Taxpayer'}
@@ -2662,6 +2770,10 @@ export default function ReturnsDashboard({
           );
         }
 
+        if (!isReturnsStarted) {
+          return <ReturnsStartCycle onStart={() => setIsReturnsStarted(true)} />;
+        }
+
         // Computed statutory summary for Table 3.1 & Computation Sheet
         const b2b = currentMonthData.outward.b2b || { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
         const b2c = currentMonthData.outward.b2c || { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
@@ -2675,6 +2787,7 @@ export default function ReturnsDashboard({
         const incAmend = currentMonthData.outward.saleIncreaseAmendment || { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
         const decAmend = currentMonthData.outward.saleDecreaseAmendment || { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
         const crNote = currentMonthData.outward.creditNote || { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
+        const dbNote = currentMonthData.outward.debitNote || { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
         const advAdj = currentMonthData.outward.advanceAdjusted || { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
         const rcmInward = currentMonthData.outward.rcmInward || { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
         const rcmTransport = currentMonthData.outward.rcmTransport || (rcmInward.taxable || rcmInward.total ? rcmInward : { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 });
@@ -2685,16 +2798,16 @@ export default function ReturnsDashboard({
         // Subtotal Sales before RCM
         const subtotalSalesTaxable = (b2b.taxable || 0) + (b2c.taxable || 0) + (sezWith.taxable || 0) + (sezWithout.taxable || 0) +
           (zeroRated.taxable || 0) + (nilRated.taxable || 0) + (exempt.taxable || 0) + (advRec.taxable || 0) + (rentRec.taxable || 0) +
-          (incAmend.taxable || 0) - (decAmend.taxable || 0) - (crNote.taxable || 0) - (advAdj.taxable || 0);
+          (incAmend.taxable || 0) - (decAmend.taxable || 0) - (crNote.taxable || 0) + (dbNote.taxable || 0) - (advAdj.taxable || 0);
 
         const subtotalSalesCgst = (b2b.cgst || 0) + (b2c.cgst || 0) + (advRec.cgst || 0) + (rentRec.cgst || 0) +
-          (incAmend.cgst || 0) - (decAmend.cgst || 0) - (crNote.cgst || 0) - (advAdj.cgst || 0);
+          (incAmend.cgst || 0) - (decAmend.cgst || 0) - (crNote.cgst || 0) + (dbNote.cgst || 0) - (advAdj.cgst || 0);
 
         const subtotalSalesSgst = (b2b.sgst || 0) + (b2c.sgst || 0) + (advRec.sgst || 0) + (rentRec.sgst || 0) +
-          (incAmend.sgst || 0) - (decAmend.sgst || 0) - (crNote.sgst || 0) - (advAdj.sgst || 0);
+          (incAmend.sgst || 0) - (decAmend.sgst || 0) - (crNote.sgst || 0) + (dbNote.sgst || 0) - (advAdj.sgst || 0);
 
         const subtotalSalesIgst = (b2b.igst || 0) + (b2c.igst || 0) + (sezWith.igst || 0) + (zeroRated.igst || 0) +
-          (advRec.igst || 0) + (rentRec.igst || 0) + (incAmend.igst || 0) - (decAmend.igst || 0) - (crNote.igst || 0) - (advAdj.igst || 0);
+          (advRec.igst || 0) + (rentRec.igst || 0) + (incAmend.igst || 0) - (decAmend.igst || 0) - (crNote.igst || 0) + (dbNote.igst || 0) - (advAdj.igst || 0);
 
         const subtotalSalesTotal = subtotalSalesCgst + subtotalSalesSgst + subtotalSalesIgst;
 
@@ -2716,13 +2829,14 @@ export default function ReturnsDashboard({
         const itcRevOther = currentMonthData.inward.itcReversedOther || { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
         const itcAvail = currentMonthData.inward.totalItcAvailable || { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
 
-        // (A - B) Net Payable before Rule 88A Cross Set-off
-        const payableCgstRaw = grossCgst - itcAvail.cgst;
-        const payableSgstRaw = grossSgst - itcAvail.sgst;
-        const payableIgstRaw = grossIgst - itcAvail.igst;
-        const payableCgst = Math.max(0, payableCgstRaw);
-        const payableSgst = Math.max(0, payableSgstRaw);
-        const payableIgst = payableIgstRaw; // negative if surplus credit
+        // Rule 88A basis: the engine's own figures (sales-only liability; RCM is paid in cash, its own row)
+        const env = ruleEightAEnvelope(currentMonthData);
+
+        // (A - B) Net Payable before Rule 88A Cross Set-off, straight from the engine
+        const rawPayable = currentMonthData.setoff.rawPayable || { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
+        const payableCgst = Math.max(0, rawPayable.cgst);
+        const payableSgst = Math.max(0, rawPayable.sgst);
+        const payableIgst = rawPayable.igst; // negative if surplus credit
         const payableTotal = payableCgst + payableSgst + Math.max(0, payableIgst);
 
         // Rule 88A Adjustment
@@ -2748,25 +2862,24 @@ export default function ReturnsDashboard({
           ? currentMonthData.settlement.interest
           : { cgst: 0, sgst: 0, igst: 0, total: Number(currentMonthData.settlement?.interest) || 0 };
         const interestVal = interestObj?.total || 0;
-        const finalNetCashDeposit = (finalPayable.total || 0) + rcmPayableVal + lateFeesVal + interestVal;
+        // Net cash payable: the engine's balancePayable (also used by Excel, PDF, JSON and email).
+        // It already subtracts PMT-06 cash paid, so the screen and exports cannot disagree.
+        const bp = currentMonthData.settlement.balancePayable || { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 };
+        const finalNetCashDeposit = bp.total || 0;
+        const netCgstDeposit = bp.cgst || 0;
+        const netSgstDeposit = bp.sgst || 0;
+        const netIgstDeposit = bp.igst || 0;
 
-        // Individual Net Cash Deposits for Bottom Total Row
-        const netCgstDeposit = (finalPayable.cgst || 0) + (rcmInward.cgst || 0) + (lateFeesObj?.cgst || 0) + (interestObj?.cgst || 0);
-        const netSgstDeposit = (finalPayable.sgst || 0) + (rcmInward.sgst || 0) + (lateFeesObj?.sgst || 0) + (interestObj?.sgst || 0);
-        const netIgstDeposit = (finalPayable.igst || 0) + (rcmInward.igst || 0) + (interestObj?.igst || 0);
-
-        // Rule 88A Waterfall Telemetry
+        // Rule 88A Waterfall Telemetry (engine basis)
         const igstCreditAvail = itcAvail.igst;
-        const igstLiab = grossIgst;
-        const igstAppliedToIgst = Math.min(igstCreditAvail, igstLiab);
+        const igstLiab = env.igstLiab;
+        const igstAppliedToIgst = env.igstApplied;
         const residualIgst = Math.max(0, igstCreditAvail - igstLiab);
         const igstCreditUtilizedPercent = igstCreditAvail > 0 ? Math.min(100, Math.round(((igstCreditAvail - (balanceCf.igst || 0)) / igstCreditAvail) * 100)) : 0;
         const cgstCreditAvail = itcAvail.cgst;
-        const cgstLiab = grossCgst;
-        const cgstAppliedToCgst = Math.min(cgstCreditAvail, cgstLiab);
+        const cgstAppliedToCgst = env.cgstOwnApplied;
         const sgstCreditAvail = itcAvail.sgst;
-        const sgstLiab = grossSgst;
-        const sgstAppliedToSgst = Math.min(sgstCreditAvail, sgstLiab);
+        const sgstAppliedToSgst = env.sgstOwnApplied;
 
         // Cell helper
         const renderCell = (val: number, isCurrency = true, isMuted = false, isBold = false, colorClass = '') => {
@@ -2783,98 +2896,36 @@ export default function ReturnsDashboard({
         return (
           <div className="space-y-5 animate-fade-in-up">
             {/* Banner: Document Working Sheet Header from Reference Image */}
-            <div className="bg-white/90 backdrop-blur-xl p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-[0_2px_12px_rgba(0,0,0,0.03)] hover:shadow-[0_4px_20px_rgba(0,0,0,0.05)] transition-all duration-200 flex flex-col min-[1650px]:flex-row min-[1650px]:items-center justify-between gap-3.5">
+            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 flex-wrap min-w-0">
-                <span className="material-symbols-outlined text-indigo-600 text-[22px] shrink-0">assignment</span>
-                <h2 className="font-headline-md text-base sm:text-lg md:text-xl text-slate-900 font-bold uppercase tracking-tight leading-snug">
-                  GSTR-3B WORKING FOR THE MONTH OF {selectedMonth.toUpperCase()} {currentMonthData.year}
+                <span aria-hidden="true" className="material-symbols-outlined text-indigo-600 text-[22px] shrink-0">assignment</span>
+                <h2 className="text-base sm:text-lg md:text-xl text-slate-900 font-semibold leading-snug">
+                  GSTR-3B working · {selectedMonth} {currentMonthData.year}
                 </h2>
                 {isSheetLocked && (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-rose-100 text-rose-800 border border-rose-300 shadow-2xs shrink-0">
-                    <Lock className="w-3.5 h-3.5 text-rose-600" />
-                    <span>LOCKED (READ-ONLY) • {selectedMonth.toUpperCase()}</span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-800 border border-rose-200 shrink-0">
+                    <Lock aria-hidden="true" className="w-3.5 h-3.5 text-rose-600" />
+                    <span>Locked (read-only) · {selectedMonth}</span>
                   </span>
                 )}
               </div>
-
-              {/* Financial Year & Month Selectors, Upload .xlsx, Save Working & Complete Lock Actions */}
-              <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap pt-3 border-t border-slate-100 min-[1650px]:pt-0 min-[1650px]:border-t-0 min-[1650px]:justify-end min-[1650px]:shrink-0">
-                {/* Financial Year Selector */}
-                <div className="flex items-center gap-1.5">
-                  <label htmlFor="gstr3b-fy-banner-select" className="text-xs font-semibold text-slate-600 flex items-center gap-1">
-                    <span className="material-symbols-outlined text-slate-500 text-[18px]">calendar_today</span>
-                    <span>FY:</span>
-                  </label>
-                  <div className="relative">
-                    <select
-                      id="gstr3b-fy-banner-select"
-                      value={normalizeFy(workingData.profile.financialYear || '2026-27')}
-                      onChange={(e) => handleFinancialYearChange(e.target.value)}
-                      className="appearance-none bg-slate-50 hover:bg-white focus:bg-white text-slate-900 font-semibold font-mono text-xs border border-slate-300 hover:border-indigo-400 focus:border-indigo-600 rounded-xl pl-3 pr-8 py-1.5 shadow-xs transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                      title="Select Financial Year"
-                    >
-                      <option value="2026-27">FY 2026-27</option>
-                      <option value="2025-26">FY 2025-26</option>
-                      <option value="2024-25">FY 2024-25</option>
-                      <option value="2023-24">FY 2023-24</option>
-                      <option value="2022-23">FY 2022-23</option>
-                      <option value="2021-22">FY 2021-22</option>
-                      <option value="2020-21">FY 2020-21</option>
-                      <option value="2019-20">FY 2019-20</option>
-                      <option value="2018-19">FY 2018-19</option>
-                      <option value="2017-18">FY 2017-18</option>
-                    </select>
-                    <span className="material-symbols-outlined pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 text-[16px]">
-                      unfold_more
-                    </span>
-                  </div>
-                </div>
-
-                {/* Month Selector */}
-                <div className="flex items-center gap-1.5">
-                  <label htmlFor="gstr3b-month-select" className="text-xs font-semibold text-slate-600 flex items-center gap-1">
-                    <span className="material-symbols-outlined text-slate-500 text-[18px]">calendar_month</span>
-                    <span>Month:</span>
-                  </label>
-                  <div className="relative">
-                    <select
-                      id="gstr3b-month-select"
-                      value={selectedMonth}
-                      onChange={(e) => setSelectedMonth(e.target.value as GSTR3BMonthKey)}
-                      className="appearance-none bg-slate-50 hover:bg-white focus:bg-white text-slate-900 font-semibold text-xs border border-slate-300 hover:border-indigo-400 focus:border-indigo-600 rounded-xl pl-3 pr-8 py-1.5 shadow-xs transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                    >
-                      {GSTR3B_MONTHS.map(m => {
-                        const mData = workingData.months[m];
-                        const isMLocked = Boolean(lockedMonths[m]);
-                        const hasCash = (mData?.settlement?.balancePayable?.total || 0) > 0;
-                        const yr = mData?.year || currentMonthData.year;
-                        return (
-                          <option key={m} value={m}>
-                            {m} {yr}{isMLocked ? ' 🔒 (Locked)' : ''}{hasCash ? ' • (Cash Tax Due)' : ''}
-                          </option>
-                        );
-                      })}
-                    </select>
-                    <span className="material-symbols-outlined pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 text-[16px]">
-                      unfold_more
-                    </span>
-                  </div>
-                </div>
-
+                {activeReturnStep === 'setup' && (
+                  <div className="flex items-center gap-2 flex-wrap">
                 {/* ─── 1-CLICK AUTOPILOT ACTION GROUP (GSTR-1 + 2B) ─── */}
-                <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900/90 p-1 rounded-xl border border-slate-300 dark:border-slate-800 shadow-2xs">
+                <div role="group" aria-label="Autopilot" className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
                   {/* Sync Both Autopilot */}
                   <button
                     type="button"
                     onClick={handleDownloadBothData}
                     disabled={isBothDownloading || isGstr1Downloading || isGstr2bDownloading || isSheetLocked || !workingData?.profile?.gstin || workingData?.profile?.gstin === 'Not Specified'}
-                    className="px-3 py-1.5 bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:to-blue-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all hover:scale-[1.02] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+                    className="h-8 px-3 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
                     title={isSheetLocked ? 'Unlock month to run Autopilot' : 'Sequential Autopilot: Download both GSTR-1 and GSTR-2B in 1 click'}
                   >
                     {isBothDownloading ? (
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-300" />
+                      <RefreshCw aria-hidden="true" className="w-3.5 h-3.5 motion-safe:animate-spin text-amber-300" />
                     ) : (
-                      <Sparkles className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
+                      <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
                     )}
                     <span>{isBothDownloading ? 'Syncing Both...' : 'Sync Both Autopilot'}</span>
                   </button>
@@ -2882,15 +2933,15 @@ export default function ReturnsDashboard({
                   {/* GSTR-1 Autopilot */}
                   <button
                     type="button"
-                    onClick={handleDownloadGstr1Data}
+                    onClick={() => handleDownloadGstr1Data()}
                     disabled={isBothDownloading || isGstr1Downloading || isSheetLocked || !workingData?.profile?.gstin || workingData?.profile?.gstin === 'Not Specified'}
-                    className="px-2.5 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-400/40 dark:border-amber-500/30 text-xs font-bold rounded-lg flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="h-8 px-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-semibold rounded-lg flex items-center gap-1 transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
                     title={isSheetLocked ? 'Unlock month to run GSTR-1 Autopilot' : 'Download GSTR-1 Outward Supplies into Table 3.1'}
                   >
                     {isGstr1Downloading ? (
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-500" />
+                      <RefreshCw aria-hidden="true" className="w-3.5 h-3.5 motion-safe:animate-spin text-amber-600" />
                     ) : (
-                      <Zap className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                      <Zap aria-hidden="true" className="w-3.5 h-3.5 text-amber-600 fill-amber-600" />
                     )}
                     <span>{isGstr1Downloading ? 'GSTR-1...' : 'GSTR-1 Autopilot'}</span>
                   </button>
@@ -2898,15 +2949,15 @@ export default function ReturnsDashboard({
                   {/* GSTR-2B Autopilot */}
                   <button
                     type="button"
-                    onClick={handleDownloadGstr2bData}
+                    onClick={() => handleDownloadGstr2bData()}
                     disabled={isBothDownloading || isGstr2bDownloading || isSheetLocked || !workingData?.profile?.gstin || workingData?.profile?.gstin === 'Not Specified'}
-                    className="px-2.5 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-300 border border-emerald-400/40 dark:border-emerald-500/30 text-xs font-bold rounded-lg flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="h-8 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-semibold rounded-lg flex items-center gap-1 transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
                     title={isSheetLocked ? 'Unlock month to run GSTR-2B Autopilot' : 'Download GSTR-2B Inward ITC into Table 4'}
                   >
                     {isGstr2bDownloading ? (
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-500" />
+                      <RefreshCw aria-hidden="true" className="w-3.5 h-3.5 motion-safe:animate-spin text-emerald-600" />
                     ) : (
-                      <Zap className="w-3.5 h-3.5 text-emerald-500 fill-emerald-500" />
+                      <Zap aria-hidden="true" className="w-3.5 h-3.5 text-emerald-600 fill-emerald-600" />
                     )}
                     <span>{isGstr2bDownloading ? 'GSTR-2B...' : 'GSTR-2B Autopilot'}</span>
                   </button>
@@ -2916,10 +2967,10 @@ export default function ReturnsDashboard({
                     <button
                       type="button"
                       onClick={handleCancelAllAutopilot}
-                      className="px-2 py-1.5 bg-rose-600/20 hover:bg-rose-600/40 text-rose-700 dark:text-rose-200 border border-rose-500/50 rounded-lg text-xs font-bold flex items-center gap-1 transition-all cursor-pointer animate-pulse"
+                      className="h-8 px-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 rounded-lg text-xs font-semibold flex items-center gap-1 transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer motion-safe:animate-pulse focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2"
                       title="Abort running GST portal browser automation sessions"
                     >
-                      <XCircle className="w-3.5 h-3.5 text-rose-500" />
+                      <XCircle aria-hidden="true" className="w-3.5 h-3.5 text-rose-600" />
                       <span>Cancel</span>
                     </button>
                   )}
@@ -2939,15 +2990,76 @@ export default function ReturnsDashboard({
                     fileInputRef.current?.click();
                   }}
                   disabled={isProcessing || isSheetLocked}
-                  className={`px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl flex items-center gap-1.5 border border-slate-200 transition-all cursor-pointer shadow-2xs ${
+                  className={`h-8 px-3 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg flex items-center gap-1.5 border border-slate-300 transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${
                     isSheetLocked ? 'opacity-40 cursor-not-allowed' : ''
                   }`}
                   title={isSheetLocked ? `${selectedMonth} sheet is locked against uploads` : 'Upload external CA Excel working file'}
                 >
-                  <UploadCloud className="w-3.5 h-3.5 text-blue-500" />
+                  <UploadCloud aria-hidden="true" className="w-3.5 h-3.5 text-blue-600" />
                   <span>Upload .xlsx</span>
                 </button>
 
+                  </div>
+                )}
+              </div>
+
+              {(activeReturnStep === 'setup' || activeReturnStep === 'save') && (
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+                  {activeReturnStep === 'setup' && (
+            <div className="flex items-center gap-3 min-w-0 flex-wrap">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 shrink-0">
+                <Calendar aria-hidden="true" className="w-3.5 h-3.5 text-indigo-600" />
+                <span>Month filing tabs</span>
+              </div>
+              <div className="flex items-center gap-1 overflow-x-auto scrollbar-none py-0.5">
+                {GSTR3B_MONTHS.map(m => {
+                  const isSelected = selectedMonth === m;
+                  const isMLocked = Boolean(lockedMonths[m]);
+                  const mData = workingData.months[m];
+                  const hasCash = (mData?.settlement?.balancePayable?.total || 0) > 0;
+                  const hasData = (mData?.outward?.totalSaleWorking?.taxable || 0) > 0 || (mData?.inward?.totalItcAvailable?.total || 0) > 0;
+                  const tabPhase = gstr1TabPhase(m);
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => setSelectedMonth(m)}
+                      className={`h-7 px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors duration-150 flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                        isSelected && tabPhase === 'pending'
+                          ? 'bg-amber-500 text-white font-semibold shadow-sm shadow-amber-500/30'
+                          : isSelected && tabPhase === 'ready'
+                          ? 'bg-emerald-600 text-white font-semibold shadow-sm shadow-emerald-600/30'
+                          : isSelected
+                          ? isMLocked
+                            ? 'bg-rose-600 text-white font-semibold'
+                            : 'bg-indigo-600 text-white font-semibold'
+                          : tabPhase === 'pending'
+                          ? 'bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200'
+                          : tabPhase === 'ready'
+                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 hover:bg-emerald-200'
+                          : isMLocked
+                          ? 'text-rose-700 hover:bg-rose-100 bg-rose-50 border border-rose-200'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 bg-white border border-slate-200'
+                      }`}
+                      title={isMLocked ? `${m} is locked (read-only)` : `${m} is unlocked`}
+                    >
+                      {isMLocked ? <Lock aria-hidden="true" className="w-3 h-3 shrink-0" /> : null}
+                      <span>{m.slice(0, 3)} '{String(mData?.year || currentMonthData.year).slice(-2)}</span>
+                      {hasCash ? (
+                        <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-amber-300' : 'bg-rose-500'}`} title="Cash tax payable due" />
+                      ) : hasData ? (
+                        <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-emerald-300' : 'bg-emerald-500'}`} title="Data populated" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+              <span ref={setGstr1PillSlot} className="flex items-center" />
+            </div>
+                  )}
+                  {activeReturnStep === 'save' && (
+                    <div className="flex items-center gap-2 flex-wrap ml-auto">
                 {/* Save Working Data Button */}
                 <button
                   type="button"
@@ -2961,18 +3073,18 @@ export default function ReturnsDashboard({
                     handleManualSave();
                   }}
                   disabled={isSyncingToServer || isSheetLocked}
-                  className={`px-3.5 py-1.5 bg-white hover:bg-slate-50 text-slate-900 text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs transition-all hover:scale-[1.02] ring-1 ring-slate-300 border border-slate-300 cursor-pointer ${
+                  className={`h-8 px-3 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${
                     isSheetLocked ? 'opacity-40 cursor-not-allowed' : 'disabled:opacity-50'
                   }`}
                   title={isSheetLocked ? `${selectedMonth} is locked against saving` : 'Save complete 3B Working Sheet to Server & Local Storage (Ctrl+S)'}
                 >
                   {isSyncingToServer ? (
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-400" />
+                    <RefreshCw aria-hidden="true" className="w-3.5 h-3.5 motion-safe:animate-spin text-slate-300" />
                   ) : (
-                    <Save className="w-3.5 h-3.5 text-emerald-400" />
+                    <Save aria-hidden="true" className="w-3.5 h-3.5 text-emerald-400" />
                   )}
-                  <span>{isSyncingToServer ? 'Saving...' : 'Save Working'}</span>
-                  <kbd className="hidden sm:inline text-[9px] px-1 py-0.2 rounded bg-slate-100 font-mono text-slate-500 border border-slate-300">
+                  <span>{isSyncingToServer ? 'Saving…' : 'Save working'}</span>
+                  <kbd aria-hidden="true" className="hidden sm:inline text-[10px] px-1 rounded bg-slate-700 font-mono text-slate-200 border border-slate-600">
                     Ctrl+S
                   </kbd>
                 </button>
@@ -2981,10 +3093,10 @@ export default function ReturnsDashboard({
                 <button
                   type="button"
                   onClick={handleOpenRevisionsDrawer}
-                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-2xs border border-slate-200 transition-all hover:scale-[1.02] cursor-pointer"
+                  className="h-8 px-3 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg flex items-center gap-1.5 border border-slate-300 transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
                   title="View previous version snapshots and rollback to earlier working sheet state"
                 >
-                  <History className="w-3.5 h-3.5 text-indigo-600" />
+                  <History aria-hidden="true" className="w-3.5 h-3.5 text-indigo-600" />
                   <span>Revisions</span>
                 </button>
 
@@ -2992,99 +3104,67 @@ export default function ReturnsDashboard({
                 <button
                   type="button"
                   onClick={handleToggleSheetLock}
-                  className={`px-3.5 py-1.5 text-xs font-bold rounded-xl flex items-center gap-2 shadow-xs transition-all cursor-pointer ${
+                  className={`h-8 px-3 text-xs font-semibold rounded-lg flex items-center gap-2 transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
                     isSheetLocked
-                      ? 'bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 text-white shadow-rose-900/30 ring-2 ring-rose-400/50 animate-pulse'
-                      : 'bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white shadow-amber-900/20'
+                      ? 'bg-rose-600 hover:bg-rose-500 text-white ring-2 ring-rose-300 focus-visible:ring-rose-500'
+                      : 'bg-amber-500 hover:bg-amber-600 text-slate-900 focus-visible:ring-amber-500'
                   }`}
                   title={isSheetLocked ? `${selectedMonth} is locked. Click to enter password and unlock.` : `Click to lock ${selectedMonth} Working Sheet & Cockpits`}
                 >
                   {isSheetLocked ? (
                     <>
-                      <Lock className="w-4 h-4 text-slate-900" />
-                      <span>Locked (Unlock {selectedMonth.slice(0, 3)})</span>
+                      <Lock aria-hidden="true" className="w-4 h-4" />
+                      <span>Locked (unlock {selectedMonth.slice(0, 3)})</span>
                     </>
                   ) : (
                     <>
-                      <Unlock className="w-4 h-4 text-slate-900" />
-                      <span>Lock {selectedMonth.slice(0, 3)} Sheet</span>
+                      <Unlock aria-hidden="true" className="w-4 h-4" />
+                      <span>Lock {selectedMonth.slice(0, 3)} sheet</span>
                     </>
                   )}
                 </button>
-              </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
-            {/* 12-Month Navigation Tabs Bar */}
-            <div className="bg-white/95 backdrop-blur-md px-3.5 py-2 rounded-2xl border border-slate-200 shadow-2xs flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 shrink-0">
-                <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Month Filing Tabs:</span>
-              </div>
-              <div className="flex items-center gap-1 overflow-x-auto scrollbar-none py-0.5">
-                {GSTR3B_MONTHS.map(m => {
-                  const isSelected = selectedMonth === m;
-                  const isMLocked = Boolean(lockedMonths[m]);
-                  const mData = workingData.months[m];
-                  const hasCash = (mData?.settlement?.balancePayable?.total || 0) > 0;
-                  const hasData = (mData?.outward?.totalSaleWorking?.taxable || 0) > 0 || (mData?.inward?.totalItcAvailable?.total || 0) > 0;
-                  return (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setSelectedMonth(m)}
-                      className={`px-3 py-1 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer ${
-                        isSelected
-                          ? isMLocked
-                            ? 'bg-rose-700 text-white shadow-xs font-bold scale-102 ring-2 ring-rose-400'
-                            : 'bg-indigo-600 text-white shadow-xs font-bold scale-102'
-                          : isMLocked
-                          ? 'text-rose-700 hover:text-rose-900 hover:bg-rose-50 bg-rose-50/70 border border-rose-200'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 bg-slate-50 border border-slate-200/60'
-                      }`}
-                      title={isMLocked ? `${m} is locked (Read-Only)` : `${m} is unlocked`}
-                    >
-                      {isMLocked ? <Lock className="w-3 h-3 text-rose-300 shrink-0" /> : null}
-                      <span>{m.slice(0, 3)} '{String(mData?.year || currentMonthData.year).slice(-2)}</span>
-                      {hasCash ? (
-                        <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-amber-300' : 'bg-rose-500'}`} title="Cash tax payable due" />
-                      ) : hasData ? (
-                        <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-emerald-300' : 'bg-emerald-500'}`} title="Data populated" />
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <ReturnsStepperBar steps={buildReturnSteps(activeReturnStep)} onSelect={setActiveReturnStep} />
 
             {/* ─── SPLIT EXPANDABLE / COLLAPSIBLE AUTO-INGESTION DECKS (GSTR-1 OUTWARD & GSTR-2B INWARD) ─── */}
+            {activeReturnStep === 'setup' && (
             <div className="frosted-glass rounded-2xl border border-slate-300 shadow-[0_2px_12px_rgba(0,0,0,0.03)] overflow-hidden transition-all duration-300">
-              <div
+              <button
+                type="button"
+                aria-expanded={!isAutoIngestDeckCollapsed}
                 onClick={() => setIsAutoIngestDeckCollapsed(prev => !prev)}
-                className="bg-slate-50 hover:bg-slate-100 text-slate-900 px-5 py-2.5 flex items-center justify-between cursor-pointer select-none transition-colors border-b border-slate-200"
+                className="w-full text-left bg-slate-50 hover:bg-slate-100 text-slate-900 px-5 py-2.5 flex items-center justify-between cursor-pointer select-none transition-colors duration-150 border-b border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"
               >
-                <div className="flex items-center gap-2.5">
-                  <span className="material-symbols-outlined text-indigo-400 text-[18px]">sync_alt</span>
+                <span className="flex items-center gap-2.5">
+                  <span aria-hidden="true" className="material-symbols-outlined text-indigo-500 text-[18px]">sync_alt</span>
                   <span className="font-bold text-xs tracking-wide uppercase">
                     Return Autopilot & Ingestion Cockpits (GSTR-1 Outward & GSTR-2B Inward)
                   </span>
-                  <span className="text-[10px] bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded font-mono font-bold">
-                    Split View
+                  <span className="text-[10px] bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded font-mono font-semibold">
+                    Split view
                   </span>
-                </div>
-                <div className="flex items-center gap-2">
+                </span>
+                <span className="flex items-center gap-2">
                   <span className="text-[11px] text-slate-500 font-medium">
-                    {isAutoIngestDeckCollapsed ? 'Click to Expand Cockpits' : 'Click to Collapse Cockpits'}
+                    {isAutoIngestDeckCollapsed ? 'Expand cockpits' : 'Collapse cockpits'}
                   </span>
-                  <span className="material-symbols-outlined text-[18px] text-slate-500 transition-transform duration-300">
+                  <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-slate-500">
                     {isAutoIngestDeckCollapsed ? 'expand_more' : 'expand_less'}
                   </span>
-                </div>
-              </div>
+                </span>
+              </button>
 
               {!isAutoIngestDeckCollapsed && (
                 <div className="p-2 sm:p-3.5 bg-slate-50/60 w-full min-w-0">
                   <ReturnsAutoIngestDeck
                     compactMode={true}
+                    gstr1PillSlot={gstr1PillSlot}
+                    onGstr1PhaseChange={handleGstr1PhaseChange}
                     selectedMonth={selectedMonth}
                     financialYear={workingData.profile.financialYear || '2026-27'}
                     onFinancialYearChange={handleFinancialYearChange}
@@ -3115,7 +3195,6 @@ export default function ReturnsDashboard({
                           cur.inward = empty.inward;
                           const recalculated = recalculateAnnualWorking(cloned);
                           saveClientWorkingData(recalculated);
-                          saveToServerStorage(recalculated).catch(() => {});
                           return recalculated;
                         });
                         toast.success(`Cleared figures for ${selectedMonth}`);
@@ -3131,7 +3210,6 @@ export default function ReturnsDashboard({
                         cloned.months[selectedMonth].outward = createEmptyMonthData(selectedMonth, cloned.profile.financialYear).outward;
                         const recalculated = recalculateAnnualWorking(cloned);
                         saveClientWorkingData(recalculated);
-                        saveToServerStorage(recalculated).catch(() => {});
                         return recalculated;
                       });
                     }}
@@ -3145,7 +3223,6 @@ export default function ReturnsDashboard({
                         cloned.months[selectedMonth].inward = createEmptyMonthData(selectedMonth, cloned.profile.financialYear).inward;
                         const recalculated = recalculateAnnualWorking(cloned);
                         saveClientWorkingData(recalculated);
-                        saveToServerStorage(recalculated).catch(() => {});
                         return recalculated;
                       });
                     }}
@@ -3158,6 +3235,29 @@ export default function ReturnsDashboard({
               )}
             </div>
 
+            )}
+
+            {activeReturnStep === 'allocate' && (
+              <div className="frosted-glass rounded-2xl border border-slate-300 p-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900">GSTR-2B bills allocation</p>
+                  <p className="text-xs text-slate-500">Classify inward bills into eligible, ineligible and reversals. Table 4 updates only after you apply.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsViewing2bAllocations(true)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 hover:border-indigo-300 px-3 py-1.5 rounded-lg shadow-2xs transition-colors duration-150 active:scale-[0.97] cursor-pointer"
+                  title="Classify GSTR-2B inward bills into Eligible 4(A)(5), Ineligible 17(5) and Temporary Reversals 4(B)(2)"
+                >
+                  <Layers className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>View & Allocate 2B Bills</span>
+                  <ArrowUpRight className="w-3.5 h-3.5 text-indigo-500" />
+                </button>
+              </div>
+            )}
+
+            {activeReturnStep === 'review' && (
+            <>
             {/* MAIN GSTR-3B WORKING SHEET TABLE - EXACT MATCH WITH REFERENCE IMAGE */}
             <div className="frosted-glass rounded-2xl border border-slate-300 shadow-[0_4px_24px_rgba(0,0,0,0.04)] overflow-hidden transition-all duration-300">
               {/* Computation Heading Bar */}
@@ -3165,7 +3265,7 @@ export default function ReturnsDashboard({
                 <div className="flex items-center gap-2">
                   <span className="material-symbols-outlined text-amber-300 text-[20px]">table_view</span>
                   <span className="font-bold text-sm tracking-wide uppercase">
-                    {workingData.profile.firmName || 'DYP INFRAPROJECTS PRIVATE LIMITED'} — GSTR-3B COMPUTATION SHEET
+                    {workingData.profile.firmName || 'Client not selected'} — GSTR-3B COMPUTATION SHEET
                   </span>
                 </div>
                 <div className="flex items-center gap-2.5">
@@ -3222,7 +3322,6 @@ export default function ReturnsDashboard({
                           cloned.months[selectedMonth] = createEmptyMonthData(selectedMonth, cloned.profile.financialYear);
                           const recalculated = recalculateAnnualWorking(cloned);
                           saveClientWorkingData(recalculated);
-                          saveToServerStorage(recalculated).catch(() => {});
                           return recalculated;
                         });
                         toast.success(`Cleared all figures for ${selectedMonth}`);
@@ -3304,7 +3403,7 @@ export default function ReturnsDashboard({
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={handleDownloadGstr1Data}
+                              onClick={() => handleDownloadGstr1Data()}
                               disabled={isGstr1Downloading || isBothDownloading || isSheetLocked || !workingData?.profile?.gstin || workingData?.profile?.gstin === 'Not Specified'}
                               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-sans font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-700/60 transition-all cursor-pointer disabled:opacity-50"
                               title="Run GSTR-1 Portal Autopilot to download and inject outward supplies into Table 3.1"
@@ -4150,7 +4249,7 @@ export default function ReturnsDashboard({
                           <span>ITC as per GSTR 2B</span>
                           <button
                             type="button"
-                            onClick={handleDownloadGstr2bData}
+                            onClick={() => handleDownloadGstr2bData()}
                             disabled={isGstr2bDownloading || isBothDownloading || isSheetLocked || !workingData?.profile?.gstin || workingData?.profile?.gstin === 'Not Specified'}
                             className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 hover:border-emerald-400 px-2 py-0.5 rounded shadow-2xs transition-all cursor-pointer disabled:opacity-50"
                             title="Run GSTR-2B Portal Autopilot to download and inject inward supplies into Table 4"
@@ -4162,18 +4261,8 @@ export default function ReturnsDashboard({
                             )}
                             <span>{isGstr2bDownloading ? 'Syncing...' : 'GSTR-2B Autopilot'}</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setIsViewing2bAllocations(true)}
-                            className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 hover:border-indigo-300 px-2 py-0.5 rounded shadow-2xs transition-all cursor-pointer"
-                            title="Drill down into GSTR-2B inward bills to classify Eligible 4(A)(5), Ineligible 17(5), and Temporary Reversals 4(B)(2)"
-                          >
-                            <Layers className="w-3 h-3 text-indigo-600" />
-                            <span>View & Allocate 2B Bills</span>
-                            <ArrowUpRight className="w-3 h-3 text-indigo-500" />
-                          </button>
                         </div>
-                        <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded font-sans uppercase font-bold">2B Matched</span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-sans uppercase font-bold border ${itc2b.total > 0 ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-slate-600 bg-slate-100 border-slate-200'}`}>{itc2b.total > 0 ? 'From GSTR-2B' : 'Not loaded'}</span>
                       </td>
                       <td className="py-2.5 px-4 text-right tabular-nums text-slate-900 border-r border-slate-200 font-medium">
                         {isEditMode ? (
@@ -4612,7 +4701,6 @@ export default function ReturnsDashboard({
                                   const cloned = JSON.parse(JSON.stringify(prev)) as GSTR3BAnnualWorking;
                                   cloned.months[selectedMonth].inward.isManualTotalItc = false;
                                   const updated = recalculateAnnualWorking(cloned);
-                                  saveToServerStorage(updated).catch(() => {});
                                   return updated;
                                 });
                                 toast.info('Reset Total ITC to automatic inward calculation');
@@ -4719,7 +4807,6 @@ export default function ReturnsDashboard({
                                   const cloned = JSON.parse(JSON.stringify(prev)) as GSTR3BAnnualWorking;
                                   cloned.months[selectedMonth].setoff.isManualAdjustment = false;
                                   const updated = recalculateAnnualWorking(cloned);
-                                  saveToServerStorage(updated).catch(() => {});
                                   return updated;
                                 });
                                 toast.info('Reset to automatic Rule 88A set-off calculation');
@@ -4816,6 +4903,51 @@ export default function ReturnsDashboard({
                       </td>
                       <td className="py-2.5 px-4 text-right tabular-nums text-slate-900 font-medium">
                         {renderCell(tdsTcs.total, true, false, true)}
+                      </td>
+                    </tr>
+
+                    {/* (-) GST Paid Through Cash (PMT-06 challan already paid) */}
+                    <tr className="hover:bg-slate-50/80 transition-colors bg-white">
+                      <td className="py-2.5 px-4 font-sans text-xs text-slate-800 border-r border-slate-200 flex items-center justify-between">
+                        <span>(-) GST Paid Through Cash (PMT-06)</span>
+                        <span className="text-[10px] text-indigo-600 bg-indigo-50 border border-indigo-200 px-1.5 py-0.2 rounded font-sans uppercase font-semibold">Challan Offset</span>
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums border-r border-slate-200">-</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-slate-900 border-r border-slate-200 font-medium">
+                        {isEditMode ? (
+                          <input
+                            type="number"
+                            aria-label="GST paid through cash, CGST"
+                            value={currentMonthData.settlement.gstPaidThroughCash?.cgst || ''}
+                            onChange={e => updateCurrentMonthField('settlement', 'gstPaidThroughCash', 'cgst', parseFloat(e.target.value) || 0)}
+                            className="w-20 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-right font-mono text-slate-900 outline-none"
+                          />
+                        ) : renderCell(currentMonthData.settlement.gstPaidThroughCash?.cgst || 0)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-slate-900 border-r border-slate-200 font-medium">
+                        {isEditMode ? (
+                          <input
+                            type="number"
+                            aria-label="GST paid through cash, SGST"
+                            value={currentMonthData.settlement.gstPaidThroughCash?.sgst || ''}
+                            onChange={e => updateCurrentMonthField('settlement', 'gstPaidThroughCash', 'sgst', parseFloat(e.target.value) || 0)}
+                            className="w-20 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-right font-mono text-slate-900 outline-none"
+                          />
+                        ) : renderCell(currentMonthData.settlement.gstPaidThroughCash?.sgst || 0)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-slate-900 border-r border-slate-200 font-medium">
+                        {isEditMode ? (
+                          <input
+                            type="number"
+                            aria-label="GST paid through cash, IGST"
+                            value={currentMonthData.settlement.gstPaidThroughCash?.igst || ''}
+                            onChange={e => updateCurrentMonthField('settlement', 'gstPaidThroughCash', 'igst', parseFloat(e.target.value) || 0)}
+                            className="w-20 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-right font-mono text-slate-900 outline-none"
+                          />
+                        ) : renderCell(currentMonthData.settlement.gstPaidThroughCash?.igst || 0)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-slate-900 font-medium">
+                        {renderCell(currentMonthData.settlement.gstPaidThroughCash?.total || 0, true, false, true)}
                       </td>
                     </tr>
 
@@ -4938,7 +5070,6 @@ export default function ReturnsDashboard({
                                 const half = Math.round((val / 2) * 100) / 100;
                                 cloned.months[selectedMonth].settlement.lateFees = { cgst: half, sgst: half, total: val };
                                 const recalculated = recalculateAnnualWorking(cloned);
-                                saveToServerStorage(recalculated).catch(() => {});
                                 return recalculated;
                               });
                             }}
@@ -5003,7 +5134,6 @@ export default function ReturnsDashboard({
                                   total: val
                                 };
                                 const recalculated = recalculateAnnualWorking(cloned);
-                                saveToServerStorage(recalculated).catch(() => {});
                                 return recalculated;
                               });
                             }}
@@ -5116,7 +5246,7 @@ export default function ReturnsDashboard({
                       }`}
                       title={isSheetLocked ? 'Locked' : 'Auto Rule 88A'}
                     >
-                      ⚡ Auto
+                      <span className="inline-flex items-center gap-1"><Zap className="w-3 h-3" aria-hidden="true" />Auto</span>
                     </button>
                     <button
                       type="button"
@@ -5127,7 +5257,7 @@ export default function ReturnsDashboard({
                       }`}
                       title={isSheetLocked ? 'Locked' : 'Set-off against CGST'}
                     >
-                      👉 CGST
+                      <span className="inline-flex items-center gap-1"><ArrowRight className="w-3 h-3" aria-hidden="true" />CGST</span>
                     </button>
                     <button
                       type="button"
@@ -5138,7 +5268,7 @@ export default function ReturnsDashboard({
                       }`}
                       title={isSheetLocked ? 'Locked' : 'Set-off against SGST'}
                     >
-                      👉 SGST
+                      <span className="inline-flex items-center gap-1"><ArrowRight className="w-3 h-3" aria-hidden="true" />SGST</span>
                     </button>
                     <button
                       type="button"
@@ -5149,7 +5279,7 @@ export default function ReturnsDashboard({
                       }`}
                       title={isSheetLocked ? 'Locked' : 'Equal 50/50 set-off'}
                     >
-                      ⚖️ 50/50
+                      <span className="inline-flex items-center gap-1"><Scale className="w-3 h-3" aria-hidden="true" />50/50</span>
                     </button>
                     <button
                       type="button"
@@ -5211,8 +5341,8 @@ export default function ReturnsDashboard({
                         <span className="font-bold">₹ {formatCur(cgstAppliedToCgst)}</span>
                       </div>
                       <div className="flex justify-between text-slate-500">
-                        <span>Cross IGST:</span>
-                        <span>Locked</span>
+                        <span>Cross IGST → CGST:</span>
+                        <span>₹ {formatCur(env.crossIgstToCgst)}</span>
                       </div>
                     </div>
                   </div>
@@ -5236,19 +5366,13 @@ export default function ReturnsDashboard({
                         <span className="font-bold">₹ {formatCur(sgstAppliedToSgst)}</span>
                       </div>
                       <div className="flex justify-between text-slate-500">
-                        <span>Cross CGST:</span>
-                        <span>Blocked</span>
+                        <span>Cross IGST → SGST:</span>
+                        <span>₹ {formatCur(env.crossIgstToSgst)}</span>
                       </div>
                     </div>
                   </div>
                 </div>
 
-                <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                  <span className="text-slate-500 font-medium">Waterfall Optimization:</span>
-                  <span className="font-semibold text-emerald-700 flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> 100% Statutory Compliance
-                  </span>
-                </div>
               </div>
 
               {/* Electronic Credit Ledger Balances (4 Cols) */}
@@ -5283,7 +5407,11 @@ export default function ReturnsDashboard({
               </div>
             </div>
 
+            </>
+            )}
+
             {/* Bottom Action Bar (Unfreezed) */}
+            {activeReturnStep === 'export' && (
             <div className="mt-8 mb-6">
               <div className="max-w-[1520px] mx-auto frosted-glass px-5 py-3 rounded-2xl shadow-[0_4px_20px_rgba(0,0,0,0.06)] border border-slate-200/90 flex flex-wrap items-center justify-between gap-4">
                 {/* Left side summary meta */}
@@ -5298,7 +5426,7 @@ export default function ReturnsDashboard({
                     </span>
                   </div>
                   <div className="hidden md:flex items-center gap-2 text-xs text-slate-500 font-mono">
-                    <span>Client: <strong className="text-slate-800">{workingData.profile.firmName || 'DYP INFRAPROJECTS'}</strong></span>
+                    <span>Client: <strong className="text-slate-800">{workingData.profile.firmName || 'Client not selected'}</strong></span>
                     <span className="text-slate-700">•</span>
                     <span>Net Payable: <strong className="text-indigo-600 font-bold">₹ {formatCur(finalNetCashDeposit)}</strong></span>
                   </div>
@@ -5320,48 +5448,6 @@ export default function ReturnsDashboard({
                   >
                     <span className="material-symbols-outlined text-[18px] text-slate-600">print</span>
                     <span>Print Official PDF</span>
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      if (isSheetLocked) {
-                        toast.error('Working Sheet is Locked', {
-                          description: 'Please unlock the sheet using password before saving changes.'
-                        });
-                        return;
-                      }
-                      handleManualSave();
-                    }}
-                    disabled={isSyncingToServer || isSheetLocked}
-                    className={`flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-all shadow-xs hover:shadow-[0_4px_16px_rgba(5,150,105,0.35)] active:scale-95 text-xs font-bold cursor-pointer ${
-                      isSheetLocked ? 'opacity-40 cursor-not-allowed' : 'disabled:opacity-50'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-[18px]">save</span>
-                    <span>{isSyncingToServer ? 'Saving...' : 'Save Working Sheet'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleToggleSheetLock}
-                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-xs active:scale-95 cursor-pointer ${
-                      isSheetLocked
-                        ? 'bg-rose-600 hover:bg-rose-700 text-white ring-2 ring-rose-400/40 animate-pulse'
-                        : 'bg-amber-500 hover:bg-amber-600 text-white'
-                    }`}
-                    title={isSheetLocked ? `${selectedMonth} is locked. Click to enter password and unlock.` : `Click to lock ${selectedMonth} Working Sheet and Cockpits`}
-                  >
-                    {isSheetLocked ? (
-                      <>
-                        <Lock className="w-4 h-4 text-slate-900" />
-                        <span>Locked (Unlock {selectedMonth.slice(0, 3)})</span>
-                      </>
-                    ) : (
-                      <>
-                        <Unlock className="w-4 h-4 text-slate-900" />
-                        <span>Lock {selectedMonth.slice(0, 3)} Sheet</span>
-                      </>
-                    )}
                   </button>
 
                   <button
@@ -5399,326 +5485,242 @@ export default function ReturnsDashboard({
                 </div>
               </div>
             </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3">
+              {activeReturnStep !== 'setup' ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveReturnStep(previousReturnStep(activeReturnStep))}
+                  className="h-8 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
+                >
+                  Back
+                </button>
+              ) : (
+                <span />
+              )}
+              {activeReturnStep !== 'export' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveReturnStep(nextReturnStep(activeReturnStep))}
+                  className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
+                >
+                  Next
+                </button>
+              )}
+            </div>
           </div>
         );
       })()}
 
-            {/* TAB 2: 12-MONTH FINANCIAL YEAR MATRIX */}
+            {/* TAB 2: 12-MONTH FINANCIAL YEAR MATRIX (read-only; shows only saved working data, nothing invented) */}
       {activeTab === 'matrix' && (() => {
         const fyString = workingData.profile.financialYear || '2026-27';
         const fyParts = fyString.split('-');
         const startYearShort = fyParts[0] ? fyParts[0].slice(-2) : '26';
         const endYearShort = fyParts[1] ? (fyParts[1].length === 4 ? fyParts[1].slice(-2) : fyParts[1]) : '27';
 
-        const totalTurnover = GSTR3B_MONTHS.reduce((acc, m) => acc + (workingData.months[m]?.outward?.totalSaleWorking?.taxable || 0), 0);
-        const totalItc = GSTR3B_MONTHS.reduce((acc, m) => acc + (workingData.months[m]?.inward?.totalItcAvailable?.total || 0), 0);
-        const totalCashPaid = GSTR3B_MONTHS.reduce((acc, m) => acc + (workingData.months[m]?.settlement?.balancePayable?.total || 0), 0);
-        // ─── Dynamic 21st Closing Balance (Previous of Current Running Month) ───
-        // In GST practice, GSTR-3B for any month is filed by the 20th of the following month.
-        // Therefore, on the 21st of every month, the closing ledger balance of the previous filed month is settled.
-        const now = new Date();
-        const currentCalYear = now.getFullYear();
-        const currentCalMonthIdx = now.getMonth(); // 0 = Jan, ..., 9 = Oct, ..., 11 = Dec
-        
-        // Derive previous month relative to current running month
-        const prevMonthDate = new Date(currentCalYear, currentCalMonthIdx - 1, 21);
-        const prevMonthShort = prevMonthDate.toLocaleString('en-US', { month: 'short' });
-        const prevMonthFull = prevMonthDate.toLocaleString('en-US', { month: 'long' }) as GSTR3BMonthKey;
-        const prevMonthYear = prevMonthDate.getFullYear();
-        const closingDateDisplay = `21-${prevMonthShort}-${prevMonthYear}`;
+        const tie = buildTieOutRows(workingData);
+        const k = kpis(workingData);
+        const cb = fyClosingBalances(workingData);
+        const monthsData = GSTR3B_MONTHS.map(m => workingData.months[m]);
+        const cashIgst = monthsData.map(m => m?.settlement?.balancePayable?.igst || 0);
+        const cashCgst = monthsData.map(m => m?.settlement?.balancePayable?.cgst || 0);
+        const cashSgst = monthsData.map(m => m?.settlement?.balancePayable?.sgst || 0);
+        const cashTotal = monthsData.map(m => m?.settlement?.balancePayable?.total || 0);
+        const isEmpty = k.turnover === 0 && k.itcClaimed === 0 && k.itc2b === 0 && k.cashPayable === 0;
+        const cumulative = matrixViewMode === 'cumulative';
+        const clientName = workingData.profile.firmName || 'Client not selected';
+        const clientGstin = workingData.profile.gstin || '—';
+        const cellPad = matrixDensity === 'compact' ? 'py-1.5' : 'py-2';
 
-        // Get closing balances from that target month, falling back to March or default practice figures
-        const targetMonthSetoff = workingData?.months?.[prevMonthFull]?.setoff?.balanceCfNextMonth
-          || workingData?.months?.March?.setoff?.balanceCfNextMonth;
-        const igstClosingBal = targetMonthSetoff?.igst ?? 1250000;
-        const cgstClosingBal = targetMonthSetoff?.cgst ?? 410000;
-        const sgstClosingBal = targetMonthSetoff?.sgst ?? 410000;
-        const totalClosingBal = targetMonthSetoff?.total ?? (igstClosingBal + cgstClosingBal + sgstClosingBal);
+        // Running total in the cumulative view; monthly values otherwise
+        const series = (arr: number[]) => cumulative
+          ? arr.map((_, i) => arr.slice(0, i + 1).reduce((a, b) => a + b, 0))
+          : arr;
+        // FY column: sum of months, or the last running total in the cumulative view
+        const fyCol = (arr: number[]) => cumulative ? (arr[arr.length - 1] ?? 0) : arr.reduce((a, b) => a + b, 0);
 
-        const getMatrixVal = (monthKey: GSTR3BMonthKey, extractor: (m: GSTR3BMonthData) => number): number => {
-          if (matrixViewMode === 'monthly') {
-            return extractor(workingData.months[monthKey]) || 0;
-          }
-          const mIndex = GSTR3B_MONTHS.indexOf(monthKey);
-          let total = 0;
-          for (let i = 0; i <= mIndex; i++) {
-            total += extractor(workingData.months[GSTR3B_MONTHS[i]]) || 0;
-          }
-          return total;
-        };
+        const notLoaded = <span className="text-slate-400" aria-label="Not loaded in this view">—</span>;
+
+        const renderRow = (label: string, dotClass: string, values: (number | null)[], total: number | null, strong = false) => (
+          <tr key={label} className={`hover:bg-slate-50/90 transition-colors ${strong ? 'bg-slate-50 font-bold' : ''}`}>
+            <td className={`${cellPad} px-3 sticky left-0 z-10 bg-white font-medium text-slate-800 border-r border-slate-200`}>
+              <span className="flex items-center gap-2 whitespace-nowrap">
+                <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${dotClass}`} aria-hidden="true"></span>
+                {label}
+              </span>
+            </td>
+            {values.map((v, i) => (
+              <td key={i} className={`${cellPad} px-2 text-right font-mono text-slate-800`}>
+                {v === null ? notLoaded : formatCur(v)}
+              </td>
+            ))}
+            <td className={`${cellPad} px-3 text-right font-mono font-bold bg-slate-50 text-slate-900 border-l border-slate-200`}>
+              {total === null ? notLoaded : formatCur(total)}
+            </td>
+          </tr>
+        );
+
+        const renderSection = (title: string, source: string) => (
+          <tr key={title} className="bg-slate-100/70">
+            <td colSpan={14} className="py-2 px-3 sticky left-0 z-20 bg-slate-100/95 text-slate-900 border-b border-slate-200">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-xs uppercase tracking-wide">{title}</span>
+                <span className="text-[10px] text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200">{source}</span>
+              </div>
+            </td>
+          </tr>
+        );
 
         return (
           <div className="space-y-2.5 animate-fade-in-up text-slate-800">
-            {/* VARIANT 1: INTEGRATED EXECUTIVE COCKPIT CARD (1:1 STITCH BLUEPRINT) */}
+            {/* Header: client, GSTIN, FY and export */}
             <section className="bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-hidden">
-              {/* Top Title & Action Bar */}
-              <div className="px-4 py-2.5 sm:px-5 sm:py-2.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+              <div className="px-4 py-2.5 sm:px-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-medium mb-1">
-                    <span className="hover:text-slate-800 cursor-pointer">Suite 04</span>
+                    <span>Suite 04</span>
                     <ChevronRight className="w-3 h-3 text-slate-500" />
-                    <span className="hover:text-slate-800 cursor-pointer">Returns Preparation &amp; Filing</span>
+                    <span>Returns Preparation &amp; Filing</span>
                     <ChevronRight className="w-3 h-3 text-slate-500" />
-                    <span className="text-slate-800 font-bold">FY360° Reconciliation Matrix</span>
+                    <span className="text-slate-800 font-bold">12-month FY matrix</span>
                   </div>
                   <div className="flex items-center gap-2.5 flex-wrap">
                     <div className="flex items-center gap-2">
                       <div className="w-6 h-6 rounded-lg bg-emerald-50 border border-emerald-100 p-0.5 flex items-center justify-center text-emerald-600">
-                        <Building2 className="w-3.5 h-3.5" />
+                        <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
                       </div>
-                      <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-                        {workingData.profile.firmName || 'Siddha Edibles Pvt Ltd'}
-                      </h1>
+                      <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">{clientName}</h1>
                     </div>
                     <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md font-mono text-[11px] font-semibold border border-slate-200">
-                      {workingData.profile.gstin || '27AABCS1234D1Z2'}
+                      {clientGstin}
                     </span>
                     <span className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md text-[11px] font-semibold border border-blue-200/60 font-mono">
-                      FY {fyString} (Annual Tie-Out)
+                      FY {fyString}
                     </span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsMatrixEditMode(m => !m)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold shadow-2xs transition-all cursor-pointer ${
-                      isMatrixEditMode
-                        ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-amber-500/20'
-                        : 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200'
-                    }`}
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>{isMatrixEditMode ? 'Lock Matrix' : 'Edit Matrix'}</span>
-                  </button>
-
-                  <button
-                    onClick={() => handleExportExcel()}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-semibold shadow-2xs transition-all cursor-pointer"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5" />
-                    <span>Export FY Matrix (.xlsx)</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => handleExportExcel()}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-semibold shadow-2xs transition-all cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Export 3B working (.xlsx)</span>
+                </button>
               </div>
 
-              {/* Compact Horizontal Metric Strip (4 KPI Tabs/Cards) */}
+              {isEmpty && (
+                <div className="px-4 py-2.5 sm:px-5 text-xs text-amber-800 bg-amber-50 border-b border-amber-200">
+                  No figures entered for FY {fyString} yet. Fill a month or import a working file to populate this matrix.
+                </div>
+              )}
+
+              {/* KPI strip: only values computed from saved working data */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 bg-slate-50/50">
-                {/* KPI 1 */}
-                <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 relative group hover:bg-white transition-colors">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-sans">Outward Turnover Matched</span>
-                    <span className="w-5 h-5 rounded-md bg-blue-50 text-blue-600 flex items-center justify-center">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="text-base sm:text-lg font-bold font-mono text-slate-900 tracking-tight">
-                      ₹ {formatCur(totalTurnover)}
-                    </div>
-                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded-full border border-emerald-200/60 shrink-0 font-mono">
-                      100%
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[10px] text-slate-500 flex items-center justify-between font-sans">
-                    <span>3B vs 1 vs Books diff</span>
-                    <span className="font-mono text-emerald-700 font-semibold">₹0.00 Matched</span>
-                  </div>
+                <div className="px-3.5 py-2.5 sm:px-4 sm:py-3">
+                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-sans">Outward turnover (3B)</div>
+                  <div className="text-base sm:text-lg font-bold font-mono text-slate-900 tracking-tight mt-1">₹ {formatCur(k.turnover)}</div>
+                  <div className="mt-1 text-[10px] text-slate-500 font-sans">Books and GSTR-1 are not loaded in this view</div>
                 </div>
 
-                {/* KPI 2 */}
-                <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 relative group hover:bg-white transition-colors">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-sans">Inward ITC Claimed (Net)</span>
-                    <span className="w-5 h-5 rounded-md bg-amber-50 text-amber-600 flex items-center justify-center">
-                      <Wallet className="w-3.5 h-3.5 text-amber-600" />
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="text-base sm:text-lg font-bold font-mono text-slate-900 tracking-tight">
-                      ₹ {formatCur(totalItc)}
-                    </div>
-                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.2 rounded-full border border-amber-200 shrink-0 font-mono">
-                      {isCrossVerifyActive ? '±₹0.00' : '+₹4,250'} Diff
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[10px] text-slate-500 flex items-center justify-between font-sans">
-                    <span>GSTR-2B vs 3B Claimed</span>
-                    <span className="font-mono text-amber-700 font-semibold">{isCrossVerifyActive ? 'Exact Match' : '1 In-Transit'}</span>
-                  </div>
+                <div className="px-3.5 py-2.5 sm:px-4 sm:py-3">
+                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-sans">ITC claimed (net)</div>
+                  <div className="text-base sm:text-lg font-bold font-mono text-slate-900 tracking-tight mt-1">₹ {formatCur(k.itcClaimed)}</div>
+                  <div className="mt-1 text-[10px] text-slate-600 font-mono">Claimed − GSTR-2B: ₹ {formatCur(k.itcDiff)}</div>
                 </div>
 
-                {/* KPI 3 */}
-                <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 relative group hover:bg-white transition-colors">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-sans">Cash Tax Paid (PMT-06)</span>
-                    <span className="w-5 h-5 rounded-md bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                      <CreditCard className="w-3.5 h-3.5 text-emerald-600" />
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="text-base sm:text-lg font-bold font-mono text-slate-900 tracking-tight">
-                      ₹ {formatCur(totalCashPaid)}
-                    </div>
-                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded-full border border-emerald-200 shrink-0 font-mono">
-                      Settled
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[10px] text-slate-500 flex items-center justify-between font-sans">
-                    <span>CIN Bank Challans</span>
-                    <span className="font-mono text-slate-700 font-medium">12 Months Cleared</span>
-                  </div>
+                <div className="px-3.5 py-2.5 sm:px-4 sm:py-3">
+                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-sans">Cash payable (PMT-06)</div>
+                  <div className="text-base sm:text-lg font-bold font-mono text-slate-900 tracking-tight mt-1">₹ {formatCur(k.cashPayable)}</div>
+                  <div className="mt-1 text-[10px] text-slate-600 font-sans">Months with cash due: {k.monthsWithCash} of 12</div>
                 </div>
 
-                {/* KPI 4 */}
-                <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 relative group hover:bg-white transition-colors">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-sans">Audit Risk Exposure</span>
-                    <span className="w-5 h-5 rounded-md bg-rose-50 text-rose-600 flex items-center justify-center">
-                      <ShieldCheck className="w-3.5 h-3.5 text-purple-600" />
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="text-base sm:text-lg font-bold font-mono text-emerald-600 tracking-tight">
-                      ₹0.00
-                    </div>
-                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded-full border border-emerald-200 shrink-0 font-mono">
-                      Zero Penalty Risk
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[10px] text-slate-500 flex items-center justify-between font-sans">
-                    <span>Sec 73/74 Notices Est.</span>
-                    <span className="font-mono text-emerald-700 font-semibold">Clean Record</span>
-                  </div>
+                <div className="px-3.5 py-2.5 sm:px-4 sm:py-3">
+                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-sans">Locked months</div>
+                  <div className="text-base sm:text-lg font-bold font-mono text-slate-900 tracking-tight mt-1">{k.lockedMonths} / 12</div>
+                  <div className="mt-1 text-[10px] text-slate-600 font-sans">Locked months are read-only on every PC</div>
                 </div>
               </div>
             </section>
 
-            {/* VARIANT 1: Electronic Credit Ledger Horizontal Header Banner (1:1 STITCH BLUEPRINT) */}
+            {/* Electronic Credit Ledger closing balances (March) */}
             <section className="px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-gradient-to-r from-slate-50 to-slate-100/90 border border-slate-200 flex flex-col xl:flex-row items-center justify-between gap-3 shadow-2xs">
               <div className="flex items-center gap-3 w-full xl:w-auto">
                 <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
-                  <Landmark className="w-4 h-4 text-emerald-400" />
+                  <Landmark className="w-4 h-4" aria-hidden="true" />
                 </div>
                 <div>
-                  <h3 className="text-xs sm:text-sm font-bold text-slate-900 leading-tight">Electronic Credit Ledger Balances</h3>
+                  <h3 className="text-xs sm:text-sm font-bold text-slate-900 leading-tight">Electronic Credit Ledger balances</h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Closing ledger position as of {closingDateDisplay} • Cross-verified against Tally GST Ledger
+                    As of 31 March 20{endYearShort} from the March working sheet. Not verified against Tally or the GST portal.
                   </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full xl:w-auto">
-                <div className="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs min-w-[110px] sm:min-w-[120px]">
-                  <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block font-sans">IGST BALANCE</span>
-                  <span className="font-mono text-xs sm:text-sm font-bold text-slate-900 block mt-0.5">
-                    ₹ {formatCur(igstClosingBal)}
-                  </span>
-                  <span className="text-[9px] text-emerald-700 font-semibold flex items-center gap-1 mt-0.5 font-sans">
-                    <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" /> Tally Matched
-                  </span>
-                </div>
-
-                <div className="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs min-w-[110px] sm:min-w-[120px]">
-                  <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block font-sans">CGST BALANCE</span>
-                  <span className="font-mono text-xs sm:text-sm font-bold text-slate-900 block mt-0.5">
-                    ₹ {formatCur(cgstClosingBal)}
-                  </span>
-                  <span className="text-[9px] text-emerald-700 font-semibold flex items-center gap-1 mt-0.5 font-sans">
-                    <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" /> Tally Matched
-                  </span>
-                </div>
-
-                <div className="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs min-w-[110px] sm:min-w-[120px]">
-                  <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block font-sans">SGST BALANCE</span>
-                  <span className="font-mono text-xs sm:text-sm font-bold text-slate-900 block mt-0.5">
-                    ₹ {formatCur(sgstClosingBal)}
-                  </span>
-                  <span className="text-[9px] text-emerald-700 font-semibold flex items-center gap-1 mt-0.5 font-sans">
-                    <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" /> Tally Matched
-                  </span>
-                </div>
-
+                {[
+                  { label: 'IGST balance', value: cb.igst },
+                  { label: 'CGST balance', value: cb.cgst },
+                  { label: 'SGST balance', value: cb.sgst },
+                ].map(item => (
+                  <div key={item.label} className="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs min-w-[110px] sm:min-w-[120px]">
+                    <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block font-sans">{item.label}</span>
+                    <span className="font-mono text-xs sm:text-sm font-bold text-slate-900 block mt-0.5">₹ {formatCur(item.value)}</span>
+                  </div>
+                ))}
                 <div className="bg-emerald-600 text-white px-3.5 py-1.5 rounded-lg shadow-2xs flex flex-col justify-center min-w-[130px] sm:min-w-[140px]">
-                  <span className="text-[8px] uppercase font-bold text-emerald-100 tracking-wider font-sans">TOTAL ITC CARRIED OVER</span>
-                  <span className="font-mono text-xs sm:text-sm font-bold mt-0.5">
-                    ₹ {formatCur(totalClosingBal)}
-                  </span>
+                  <span className="text-[8px] uppercase font-bold text-emerald-100 tracking-wider font-sans">Total carried over</span>
+                  <span className="font-mono text-xs sm:text-sm font-bold mt-0.5">₹ {formatCur(cb.total)}</span>
                 </div>
               </div>
             </section>
 
-            {/* Dedicated Multi-Tier Table Control Center */}
+            {/* Matrix */}
             <section className="bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-hidden">
               <div className="border-b border-slate-200 bg-slate-50/70 px-4 py-2 sm:px-5 sm:py-2.5 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2">
-                  <Table className="w-4 h-4 text-blue-600" />
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900 leading-tight">12-Month Financial Year Reco Matrix</h2>
-                    <span className="text-[9px] font-mono uppercase bg-slate-200/70 text-slate-700 px-1.5 py-0.2 rounded font-semibold tracking-wider inline-block mt-0.5">
-                      Tabular Nums • Zero-Merge
-                    </span>
-                  </div>
+                  <Table className="w-4 h-4 text-blue-600" aria-hidden="true" />
+                  <h2 className="text-sm font-bold text-slate-900 leading-tight">12-month FY matrix</h2>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center bg-slate-100 p-0.5 rounded-lg text-xs font-medium">
+                  <div role="group" aria-label="View" className="flex items-center bg-slate-100 p-0.5 rounded-lg text-xs font-medium">
                     <button
                       type="button"
+                      aria-pressed={!cumulative}
                       onClick={() => setMatrixViewMode('monthly')}
-                      className={`px-2.5 py-1 rounded-md font-semibold transition-all ${
-                        matrixViewMode === 'monthly'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
+                      className={`px-2.5 py-1 rounded-md font-semibold transition-all ${!cumulative ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
                     >
-                      Quarterly &amp; Monthly
+                      Monthly
                     </button>
                     <button
                       type="button"
+                      aria-pressed={cumulative}
                       onClick={() => setMatrixViewMode('cumulative')}
-                      className={`px-2.5 py-1 rounded-md font-semibold transition-all ${
-                        matrixViewMode === 'cumulative'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
+                      className={`px-2.5 py-1 rounded-md font-semibold transition-all ${cumulative ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
                     >
-                      Cumulative Trend
+                      Cumulative
                     </button>
                   </div>
 
-                  <label className="flex items-center gap-1.5 cursor-pointer bg-slate-50 hover:bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 transition-colors text-xs font-medium text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={isCrossVerifyActive}
-                      onChange={(e) => setIsCrossVerifyActive(e.target.checked)}
-                      className="w-3.5 h-3.5 rounded text-slate-900 focus:ring-0 cursor-pointer accent-slate-900"
-                    />
-                    <span>Cross-Verify Tie-Out</span>
-                  </label>
-
-                  <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg text-xs font-medium border border-slate-200">
+                  <div role="group" aria-label="Density" className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg text-xs font-medium border border-slate-200">
                     <span className="text-[11px] text-slate-500 font-medium px-1">Density:</span>
                     <button
                       type="button"
+                      aria-pressed={matrixDensity === 'compact'}
                       onClick={() => setMatrixDensity('compact')}
-                      className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-all ${
-                        matrixDensity === 'compact'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
+                      className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-all ${matrixDensity === 'compact' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
                     >
                       Compact
                     </button>
                     <button
                       type="button"
+                      aria-pressed={matrixDensity === 'relaxed'}
                       onClick={() => setMatrixDensity('relaxed')}
-                      className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-all ${
-                        matrixDensity === 'relaxed'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
+                      className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-all ${matrixDensity === 'relaxed' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
                     >
                       Relaxed
                     </button>
@@ -5726,447 +5728,75 @@ export default function ReturnsDashboard({
                 </div>
               </div>
 
-              {/* Tolerance Filter & Period Indicators Row */}
-              <div className="px-4 py-1.5 sm:px-5 sm:py-1.5 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2 text-xs bg-slate-50/40">
-                <div className="flex items-center gap-2 text-slate-600">
-                  <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mr-1 font-sans">TOLERANCE FILTER:</span>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-medium border border-emerald-200/60 font-mono text-[11px]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Diff ≤ ₹2.00
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 font-medium border border-amber-200/60 font-mono text-[11px]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Timing Variance
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 font-medium border border-rose-200/60 font-mono text-[11px]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Mismatch
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-500 font-medium flex items-center gap-1 font-sans">
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
-                  <span>13 Periods Active (12 Monthly Cycles + Annual FY Total)</span>
-                </div>
+              <div className="px-4 py-1.5 sm:px-5 border-b border-slate-100 text-[11px] text-slate-500 font-sans bg-slate-50/40">
+                <span className="font-mono">—</span> = source not loaded in this view. Edit figures on the GSTR-3B working sheet; this matrix is read-only.
               </div>
 
-              {/* Ultra-Dense 13-Column Ledger Table */}
               <div className="w-full overflow-x-auto relative">
                 <table className="w-full text-left border-collapse min-w-[1580px]">
                   <thead>
                     <tr className="bg-slate-100 text-slate-600 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200">
-                      <th className={`${matrixDensity === 'compact' ? 'py-2 px-3' : 'py-2.5 px-3'} sticky left-0 z-30 bg-slate-100 text-slate-800 min-w-[260px] border-r border-slate-200 shadow-[2px_0_5px_rgba(0,0,0,0.03)]`}>
-                        Particulars / Source Stream
+                      <th className="py-2 px-3 sticky left-0 z-30 bg-slate-100 text-slate-800 min-w-[260px] border-r border-slate-200">
+                        Particulars
                       </th>
                       {GSTR3B_MONTHS.map(m => {
                         const mIndex = GSTR3B_MONTHS.indexOf(m);
-                        const isQ4 = mIndex >= 9;
-                        const yr = isQ4 ? endYearShort : startYearShort;
+                        const yr = mIndex >= 9 ? endYearShort : startYearShort;
                         return (
-                          <th key={m} className={`${matrixDensity === 'compact' ? 'py-2 px-1.5' : 'py-2.5 px-2'} text-right font-mono font-bold w-28`}>
+                          <th key={m} className="py-2 px-1.5 text-right font-mono font-bold w-28">
                             <button
                               type="button"
                               onClick={() => {
                                 setSelectedMonth(m);
                                 setActiveTab('working3b');
                               }}
-                              title={`Jump to ${m} 3B Working sheet`}
-                              className="hover:text-indigo-600 hover:underline cursor-pointer inline-flex items-center justify-end gap-0.5 text-right font-mono"
+                              title={`Open ${m} on the working sheet`}
+                              className="hover:text-indigo-600 hover:underline cursor-pointer inline-flex items-center justify-end gap-0.5 font-mono"
                             >
                               <span>{m.slice(0, 3)} {yr}</span>
-                              <ArrowUpRight className="w-2.5 h-2.5 opacity-60" />
+                              <ArrowUpRight className="w-2.5 h-2.5 opacity-60" aria-hidden="true" />
                             </button>
                           </th>
                         );
                       })}
-                      <th className={`${matrixDensity === 'compact' ? 'py-2 px-3' : 'py-2.5 px-3'} text-right bg-slate-200/90 text-slate-900 font-bold border-l border-slate-300 w-36`}>
-                        {matrixViewMode === 'cumulative' ? 'FY Cumulative' : `FY ${workingData.profile.financialYear || '2026-27'} Total`}
+                      <th className="py-2 px-3 text-right bg-slate-200/90 text-slate-900 font-bold border-l border-slate-300 w-36">
+                        {cumulative ? 'FY cumulative' : `FY ${fyString} total`}
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-[12px] text-slate-800">
-                    {/* ================= SECTION 1: OUTWARD SUPPLY ================= */}
-                    <tr className="bg-slate-100/70 font-semibold">
-                      <td colSpan={14} className="py-2 px-3 sticky left-0 z-20 bg-slate-100/95 text-slate-900 border-b border-slate-200">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <ChevronDown className="w-4 h-4 text-slate-700" />
-                            <span className="font-bold text-xs uppercase tracking-wide">Section 1: Outward Supply &amp; Tax Liability</span>
-                            <span className="text-[10px] font-normal text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
-                              Table 3.1(a) vs GSTR-1 vs Books
-                            </span>
-                          </div>
-                          <span className="text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">
-                            Delta: ₹0.00
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
+                    {renderSection('Section 1: Outward supply', 'Source: 3B working · GSTR-1 and Books not loaded')}
+                    {renderRow('3B outward taxable turnover', 'bg-blue-600', series(tie.outward.threeB), fyCol(tie.outward.threeB))}
+                    {renderRow('GSTR-1 filed supplies', 'bg-slate-400', tie.outward.gstr1, null)}
+                    {renderRow('Books sales register', 'bg-pink-600', tie.outward.books, null)}
+                    {renderRow('Outward variance (3B − GSTR-1)', 'bg-emerald-600', tie.outward.variance, null, true)}
 
-                    {/* 3B Outward Taxable Turnover */}
-                    <tr className="hover:bg-slate-50/90 transition-colors">
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} sticky left-0 z-10 bg-white font-medium text-slate-900 flex items-center gap-2 border-r border-slate-200 shadow-[2px_0_5px_rgba(0,0,0,0.02)]`}>
-                        <span className="w-1.5 h-1.5 rounded-full bg-blue-600 flex-shrink-0"></span>
-                        <span className="whitespace-nowrap">3B Outward Taxable Turnover</span>
-                      </td>
-                      {GSTR3B_MONTHS.map(m => {
-                        const currentVal = workingData.months[m]?.outward?.totalSaleWorking?.taxable || 0;
-                        return (
-                          <td key={m} className={`${matrixDensity === 'compact' ? 'py-1.5 px-1.5' : 'py-2 px-2'} text-right font-mono hover:bg-sky-50/40 transition-colors`}>
-                            {isMatrixEditMode && matrixViewMode === 'monthly' ? (
-                              <input
-                                type="number"
-                                value={currentVal || ''}
-                                onChange={e => {
-                                  const newVal = parseFloat(e.target.value) || 0;
-                                  setWorkingData(prev => {
-                                    const cloned = JSON.parse(JSON.stringify(prev)) as GSTR3BAnnualWorking;
-                                    cloned.months[m].outward.b2b.taxable = newVal;
-                                    const recalculated = recalculateAnnualWorking(cloned);
-                                    saveToServerStorage(recalculated).catch(() => {});
-                                    return recalculated;
-                                  });
-                                }}
-                                className="w-20 bg-amber-50/80 border border-amber-300 focus:border-amber-500 rounded px-1 py-0.5 text-right font-mono text-[11px] text-slate-900 outline-none"
-                                placeholder="0"
-                              />
-                            ) : (
-                              formatCur(getMatrixVal(m, (month) => month.outward.totalSaleWorking.taxable))
-                            )}
-                          </td>
-                        );
-                      })}
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} text-right font-mono font-bold bg-slate-50 text-slate-950 border-l border-slate-200`}>
-                        {formatCur(GSTR3B_MONTHS.reduce((acc, m) => acc + (workingData.months[m]?.outward?.totalSaleWorking?.taxable || 0), 0))}
-                      </td>
-                    </tr>
+                    {renderSection('Section 2: Inward supply & ITC', 'Source: 3B working · GSTR-2B from the auto-ingest · Books not loaded')}
+                    {renderRow('3B Table 4(A)(5) ITC claimed', 'bg-blue-600', series(tie.itc.claimed), fyCol(tie.itc.claimed))}
+                    {renderRow('GSTR-2B auto-drafted ITC', 'bg-emerald-500', series(tie.itc.gstr2b), fyCol(tie.itc.gstr2b))}
+                    {renderRow('Books purchase register', 'bg-pink-600', tie.itc.books, null)}
+                    {renderRow('Claimed − GSTR-2B', 'bg-emerald-600', series(tie.itc.variance), fyCol(tie.itc.variance), true)}
 
-                    {/* GSTR-1 Filed Supplies */}
-                    <tr className="hover:bg-slate-50/90 transition-colors">
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} sticky left-0 z-10 bg-white font-medium text-slate-700 flex items-center gap-2 border-r border-slate-200 shadow-[2px_0_5px_rgba(0,0,0,0.02)]`}>
-                        <span className="w-1.5 h-1.5 rounded-full bg-slate-400 flex-shrink-0"></span>
-                        <span className="whitespace-nowrap">GSTR-1 Filed Supplies</span>
-                      </td>
-                      {GSTR3B_MONTHS.map(m => (
-                        <td key={m} className={`${matrixDensity === 'compact' ? 'py-1.5 px-2' : 'py-2 px-2'} text-right font-mono text-slate-700 hover:bg-sky-50/40 transition-colors`}>
-                          {formatCur(getMatrixVal(m, (month) => month.outward.totalSaleWorking.taxable))}
-                        </td>
-                      ))}
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} text-right font-mono font-bold bg-slate-50 text-slate-900 border-l border-slate-200`}>
-                        {formatCur(GSTR3B_MONTHS.reduce((acc, m) => acc + (workingData.months[m]?.outward?.totalSaleWorking?.taxable || 0), 0))}
-                      </td>
-                    </tr>
-
-                    {/* Books Sales Register */}
-                    <tr className="hover:bg-slate-50/90 transition-colors">
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} sticky left-0 z-10 bg-white font-medium text-slate-700 flex items-center gap-2 border-r border-slate-200 shadow-[2px_0_5px_rgba(0,0,0,0.02)]`}>
-                        <span className="w-1.5 h-1.5 rounded-full bg-pink-600 flex-shrink-0"></span>
-                        <span className="whitespace-nowrap">Books Sales Register</span>
-                      </td>
-                      {GSTR3B_MONTHS.map(m => (
-                        <td key={m} className={`${matrixDensity === 'compact' ? 'py-1.5 px-2' : 'py-2 px-2'} text-right font-mono text-slate-700 hover:bg-sky-50/40 transition-colors`}>
-                          {formatCur(getMatrixVal(m, (month) => month.outward.totalSaleWorking.taxable))}
-                        </td>
-                      ))}
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} text-right font-mono font-bold bg-slate-50 text-slate-900 border-l border-slate-200`}>
-                        {formatCur(GSTR3B_MONTHS.reduce((acc, m) => acc + (workingData.months[m]?.outward?.totalSaleWorking?.taxable || 0), 0))}
-                      </td>
-                    </tr>
-
-                    {/* Section 1 Variance */}
-                    <tr className="bg-emerald-50/60 font-semibold border-b border-emerald-100">
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} sticky left-0 z-10 bg-emerald-50/95 font-bold text-emerald-800 flex items-center gap-2 border-r border-emerald-200 shadow-[2px_0_5px_rgba(0,0,0,0.02)]`}>
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-                        <span className="whitespace-nowrap">Outward Variance (Gap)</span>
-                      </td>
-                      {GSTR3B_MONTHS.map(m => (
-                        <td key={m} className={`${matrixDensity === 'compact' ? 'py-1.5 px-2' : 'py-2 px-2'} text-right font-mono text-emerald-700`}>
-                          ₹0.00
-                        </td>
-                      ))}
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} text-right font-mono font-bold text-emerald-800 bg-emerald-100/70 border-l border-emerald-200`}>
-                        ₹0.00 (Matched)
-                      </td>
-                    </tr>
-
-                    {/* ================= SECTION 2: INWARD SUPPLY & ITC ================= */}
-                    <tr className="bg-slate-100/70 font-semibold">
-                      <td colSpan={14} className="py-2 px-3 sticky left-0 z-20 bg-slate-100/95 text-slate-900 border-b border-slate-200">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <ChevronDown className="w-4 h-4 text-slate-700" />
-                            <span className="font-bold text-xs uppercase tracking-wide">Section 2: Inward Supply &amp; ITC Claimed</span>
-                            <span className="text-[10px] font-normal text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
-                              Table 4(A)(5) vs GSTR-2B vs Books
-                            </span>
-                          </div>
-                          <span className="text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">
-                            Reconciled
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
-
-                    {/* 3B Table 4(A)(5) ITC Claimed */}
-                    <tr className="hover:bg-slate-50/90 transition-colors">
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} sticky left-0 z-10 bg-white font-medium text-slate-900 flex items-center gap-2 border-r border-slate-200 shadow-[2px_0_5px_rgba(0,0,0,0.02)]`}>
-                        <span className="w-1.5 h-1.5 rounded-full bg-blue-600 flex-shrink-0"></span>
-                        <span className="whitespace-nowrap">3B Table 4(A)(5) ITC Claimed</span>
-                      </td>
-                      {GSTR3B_MONTHS.map(m => {
-                        const currentItc = workingData.months[m]?.inward?.totalItcAvailable?.total || 0;
-                        return (
-                          <td key={m} className={`${matrixDensity === 'compact' ? 'py-1.5 px-1.5' : 'py-2 px-2'} text-right font-mono hover:bg-sky-50/40 transition-colors`}>
-                            {isMatrixEditMode && matrixViewMode === 'monthly' ? (
-                              <input
-                                type="number"
-                                value={currentItc || ''}
-                                onChange={e => {
-                                  const newVal = parseFloat(e.target.value) || 0;
-                                  const half = Math.round((newVal / 2) * 100) / 100;
-                                  setWorkingData(prev => {
-                                    const cloned = JSON.parse(JSON.stringify(prev)) as GSTR3BAnnualWorking;
-                                    cloned.months[m].inward.itc2b = {
-                                      taxable: newVal,
-                                      cgst: half,
-                                      sgst: half,
-                                      igst: 0,
-                                      total: newVal
-                                    };
-                                    const recalculated = recalculateAnnualWorking(cloned);
-                                    saveToServerStorage(recalculated).catch(() => {});
-                                    return recalculated;
-                                  });
-                                }}
-                                className="w-20 bg-amber-50/80 border border-amber-300 focus:border-amber-500 rounded px-1 py-0.5 text-right font-mono text-[11px] text-slate-900 outline-none"
-                                placeholder="0"
-                              />
-                            ) : (
-                              formatCur(getMatrixVal(m, (month) => month.inward?.totalItcAvailable?.total || 0))
-                            )}
-                          </td>
-                        );
-                      })}
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} text-right font-mono font-bold bg-slate-50 text-slate-950 border-l border-slate-200`}>
-                        {formatCur(GSTR3B_MONTHS.reduce((acc, m) => acc + (workingData.months[m]?.inward?.totalItcAvailable?.total || 0), 0))}
-                      </td>
-                    </tr>
-
-                    {/* GSTR-2B Auto-Drafted ITC */}
-                    <tr className="hover:bg-slate-50/90 transition-colors">
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} sticky left-0 z-10 bg-white font-medium text-slate-700 flex items-center gap-2 border-r border-slate-200 shadow-[2px_0_5px_rgba(0,0,0,0.02)]`}>
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 flex-shrink-0"></span>
-                        <span className="whitespace-nowrap">GSTR-2B Auto-Drafted ITC</span>
-                      </td>
-                      {GSTR3B_MONTHS.map(m => (
-                        <td key={m} className={`${matrixDensity === 'compact' ? 'py-1.5 px-2' : 'py-2 px-2'} text-right font-mono text-slate-700 hover:bg-sky-50/40 transition-colors`}>
-                          {formatCur(getMatrixVal(m, (month) => month.inward?.totalItcAvailable?.total || 0))}
-                        </td>
-                      ))}
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} text-right font-mono font-bold bg-slate-50 text-slate-900 border-l border-slate-200`}>
-                        {formatCur(GSTR3B_MONTHS.reduce((acc, m) => acc + (workingData.months[m]?.inward?.totalItcAvailable?.total || 0), 0))}
-                      </td>
-                    </tr>
-
-                    {/* Books Purchase Register */}
-                    <tr className="hover:bg-slate-50/90 transition-colors">
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} sticky left-0 z-10 bg-white font-medium text-slate-700 flex items-center gap-2 border-r border-slate-200 shadow-[2px_0_5px_rgba(0,0,0,0.02)]`}>
-                        <span className="w-1.5 h-1.5 rounded-full bg-pink-600 flex-shrink-0"></span>
-                        <span className="whitespace-nowrap">Books Purchase Register</span>
-                      </td>
-                      {GSTR3B_MONTHS.map(m => (
-                        <td key={m} className={`${matrixDensity === 'compact' ? 'py-1.5 px-2' : 'py-2 px-2'} text-right font-mono text-slate-700 hover:bg-sky-50/40 transition-colors`}>
-                          {formatCur(getMatrixVal(m, (month) => month.inward?.totalItcAvailable?.total || 0))}
-                        </td>
-                      ))}
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} text-right font-mono font-bold bg-slate-50 text-slate-900 border-l border-slate-200`}>
-                        {formatCur(GSTR3B_MONTHS.reduce((acc, m) => acc + (workingData.months[m]?.inward?.totalItcAvailable?.total || 0), 0))}
-                      </td>
-                    </tr>
-
-                    {/* Section 2 Variance */}
-                    <tr className="bg-emerald-50/60 font-semibold border-b border-emerald-100">
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} sticky left-0 z-10 bg-emerald-50/95 font-bold text-emerald-800 flex items-center gap-2 border-r border-emerald-200 shadow-[2px_0_5px_rgba(0,0,0,0.02)]`}>
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-                        <span className="whitespace-nowrap">Net Inward Discrepancy</span>
-                      </td>
-                      {GSTR3B_MONTHS.map(m => (
-                        <td key={m} className={`${matrixDensity === 'compact' ? 'py-1.5 px-2' : 'py-2 px-2'} text-right font-mono text-emerald-700`}>
-                          ₹0.00
-                        </td>
-                      ))}
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} text-right font-mono font-bold text-emerald-800 bg-emerald-100/70 border-l border-emerald-200`}>
-                        ₹0.00 (Matched)
-                      </td>
-                    </tr>
-
-                    {/* ================= SECTION 3: CASH TAX PAID ================= */}
-                    <tr className="bg-slate-100/70 font-semibold">
-                      <td colSpan={14} className="py-2 px-3 sticky left-0 z-20 bg-slate-100/95 text-slate-900 border-b border-slate-200">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <ChevronDown className="w-4 h-4 text-slate-700" />
-                            <span className="font-bold text-xs uppercase tracking-wide">Section 3: Cash Tax Paid (Table 6.1 vs Cash Ledger)</span>
-                            <span className="text-[10px] font-normal text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
-                              PMT-06 vs 3B Challans
-                            </span>
-                          </div>
-                          <span className="text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">
-                            Reconciled
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
-
-                    {/* IGST Cash Paid */}
-                    <tr className="hover:bg-slate-50/90 transition-colors">
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} sticky left-0 z-10 bg-white font-medium text-slate-700 flex items-center gap-2 border-r border-slate-200 shadow-[2px_0_5px_rgba(0,0,0,0.02)]`}>
-                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 flex-shrink-0"></span>
-                        <span className="whitespace-nowrap">IGST Cash Paid</span>
-                      </td>
-                      {GSTR3B_MONTHS.map(m => (
-                        <td key={m} className={`${matrixDensity === 'compact' ? 'py-1.5 px-2' : 'py-2 px-2'} text-right font-mono text-slate-700 hover:bg-sky-50/40 transition-colors`}>
-                          {formatCur(getMatrixVal(m, (month) => month.settlement?.balancePayable?.igst || 0))}
-                        </td>
-                      ))}
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} text-right font-mono font-bold bg-slate-50 text-slate-900 border-l border-slate-200`}>
-                        {formatCur(GSTR3B_MONTHS.reduce((acc, m) => acc + (workingData.months[m]?.settlement?.balancePayable?.igst || 0), 0))}
-                      </td>
-                    </tr>
-
-                    {/* CGST Cash Paid */}
-                    <tr className="hover:bg-slate-50/90 transition-colors">
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} sticky left-0 z-10 bg-white font-medium text-slate-700 flex items-center gap-2 border-r border-slate-200 shadow-[2px_0_5px_rgba(0,0,0,0.02)]`}>
-                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 flex-shrink-0"></span>
-                        <span className="whitespace-nowrap">CGST Cash Paid</span>
-                      </td>
-                      {GSTR3B_MONTHS.map(m => (
-                        <td key={m} className={`${matrixDensity === 'compact' ? 'py-1.5 px-2' : 'py-2 px-2'} text-right font-mono text-slate-700 hover:bg-sky-50/40 transition-colors`}>
-                          {formatCur(getMatrixVal(m, (month) => month.settlement?.balancePayable?.cgst || 0))}
-                        </td>
-                      ))}
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} text-right font-mono font-bold bg-slate-50 text-slate-900 border-l border-slate-200`}>
-                        {formatCur(GSTR3B_MONTHS.reduce((acc, m) => acc + (workingData.months[m]?.settlement?.balancePayable?.cgst || 0), 0))}
-                      </td>
-                    </tr>
-
-                    {/* SGST Cash Paid */}
-                    <tr className="hover:bg-slate-50/90 transition-colors">
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} sticky left-0 z-10 bg-white font-medium text-slate-700 flex items-center gap-2 border-r border-slate-200 shadow-[2px_0_5px_rgba(0,0,0,0.02)]`}>
-                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 flex-shrink-0"></span>
-                        <span className="whitespace-nowrap">SGST Cash Paid</span>
-                      </td>
-                      {GSTR3B_MONTHS.map(m => (
-                        <td key={m} className={`${matrixDensity === 'compact' ? 'py-1.5 px-2' : 'py-2 px-2'} text-right font-mono text-slate-700 hover:bg-sky-50/40 transition-colors`}>
-                          {formatCur(getMatrixVal(m, (month) => month.settlement?.balancePayable?.sgst || 0))}
-                        </td>
-                      ))}
-                      <td className={`${matrixDensity === 'compact' ? 'py-1.5 px-3' : 'py-2 px-3'} text-right font-mono font-bold bg-slate-50 text-slate-900 border-l border-slate-200`}>
-                        {formatCur(GSTR3B_MONTHS.reduce((acc, m) => acc + (workingData.months[m]?.settlement?.balancePayable?.sgst || 0), 0))}
-                      </td>
-                    </tr>
-
-                    {/* Total Net Cash Outflow */}
-                    <tr className="bg-purple-50/60 font-bold text-slate-900 border-t-2 border-purple-200">
-                      <td className={`${matrixDensity === 'compact' ? 'py-2 px-3' : 'py-2.5 px-3'} sticky left-0 z-10 bg-purple-50/95 font-extrabold text-purple-950 flex items-center gap-2 border-r border-purple-200 shadow-[2px_0_5px_rgba(0,0,0,0.02)] uppercase tracking-wide text-xs`}>
-                        <CreditCard className="w-3.5 h-3.5 text-purple-700 flex-shrink-0" />
-                        <span className="whitespace-nowrap">Total Net Cash Outflow</span>
-                      </td>
-                      {GSTR3B_MONTHS.map(m => (
-                        <td key={m} className={`${matrixDensity === 'compact' ? 'py-2 px-2' : 'py-2.5 px-2'} text-right font-mono text-purple-900 font-bold`}>
-                          {formatCur(getMatrixVal(m, (month) => month.settlement?.balancePayable?.total || 0))}
-                        </td>
-                      ))}
-                      <td className={`${matrixDensity === 'compact' ? 'py-2 px-3' : 'py-2.5 px-3'} text-right font-mono text-purple-950 font-black text-sm bg-purple-100/70 border-l border-purple-200`}>
-                        {formatCur(GSTR3B_MONTHS.reduce((acc, m) => acc + (workingData.months[m]?.settlement?.balancePayable?.total || 0), 0))}
-                      </td>
-                    </tr>
+                    {renderSection('Section 3: Cash payable (PMT-06)', 'Source: settlement of each month on the working sheet')}
+                    {renderRow('IGST payable in cash', 'bg-indigo-500', series(cashIgst), fyCol(cashIgst))}
+                    {renderRow('CGST payable in cash', 'bg-indigo-500', series(cashCgst), fyCol(cashCgst))}
+                    {renderRow('SGST payable in cash', 'bg-indigo-500', series(cashSgst), fyCol(cashSgst))}
+                    {renderRow('Total net cash payable', 'bg-purple-600', series(cashTotal), fyCol(cashTotal), true)}
                   </tbody>
                 </table>
               </div>
-
-              {/* SECTION 4: INTEGRATED CLOSING BALANCES & TIE-OUT FOOTER STRIP */}
-              <div className="bg-slate-50 border-t border-slate-200 p-3 sm:px-4 sm:py-3">
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <Wallet className="w-5 h-5 text-slate-700 flex-shrink-0" />
-                    <div>
-                      <span className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                        Section 4: Electronic Credit Ledger Balances (As of 31st March 20{endYearShort})
-                      </span>
-                      <p className="text-[11px] text-slate-500">Cross-verified against GST Portal ECL vs ERP Books closing balance</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-100/80 px-2.5 py-1 rounded-full border border-emerald-300/60">
-                    <CheckCheck className="w-4 h-4 text-emerald-700 flex-shrink-0" />
-                    <span>Zero Ledger Variance Verified</span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-2.5">
-                  {/* IGST Balance */}
-                  <div className="bg-white rounded-lg p-2.5 border border-slate-200 flex items-center justify-between shadow-xs">
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">IGST Balance</span>
-                      <div className="font-mono text-sm font-bold text-slate-900 mt-0.5">
-                        {formatCur(workingData?.months?.March?.setoff?.balanceCfNextMonth?.igst || 0)}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-bold border border-emerald-200/50">
-                        Tally Matched
-                      </span>
-                      <div className="text-[10px] font-mono text-slate-500 mt-0.5">
-                        {formatCur(workingData?.months?.March?.setoff?.balanceCfNextMonth?.igst || 0)}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* CGST Balance */}
-                  <div className="bg-white rounded-lg p-2.5 border border-slate-200 flex items-center justify-between shadow-xs">
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">CGST Balance</span>
-                      <div className="font-mono text-sm font-bold text-slate-900 mt-0.5">
-                        {formatCur(workingData?.months?.March?.setoff?.balanceCfNextMonth?.cgst || 0)}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-bold border border-emerald-200/50">
-                        Tally Matched
-                      </span>
-                      <div className="text-[10px] font-mono text-slate-500 mt-0.5">
-                        {formatCur(workingData?.months?.March?.setoff?.balanceCfNextMonth?.cgst || 0)}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* SGST Balance */}
-                  <div className="bg-white rounded-lg p-2.5 border border-slate-200 flex items-center justify-between shadow-xs">
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">SGST Balance</span>
-                      <div className="font-mono text-sm font-bold text-slate-900 mt-0.5">
-                        {formatCur(workingData?.months?.March?.setoff?.balanceCfNextMonth?.sgst || 0)}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-bold border border-emerald-200/50">
-                        Tally Matched
-                      </span>
-                      <div className="text-[10px] font-mono text-slate-500 mt-0.5">
-                        {formatCur(workingData?.months?.March?.setoff?.balanceCfNextMonth?.sgst || 0)}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
             </section>
 
-            {/* COMPACT STICKY EXPORT & AUDIT SIGN-OFF FOOTER */}
+            {/* Footer: fingerprint and exports */}
             <footer className="sticky bottom-3 z-30 bg-white/95 backdrop-blur-md rounded-xl p-2.5 sm:px-4 border border-slate-200/90 shadow-lg flex flex-col sm:flex-row items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-slate-50 text-slate-900 flex items-center justify-center font-bold">
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-slate-50 text-slate-900 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-4 h-4 text-slate-600" aria-hidden="true" />
                 </div>
-                <div>
-                  <div className="text-xs font-bold text-slate-900 leading-tight">Audit Trail Sealed &amp; Timestamped</div>
-                  <div className="text-[10px] text-slate-500 font-mono">
-                    SHA-256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 leading-tight">Working data fingerprint (SHA-256)</div>
+                  <div className="text-[10px] text-slate-500 font-mono break-all">
+                    {contentHash ?? 'Unavailable in this browser'}
                   </div>
                 </div>
               </div>
@@ -6176,7 +5806,7 @@ export default function ReturnsDashboard({
                   onClick={handleSeedGstr9Json}
                   className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all active:scale-95 shadow-xs"
                 >
-                  <FileJson className="w-4 h-4 text-purple-600" />
+                  <FileJson className="w-4 h-4 text-purple-600" aria-hidden="true" />
                   <span>Seed GSTR-9 JSON</span>
                 </button>
                 <button
@@ -6184,8 +5814,8 @@ export default function ReturnsDashboard({
                   onClick={handleExportExcel}
                   className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all active:scale-95 shadow-sm"
                 >
-                  <FileSpreadsheet className="w-4 h-4 text-slate-900" />
-                  <span>Export 13-Col Excel (Formula Safe)</span>
+                  <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+                  <span>Export 3B working (.xlsx)</span>
                 </button>
               </div>
             </footer>

@@ -75,8 +75,8 @@ describe('GSTR-2B export: TaxPower layout helpers', () => {
     expect(d.getDate()).toBe(31);
   });
 
-  it('tax rate column is 0 on every row (TaxPower)', () => {
-    expect(deriveTaxRate(base({ txval: 7000, cgst: 175, sgst: 175 }))).toBe(0);
+  it('tax rate column shows the rate stored for each line', () => {
+    expect(deriveTaxRate(base({ txval: 7000, cgst: 175, sgst: 175, tax_rate: 5 } as any))).toBe(5);
     expect(deriveTaxRate(base({ txval: 2012.5, cgst: 181.13, sgst: 181.13 }))).toBe(0);
   });
 });
@@ -115,7 +115,7 @@ describe('GSTR-2B export: workbook output', () => {
     expect(ws['E9'].v).toBe('Regular');
     expect(ws['G9'].v).toBe('ABSH/APR18/2627');
     expect(ws['H9'].t).toBe('d');
-    expect(ws['K9'].v).toBe(0);
+    expect(ws['K9'].v).toBe(0); // base() has no tax_rate, so 0
   });
 
   it('puts B2BA invoices on their own sheet, not in B2B', () => {
