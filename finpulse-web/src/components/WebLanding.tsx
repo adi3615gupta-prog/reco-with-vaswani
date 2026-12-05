@@ -57,15 +57,23 @@ const SERVICE_GROUPS: { title: string; items: { name: string; text: string; icon
 const ALL_SERVICES = SERVICE_GROUPS.flatMap((g) => g.items.map((i) => i.name));
 const SOFTWARE_PLAN = 'Software plan enquiry';
 
-/** What runs on the website today (keep in step with WEB_ALLOWED_ROUTES in src/lib/webBuild.ts). */
-const TOOL_GROUPS = [
-  { title: 'GST & TDS', items: ['GST Reconciliation (Purchase register vs GSTR-2B)', 'TDS Reconciliation (Tally vs Form 26Q)', 'GSTR-2B Tracker and GSTIN Scan'] },
-  { title: 'Audit', items: ['Monthly Audit working papers', 'Statutory and Tax Audit (SA 530, Clause 44, depreciation)', 'Debtors, creditors and forensic review'] },
-  { title: 'Reporting & CMA', items: ['Financial Statements (Schedule III)', 'Bank CMA appraisal and CMA Excel report', 'Income Tax Calculator (old vs new regime)'] },
-  { title: 'Tally', items: ['Direct import and ledger import', 'Entries maker (Excel to Tally XML)', 'Daybook converter and voucher reclassifier'] },
+/**
+ * The Audit with Vaswani suites, as shown in the desktop app (titles and descriptions match command-hub.tsx).
+ * `web: true` = also runs in the browser (keep in step with WEB_ALLOWED_ROUTES in src/lib/webBuild.ts).
+ */
+const SOFTWARE_SUITES: { suite: string; title: string; text: string; web: boolean }[] = [
+  { suite: 'Suite 01', title: 'GST & TDS Reco', text: 'Purchase register vs GSTR-2B matching (₹2 tolerance), party dispute hub and TRACES 26Q TDS reconciliation.', web: true },
+  { suite: 'Suite 02', title: 'Tally Connectors', text: 'Direct connection to TallyPrime on port 9000, with real-time XML parsing and auto-detect.', web: true },
+  { suite: 'Suite 03', title: 'Returns & Filing', text: '12-month return cycles and Rule 88A set-off cascade. Includes GSTR-3B and GSTR-1 working, the Nexus IMS hub, the inward 2B autopilot, the 12-month FY matrix and a returns tracker.', web: false },
+  { suite: 'Suite 04', title: 'Statutory Audit', text: 'SA 530 monetary unit sampling, Form 3CD Clause 44, debtors and creditors, cash, forensic and fixed-asset audit working.', web: true },
+  { suite: 'Suite 05', title: 'Income Tax', text: 'Section 115BAC new vs old regime, 25% surcharge cap and 87A rebate, with a tax computation sheet.', web: true },
+  { suite: 'Suite 06', title: 'Monthly Audit', text: 'Standard firm format, maker-checker review and zero-merge Excel working papers.', web: true },
+  { suite: 'Suite 07', title: 'Tally Entries Maker', text: 'Voucher import from Excel, zero-telemetry XML generator and the Port 9000 bridge.', web: true },
+  { suite: 'Suite 08', title: 'Practice & WIP', text: 'Practice roster, 12-month filing tracker, financials and bank CMA credit and ratios.', web: false },
+  { suite: 'Notices', title: 'Notices & Orders Suite', text: 'Track ASMT-10, DRC-01/01A and DRC-07 notices, reconcile them automatically and generate legal replies.', web: false },
 ];
 
-const DESKTOP_ONLY = 'GST portal autopilot (GSTR-2B, GSTR-1, GSTR-3B download), returns and 12-month filing, GST notice tracking, practice dashboard and multi-PC office use.';
+const DESKTOP_ONLY = 'The full suite runs in the desktop app: GST portal autopilot (GSTR-2B, GSTR-1 and GSTR-3B download), 12-month filing, Tally connection, GST notice tracking and multi-PC office use.';
 
 const STEPS = [
   { title: 'Share your documents', text: 'Send the documents on WhatsApp or email. We confirm the checklist and timeline.' },
@@ -478,15 +486,17 @@ export const WebLanding = ({ onEnter }: WebLandingProps) => {
               Tools for CA, CS, CMA and finance professionals. Upload your files, review the results and export Excel reports.
               Free during early access.
             </p>
-            <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {TOOL_GROUPS.map((g) => (
-                <div key={g.title} className={darkCard}>
-                  <h3 className="font-bold">{g.title}</h3>
-                  <ul className="mt-3 space-y-2 text-sm text-white/75">
-                    {g.items.map((i) => (
-                      <li key={i} className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />{i}</li>
-                    ))}
-                  </ul>
+            <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {SOFTWARE_SUITES.map((s) => (
+                <div key={s.title} className={darkCard}>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold uppercase tracking-widest text-amber-400">{s.suite}</p>
+                    <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${s.web ? 'bg-emerald-400/15 text-emerald-300' : 'bg-white/10 text-white/70'}`}>
+                      {s.web ? 'Partly on web' : 'Desktop only'}
+                    </span>
+                  </div>
+                  <h3 className="mt-2 font-bold">{s.title}</h3>
+                  <p className="mt-2 text-sm text-white/75">{s.text}</p>
                 </div>
               ))}
             </div>
