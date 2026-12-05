@@ -60,6 +60,10 @@ export const folderTables: Tables = {
   },
   write: (table, rows) => writeJson(`FinPulse Data/${table}.json`, rows),
   writeFile: (path, data) => writeFile(path, data),
+  folderReady: async () => {
+    await restoreFolder();
+    return Boolean(getFolderName());
+  },
 };
 
 function match(pattern: string, path: string): Record<string, string> | null {

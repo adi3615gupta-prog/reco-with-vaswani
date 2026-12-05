@@ -132,6 +132,7 @@ import {
     createDefaultTdsSectionMatrix,
     calculateTdsMatrixTotals
 } from '@/lib/monthlyAuditEngine';
+import { IS_WEB_BUILD } from '@/lib/webBuild';
 import { chooseNextStep } from '@/lib/monthlyAuditNextStep';
 import {
     exportMonthlyAuditToExcel,
@@ -3926,7 +3927,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 body: JSON.stringify({ pending })
             }), 'Cloud sync state');
         } catch (err) {
-            toast.error('Could not record the cloud sync state', { description: String(err) });
+            if (!IS_WEB_BUILD) toast.error('Could not record the cloud sync state', { description: String(err) });
         }
     };
 

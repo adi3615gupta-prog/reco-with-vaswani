@@ -21,4 +21,10 @@ describe('website Monthly Audit page (ported from desktop)', () => {
     expect(pageSource).toContain('TdsReceivablePanel');
     expect(pageSource).toContain('computeCheckStatus');
   });
+
+  // M4: the website has no cloud copy, so the cloud-sync refusal must not show as an error toast.
+  it('skips the cloud-sync error toast on the website build', () => {
+    expect(pageSource).toMatch(/import \{ IS_WEB_BUILD \} from '@\/lib\/webBuild'/);
+    expect(pageSource).toMatch(/if \(!IS_WEB_BUILD\) toast\.error\('Could not record the cloud sync state'/);
+  });
 });

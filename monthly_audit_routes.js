@@ -935,13 +935,24 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
             .catch((err) => res.status(500).json({ success: false, error: err.message }));
     };
     // Records whether the cloud copy of an approval is still to be confirmed (senior only)
-    // Website data file (shared bundle format: finpulse-web/src/lib/webApi/bundle.ts). One transaction; rows replace by id;
+    // Website data file (shared bundle format: finpulse-web/src/lib/webApi/bundle.ts). One transaction; each table's
+    // rows upsert on its natural key (BUNDLE_KEYS); columns the bundle does not carry keep their stored values;
     // tables outside the list are ignored. Importing the same file twice leaves the same rows.
-    const BUNDLE_TABLES = ['monthly_audits', 'audit_checklists', 'audit_observations', 'audit_pending_points', 'audit_verification_data', 'audit_voucher_samples', 'monthly_audit_clients', 'monthly_audit_cash_scans'];
+    const BUNDLE_KEYS = {
+        monthly_audits: ['id'],
+        audit_checklists: ['id'],
+        audit_observations: ['id'],
+        audit_pending_points: ['id'],
+        audit_verification_data: ['audit_id'],
+        audit_voucher_samples: ['id'],
+        monthly_audit_clients: ['id'],
+        monthly_audit_cash_scans: ['client_gstin', 'fy'],
+    };
+    const BUNDLE_TABLES = Object.keys(BUNDLE_KEYS);
     const dbAll = (sql, params = []) => new Promise((resolve, reject) => {
         db.all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows)));
     });
-    app.post('/api/monthly-audits/import-bundle', lockWrites, async (req, res) => {
+    app.post('/api/monthly-audits/import-bundle', async (req, res) => {
         const b = req.body || {};
         if (b.format !== 'finpulse-monthly-audit') return res.status(400).json({ success: false, error: 'Not a FinPulse Monthly Audit data file (wrong format).' });
         if (typeof b.version !== 'number' || b.version > 1) return res.status(400).json({ success: false, error: `Unsupported data file version ${String(b.version)}. Update the app to open it.` });
@@ -952,12 +963,20 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
                 const rows = Array.isArray(b.tables?.[table]) ? b.tables[table] : null;
                 if (!rows) continue;
                 const cols = (await dbAll(`PRAGMA table_info(${table})`)).map((c) => c.name);
+                const pk = BUNDLE_KEYS[table];
                 let n = 0;
                 for (const row of rows) {
                     const keys = Object.keys(row).filter((k) => cols.includes(k));
-                    if (!keys.includes('id')) continue;
+                    if (!pk.every((k) => keys.includes(k))) continue;
                     const values = keys.map((k) => (row[k] !== null && typeof row[k] === 'object' ? JSON.stringify(row[k]) : row[k]));
-                    await dbRun(`INSERT OR REPLACE INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`, values);
+                    const updates = keys.filter((k) => !pk.includes(k));
+                    const onConflict = updates.length
+                        ? `DO UPDATE SET ${updates.map((k) => `${k} = excluded.${k}`).join(', ')}`
+                        : 'DO NOTHING';
+                    await dbRun(
+                        `INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')}) ON CONFLICT(${pk.join(',')}) ${onConflict}`,
+                        values
+                    );
                     n++;
                 }
                 counts[table] = n;

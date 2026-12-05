@@ -106,12 +106,19 @@ export const monthlyAuditRoutes: Route[] = [
       const b = body || {};
       const header = { ...(b.header || {}), id: params.id };
       const id = params.id;
-      await findRoute('POST', '/api/monthly-audits')({ params: {}, query: {}, body: header }, t);
-      await findRoute('POST', '/api/monthly-audits/:id/checklists/batch')({ params: { id }, query: {}, body: { items: b.checklists || [] } }, t);
+      const steps: Array<() => Promise<any>> = [
+        () => findRoute('POST', '/api/monthly-audits')({ params: {}, query: {}, body: header }, t),
+        () => findRoute('POST', '/api/monthly-audits/:id/checklists/batch')({ params: { id }, query: {}, body: { items: b.checklists || [] } }, t),
+      ];
       if (Array.isArray(b.samples) && b.samples.length) {
-        await findRoute('POST', '/api/monthly-audits/:id/samples/batch')({ params: { id }, query: {}, body: { samples: b.samples } }, t);
+        steps.push(() => findRoute('POST', '/api/monthly-audits/:id/samples/batch')({ params: { id }, query: {}, body: { samples: b.samples } }, t));
       }
-      await findRoute('POST', '/api/monthly-audits/:id/save-verification-data')({ params: { id }, query: {}, body: b.verification || {} }, t);
+      steps.push(() => findRoute('POST', '/api/monthly-audits/:id/save-verification-data')({ params: { id }, query: {}, body: b.verification || {} }, t));
+      // A handler that refuses answers with [status, body]; stop there and pass that answer on.
+      for (const step of steps) {
+        const out = await step();
+        if (Array.isArray(out) && out[0] >= 400) return out;
+      }
       const folderBase = auditFolder({ clientName: header.clientName, gstin: header.clientGstin, fy: header.fy, month: header.month }, null, 'Working Paper');
       await t.writeFile(`${folderBase}/working-paper.json`, new TextEncoder().encode(JSON.stringify(b, null, 2)));
       return { success: true, id, message: 'Working paper saved' };

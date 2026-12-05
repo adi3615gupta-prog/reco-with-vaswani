@@ -51,16 +51,34 @@ export function parseBundle(input: unknown): Bundle {
   return { format: BUNDLE_FORMAT, version: b.version, exportedAt: String(b.exportedAt || ''), tables };
 }
 
-/** Merges by `id`: incoming rows replace existing ones; rows without an id are appended. */
-export function mergeRows(existing: Row[], incoming: Row[]): Row[] {
+/** Natural key per table; keep in step with BUNDLE_KEYS in monthly_audit_routes.js. */
+export const BUNDLE_KEYS: Record<string, string[]> = {
+  monthly_audits: ['id'],
+  audit_checklists: ['id'],
+  audit_observations: ['id'],
+  audit_pending_points: ['id'],
+  audit_verification_data: ['audit_id'],
+  audit_voucher_samples: ['id'],
+  monthly_audit_clients: ['id'],
+  monthly_audit_cash_scans: ['client_gstin', 'fy'],
+};
+
+const keyOf = (row: Row, keys: string[]): string | null => {
+  const parts = keys.map((k) => row[k]);
+  return parts.every((v) => v !== undefined && v !== null) ? parts.map(String).join('\u0001') : null;
+};
+
+/** Merges by the table key: incoming rows replace existing ones; rows without a key are appended. */
+export function mergeRows(existing: Row[], incoming: Row[], keys: string[] = ['id']): Row[] {
   const out: Row[] = [];
   const index = new Map<string, number>();
   for (const row of existing) {
-    if (row.id !== undefined && row.id !== null) index.set(String(row.id), out.length);
+    const key = keyOf(row, keys);
+    if (key !== null) index.set(key, out.length);
     out.push(row);
   }
   for (const row of incoming) {
-    const key = row.id !== undefined && row.id !== null ? String(row.id) : null;
+    const key = keyOf(row, keys);
     if (key !== null && index.has(key)) {
       out[index.get(key) as number] = row;
     } else {
