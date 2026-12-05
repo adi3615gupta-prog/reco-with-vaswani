@@ -196,3 +196,61 @@ export function setupRecoDataRoutes(app, db, defaultUserDataPath = '.', authenti
     }
   });
 }
+
+/**
+ * Read side of Reco Data: organisations (folders created when a reco is run) and their saved runs.
+ * Layout: <reco history>/Reco Data/<Organisation>/<YYYY-MM-DD_HH-mm>/Reco_Run.json
+ */
+export function setupRecoDataReadRoutes(app, db, defaultUserDataPath = '.', authenticateToken = null) {
+  const guard = authenticateToken ? [authenticateToken] : [];
+  const inside = (root, target) => {
+    const rel = path.relative(root, target);
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  };
+
+  app.get('/api/reco-data/clients', ...guard, async (req, res) => {
+    try {
+      const root = await resolveRecoDataRoot(db, defaultUserDataPath);
+      if (!fs.existsSync(root)) return res.json({ success: true, clients: [] });
+      const clients = fs.readdirSync(root, { withFileTypes: true })
+        .filter(d => d.isDirectory())
+        .map(d => d.name)
+        .sort((a, b) => a.localeCompare(b));
+      return res.json({ success: true, clients });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err?.message || 'Could not list organisations' });
+    }
+  });
+
+  app.get('/api/reco-data/runs', ...guard, async (req, res) => {
+    try {
+      const client = String(req.query.client ?? '');
+      if (!client || sanitizeCompanyName(client) !== client) return res.status(400).json({ success: false, error: 'Invalid organisation' });
+      const root = await resolveRecoDataRoot(db, defaultUserDataPath);
+      const dir = path.resolve(root, client);
+      if (!inside(root, dir) || !fs.existsSync(dir)) return res.json({ success: true, runs: [] });
+      const runs = fs.readdirSync(dir, { withFileTypes: true })
+        .filter(d => d.isDirectory() && isValidStamp(d.name) && fs.existsSync(path.join(dir, d.name, 'Reco_Run.json')))
+        .map(d => d.name)
+        .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+      return res.json({ success: true, runs });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err?.message || 'Could not list runs' });
+    }
+  });
+
+  app.get('/api/reco-data/run', ...guard, async (req, res) => {
+    try {
+      const client = String(req.query.client ?? '');
+      const stamp = String(req.query.stamp ?? '');
+      if (!client || sanitizeCompanyName(client) !== client) return res.status(400).json({ success: false, error: 'Invalid organisation' });
+      if (!isValidStamp(stamp)) return res.status(400).json({ success: false, error: 'Invalid run' });
+      const root = await resolveRecoDataRoot(db, defaultUserDataPath);
+      const target = path.resolve(root, client, stamp, 'Reco_Run.json');
+      if (!inside(root, target) || !fs.existsSync(target)) return res.status(404).json({ success: false, error: 'Run not found' });
+      return res.json({ success: true, run: JSON.parse(fs.readFileSync(target, 'utf8')) });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err?.message || 'Could not read run' });
+    }
+  });
+}

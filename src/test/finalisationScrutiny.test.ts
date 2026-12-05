@@ -134,4 +134,122 @@ describe('Creditor & Debtor Finalisation Scrutiny Engine', () => {
     expect(dupObs).toBeDefined();
     expect(dupObs?.severity).toBe('High');
   });
+
+  it('should not flag same amount and date when the supplier invoice numbers differ', () => {
+    const mockData: TallyFinalisationData = {
+      parties: new Map([
+        [
+          'AADIT GLOBAL INFRAPROJECTS PVT. LTD.',
+          {
+            partyName: 'AADIT GLOBAL INFRAPROJECTS PVT. LTD.',
+            parentGroup: 'Sundry Creditors',
+            openingBalance: 0,
+            closingBalance: 82300,
+            vouchers: [
+              { date: '2026-04-08', voucherType: 'Purchase', voucherNumber: 'GST/PUR/024', reference: '32159', amount: 41300, isDebit: false, counterpartyLedger: 'Purchase - RMC 18%', narration: '' },
+              { date: '2026-04-08', voucherType: 'Purchase', voucherNumber: 'GST/PUR/025', reference: '32160', amount: 41300, isDebit: false, counterpartyLedger: 'Purchase - RMC 18%', narration: '' }
+            ]
+          }
+        ]
+      ]),
+      allVouchers: []
+    };
+
+    const observations = runCreditorFinalisationScrutiny(mockData);
+    expect(observations.find(o => o.category === 'Duplicate Invoice Risk')).toBeUndefined();
+  });
+
+  it('should not flag a nursery supplier whose bills are booked to a Purchase ledger as reclassification', () => {
+    const mockData: TallyFinalisationData = {
+      parties: new Map([
+        [
+          'ATHARVA LAWNS & NURSERY',
+          {
+            partyName: 'ATHARVA LAWNS & NURSERY',
+            parentGroup: 'Sundry Creditors',
+            openingBalance: 0,
+            closingBalance: 92640,
+            vouchers: [
+              { date: '2026-07-01', voucherType: 'Journal', voucherNumber: '535', amount: 78400, isDebit: false, counterpartyLedger: 'Purchase - TREES', narration: '' }
+            ]
+          }
+        ]
+      ]),
+      allVouchers: []
+    };
+
+    const observations = runCreditorFinalisationScrutiny(mockData);
+    expect(observations.find(o => o.category === 'Reclassification to Expenditure')).toBeUndefined();
+  });
+
+  it('should not flag payments that settle an opening creditor balance as payment-only', () => {
+    const mockData: TallyFinalisationData = {
+      parties: new Map([
+        [
+          'ATHARV ASSOCIATES AND SURVEYOUR',
+          {
+            partyName: 'ATHARV ASSOCIATES AND SURVEYOUR',
+            parentGroup: 'Sundry Creditors',
+            openingBalance: -11800,
+            closingBalance: 2400,
+            vouchers: [
+              { date: '2026-06-29', voucherType: 'Payment', voucherNumber: '1213', amount: 8000, isDebit: true, counterpartyLedger: 'ICICI BANK LTD', narration: '' },
+              { date: '2026-07-13', voucherType: 'Payment', voucherNumber: '1443', amount: 6200, isDebit: true, counterpartyLedger: 'ICICI BANK LTD', narration: '' }
+            ]
+          }
+        ]
+      ]),
+      allVouchers: []
+    };
+
+    const observations = runCreditorFinalisationScrutiny(mockData);
+    expect(observations.find(o => o.category === 'Payment Only (No Expense Bill)')).toBeUndefined();
+  });
+
+  it('should still flag a payment with no bill and no opening creditor balance', () => {
+    const mockData: TallyFinalisationData = {
+      parties: new Map([
+        [
+          'AQUARIUS INDIA',
+          {
+            partyName: 'AQUARIUS INDIA',
+            parentGroup: 'Sundry Creditors',
+            openingBalance: 0,
+            closingBalance: 466200,
+            vouchers: [
+              { date: '2026-11-17', voucherType: 'Payment', voucherNumber: '3358', amount: 466200, isDebit: true, counterpartyLedger: 'ICICI BANK LTD', narration: '' }
+            ]
+          }
+        ]
+      ]),
+      allVouchers: []
+    };
+
+    const observations = runCreditorFinalisationScrutiny(mockData);
+    expect(observations.find(o => o.category === 'Payment Only (No Expense Bill)')).toBeDefined();
+  });
+
+  it('should still flag the same supplier invoice number booked twice', () => {
+    const mockData: TallyFinalisationData = {
+      parties: new Map([
+        [
+          'AADIT GLOBAL INFRAPROJECTS PVT. LTD.',
+          {
+            partyName: 'AADIT GLOBAL INFRAPROJECTS PVT. LTD.',
+            parentGroup: 'Sundry Creditors',
+            openingBalance: 0,
+            closingBalance: 82300,
+            vouchers: [
+              { date: '2026-04-08', voucherType: 'Purchase', voucherNumber: 'GST/PUR/024', reference: '32159', amount: 41300, isDebit: false, counterpartyLedger: 'Purchase - RMC 18%', narration: '' },
+              { date: '2026-04-08', voucherType: 'Purchase', voucherNumber: 'GST/PUR/025', reference: '032159', amount: 41300, isDebit: false, counterpartyLedger: 'Purchase - RMC 18%', narration: '' }
+            ]
+          }
+        ]
+      ]),
+      allVouchers: []
+    };
+
+    const observations = runCreditorFinalisationScrutiny(mockData);
+    expect(observations.find(o => o.category === 'Duplicate Invoice Risk')).toBeDefined();
+  });
 });

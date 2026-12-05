@@ -1941,6 +1941,9 @@ export function exportSamplingToExcel(
  * Evaluates live Tally data or imported vouchers against 12 CA Audit Finalisation Rules.
  * Modeled after `Queries for Finalisation 1.xlsx`.
  */
+/** Supplier invoice no. for comparison: trimmed, case-insensitive, leading zeros ignored. */
+const normRef = (r?: string) => String(r || '').trim().toUpperCase().replace(/^0+(?=.)/, '');
+
 export function runCreditorFinalisationScrutiny(
   tallyData: TallyFinalisationData
 ): FinalisationScrutinyObservation[] {
@@ -1982,7 +1985,7 @@ export function runCreditorFinalisationScrutiny(
     let hasPurchaseVouchers = false;
     let hasPaymentVouchers = false;
 
-    const invoiceDates: { date: string; amount: number; vNo: string }[] = [];
+    const invoiceDates: { date: string; amount: number; vNo: string; ref: string }[] = [];
 
     const dailyCashByDate = new Map<string, { total: number; vouchers: typeof party.vouchers }>();
     for (const v of party.vouchers) {
@@ -2001,7 +2004,7 @@ export function runCreditorFinalisationScrutiny(
       } else {
         totalExpenses += v.amount;
         hasPurchaseVouchers = true;
-        invoiceDates.push({ date: v.date, amount: v.amount, vNo: v.voucherNumber });
+        invoiceDates.push({ date: v.date, amount: v.amount, vNo: v.voucherNumber, ref: normRef(v.reference) });
       }
     }
 
@@ -2084,8 +2087,10 @@ export function runCreditorFinalisationScrutiny(
       );
     }
 
-    // Rule 8: Only Payment Entry (No Expense Bill)
-    if (hasPaymentVouchers && !hasPurchaseVouchers && totalPayments > 0) {
+    // Rule 8: Only Payment Entry (No Expense Bill).
+    // Not when the party opened the year as a creditor: those payments settle last year's bills.
+    const openingCredit = Math.max(0, -party.openingBalance);
+    if (hasPaymentVouchers && !hasPurchaseVouchers && totalPayments > 0 && openingCredit === 0) {
       addObs(
         partyName,
         'Payment Only (No Expense Bill)',
@@ -2134,7 +2139,9 @@ export function runCreditorFinalisationScrutiny(
       nameUpper.includes('ARCHITECT') ||
       nameUpper.includes('NURSERY') ||
       nameUpper.includes('CONSULTANT');
-    if (isReclassRequired && isCreditor && absBal > 0) {
+    // A supplier whose bills are booked to a Purchase ledger is a trade creditor, not an expense posted to Creditors.
+    const bookedToPurchase = party.vouchers.some(v => /PURCHASE/i.test(v.counterpartyLedger || ''));
+    if (isReclassRequired && isCreditor && absBal > 0 && !bookedToPurchase) {
       addObs(
         partyName,
         'Reclassification to Expenditure',
@@ -2151,7 +2158,9 @@ export function runCreditorFinalisationScrutiny(
       const inv1 = invoiceDates[i];
       const inv2 = invoiceDates[i + 1];
       const timeDiffDays = Math.abs(new Date(inv2.date).getTime() - new Date(inv1.date).getTime()) / (1000 * 3600 * 24);
-      if (inv1.amount === inv2.amount && timeDiffDays <= 2) {
+      // Different supplier invoice numbers are different bills, even with the same amount and date.
+      const differentInvoice = inv1.ref && inv2.ref && inv1.ref !== inv2.ref;
+      if (inv1.amount === inv2.amount && timeDiffDays <= 2 && !differentInvoice) {
         addObs(
           partyName,
           'Duplicate Invoice Risk',

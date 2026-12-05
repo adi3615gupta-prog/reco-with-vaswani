@@ -1,5 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import { noteSign, applyNoteSign } from '@/lib/debitNoteSign';
+import { noteSign, applyNoteSign, isOutwardDebitNote } from '@/lib/debitNoteSign';
+
+describe('isOutwardDebitNote (GSTR-1 outward CDNR)', () => {
+  it('debit note is true, credit note is false', () => {
+    expect(isOutwardDebitNote('Debit Note')).toBe(true);
+    expect(isOutwardDebitNote('Credit Note')).toBe(false);
+  });
+
+  it('blank or unknown type counts as credit note', () => {
+    expect(isOutwardDebitNote(undefined)).toBe(false);
+    expect(isOutwardDebitNote('')).toBe(false);
+    expect(isOutwardDebitNote('Regular')).toBe(false);
+  });
+});
 
 describe('noteSign (CDNR portal adjustments)', () => {
   it('flip ON: sheet Credit is minus (treated as Debit), sheet Debit is plus (treated as Credit)', () => {

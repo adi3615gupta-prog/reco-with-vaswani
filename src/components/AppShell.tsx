@@ -762,11 +762,11 @@ export function AppShell({
         {/* Dynamic Module Content View */}
         <main className={cn(
           "flex-1 overflow-y-auto relative bg-[var(--np-bg)] text-[var(--np-text)] transition-colors",
-          appRoute === 'returns' ? "p-0" : "px-3 py-1.5 sm:px-6 sm:py-2"
+          appRoute === 'returns' ? "p-0" : appRoute === 'monthly-audit' ? "px-2 py-1.5 sm:px-3 sm:py-2" : "px-3 py-1.5 sm:px-6 sm:py-2"
         )}>
           <div className={cn(
             "w-full",
-            appRoute === 'returns' ? "" : "max-w-[1720px] mx-auto"
+            appRoute === 'returns' || appRoute === 'monthly-audit' ? "" : "max-w-[1720px] mx-auto"
           )}>
             <SuiteErrorBoundary suiteName={breadcrumbs.suiteLabel}>
               <React.Suspense fallback={<SuiteLoadingFallback suiteName={breadcrumbs.suiteLabel} />}>

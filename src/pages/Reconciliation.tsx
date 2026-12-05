@@ -214,6 +214,7 @@ export default function Reconciliation(props: any) {
           results,
           debitNotes: parsedDebitNotes,
           summary,
+          outputResults: outputResults || null,
         }, null, 2);
         const recoFiles = [
           { name: 'Reco_Run.json', base64: textToBase64(runJson) },

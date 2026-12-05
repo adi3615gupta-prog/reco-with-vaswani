@@ -13,6 +13,14 @@ export function noteSign(sheetNoteType: string | null | undefined, flipCreditDeb
   return treatedAsDebit ? -1 : 1;
 }
 
+/**
+ * True when a GSTR-1 outward CDNR row is a Debit note (adds to Table 3.1 sales).
+ * A blank or unknown type counts as a Credit note (reduces sales), so legacy rows keep their old treatment.
+ */
+export function isOutwardDebitNote(invType: string | null | undefined): boolean {
+  return /debit/i.test(String(invType ?? ''));
+}
+
 /** Applies the sign to every amount column of a note record. */
 export function applyNoteSign<T extends { taxableValue?: number; igst?: number; cgst?: number; sgst?: number; invoiceValue?: number }>(
   record: T,
