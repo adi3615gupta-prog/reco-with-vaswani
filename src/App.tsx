@@ -1,11 +1,13 @@
-import React, { Component, ErrorInfo, ReactNode, lazy, Suspense } from "react";
+import React, { Component, ErrorInfo, ReactNode, lazy, Suspense, useEffect, useRef } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { HashRouter, Route, Routes } from "react-router-dom";
+import { createHashRouter, Route, Routes, RouterProvider, useBlocker, useNavigate } from "react-router-dom";
+import { hasUnsavedChanges, requestLeave, subscribeAppCloseRequests } from "@/lib/unsavedChanges";
 import { AlertTriangle, Copy, Check, RotateCcw, Home } from "lucide-react";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ConfirmProvider } from "@/components/ui/confirm-dialog";
+import UnsavedChangesDialog from "@/components/UnsavedChangesDialog";
 import { AuthProvider } from "@/lib/authContext";
 import Index from "./pages/Index.tsx";
 import ClothingRailHeroDemo from "@/components/ui/product-rail-gallery.demo";
@@ -132,6 +134,56 @@ class GlobalErrorBoundary extends Component<
   }
 }
 
+// Leaving /monthly-audit with unsaved work asks first, however the user leaves (Back, hash edit, link)
+function MonthlyAuditRoute() {
+  const navigate = useNavigate();
+  const asking = useRef(false);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    currentLocation.pathname !== nextLocation.pathname && hasUnsavedChanges(),
+  );
+  useEffect(() => {
+    if (blocker.state !== 'blocked' || asking.current) return;
+    asking.current = true;
+    void requestLeave().then((decision) => {
+      asking.current = false;
+      if (decision === 'proceed') blocker.proceed();
+      else blocker.reset();
+    });
+  }, [blocker]);
+  return <MonthlyAuditSuite onBack={() => navigate('/')} />;
+}
+
+function AppRoutes() {
+  return (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <Routes>
+        <Route path="/" element={<Index />} />
+        <Route path="/live-preview" element={<LivePreviewWindow />} />
+        <Route path="/mapping-fullscreen" element={<TBImportFullscreen />} />
+        <Route path="/income-tax-calculator" element={<IncomeTaxDashboard />} />
+        <Route path="/gst-notices" element={<GstNoticesDashboard />} />
+        <Route path="/ims-review/:token" element={<ClientImsReview />} />
+        <Route path="/tally-xml" element={<TallyXmlSuite onBack={() => { window.location.hash = '#/'; }} />} />
+        <Route path="/monthly-audit" element={<MonthlyAuditRoute />} />
+        <Route path="/landing" element={<LandingPage />} />
+        <Route path="/tunnel-demo" element={<PerspectiveTunnelDemo />} />
+        <Route path="/rail-demo" element={<ClothingRailHeroDemo />} />
+        <Route path="/command-hub-preview" element={<CommandHubPreview />} />
+        <Route path="/splash"element={<Splash themeStyles="" onComplete={() => { window.location.hash = '#/'; }} />} />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </Suspense>
+  );
+}
+
+const hashRouter = createHashRouter([{ path: "*", element: <AppRoutes /> }]);
+
+// Desktop window close / quit: ask about unsaved work first (no-op in the browser)
+function AppCloseGuard() {
+  useEffect(() => subscribeAppCloseRequests(), []);
+  return null;
+}
+
 const App = () => (
   <GlobalErrorBoundary>
     <AuthProvider>
@@ -140,27 +192,10 @@ const App = () => (
           <ConfirmProvider>
             <Toaster />
             <Sonner />
+            <UnsavedChangesDialog />
+            <AppCloseGuard />
             <div className="min-h-screen bg-[var(--np-bg)] text-[var(--np-text)] selection:bg-[var(--np-sky)]/30 selection:text-white">
-              <HashRouter>
-                <Suspense fallback={<RouteLoadingFallback />}>
-                  <Routes>
-                    <Route path="/" element={<Index />} />
-                    <Route path="/live-preview" element={<LivePreviewWindow />} />
-                    <Route path="/mapping-fullscreen" element={<TBImportFullscreen />} />
-                    <Route path="/income-tax-calculator" element={<IncomeTaxDashboard />} />
-                    <Route path="/gst-notices" element={<GstNoticesDashboard />} />
-                    <Route path="/ims-review/:token" element={<ClientImsReview />} />
-                    <Route path="/tally-xml" element={<TallyXmlSuite onBack={() => { window.location.hash = '#/'; }} />} />
-                    <Route path="/monthly-audit" element={<MonthlyAuditSuite onBack={() => { window.location.hash = '#/'; }} />} />
-                    <Route path="/landing" element={<LandingPage />} />
-                    <Route path="/tunnel-demo" element={<PerspectiveTunnelDemo />} />
-                    <Route path="/rail-demo" element={<ClothingRailHeroDemo />} />
-                    <Route path="/command-hub-preview" element={<CommandHubPreview />} />
-                    <Route path="/splash"element={<Splash themeStyles="" onComplete={() => { window.location.hash = '#/'; }} />} />
-                    <Route path="*" element={<NotFound />} />
-                  </Routes>
-                </Suspense>
-              </HashRouter>
+              <RouterProvider router={hashRouter} />
             </div>
           </ConfirmProvider>
         </TooltipProvider>

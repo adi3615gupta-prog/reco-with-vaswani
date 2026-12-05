@@ -52,6 +52,8 @@ import {
 import ForensicAudit from './ForensicAudit';
 import DepreciationAuditor from './DepreciationAuditor';
 import MonthlyAuditSuite from './MonthlyAuditSuite';
+import { hasUnsavedChanges, requestLeave } from '@/lib/unsavedChanges';
+import { useUnsavedTracker } from '@/hooks/useUnsavedTracker';
 import {
   buildAuditLedgersXml,
   buildAuditLedgerEntriesXml,
@@ -219,7 +221,17 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
 
   // --- View tabs ---
   const [activeTab, setActiveTab] = useState<'debtors' | 'creditors' | 'small' | 'booking' | 'matching'>('debtors');
-  const [selectedSubModule, setSelectedSubModule] = useState<'menu' | 'debtors-creditors' | 'cash-auditor' | 'analytical-procedures' | 'forensic-audit' | 'depreciation-auditor' | 'direct-expenses' | 'audit-sampling' | 'creditor-finalisation' | 'monthly-audit'>('menu');
+  const [selectedSubModule, setSelectedSubModuleRaw] = useState<'menu' | 'debtors-creditors' | 'cash-auditor' | 'analytical-procedures' | 'forensic-audit' | 'depreciation-auditor' | 'direct-expenses' | 'audit-sampling' | 'creditor-finalisation' | 'monthly-audit'>('menu');
+  // Leaving a sub-module with unsaved work (SA 530 sampling, debtors snapshot) asks first
+  const setSelectedSubModule = (next: typeof selectedSubModule) => {
+    if (next === selectedSubModule || !hasUnsavedChanges()) {
+      setSelectedSubModuleRaw(next);
+      return;
+    }
+    void requestLeave().then((decision) => {
+      if (decision === 'proceed') setSelectedSubModuleRaw(next);
+    });
+  };
   // Bottom dock opens a workbench module: honour a pending request (mount) and live requests (event)
   useEffect(() => {
     const open = (key: string) => {
@@ -376,6 +388,14 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
     return '2026-27';
   };
 
+  // Unsaved edits: the SA 530 Save button writes to SQLite; leaving the sub-module asks first
+  const sa530Unsaved = useUnsavedTracker(
+    'sa530-sampling',
+    'SA 530 sampling workpaper',
+    () => JSON.stringify({ sampledItems, samplingConfig, samplingWorkingPapers, companyName, fromDate, evaluationDate, population: periodVouchers.length }),
+    () => handleSaveSamplingPaper(),
+  );
+
   const loadSa530History = async () => {
     const clientGstin = localStorage.getItem('last_active_gstin') || localStorage.getItem('monthly_audit_selected_client') || 'DEFAULT_CLIENT';
     const fy = getAuditFy();
@@ -393,9 +413,12 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
             setSamplingConfig(latest.parameters);
           }
           setLastSavedSample(new Date(latest.updated_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
+          sa530Unsaved.captureAfterCommit();
         }
+        if (data.samples.length === 0) sa530Unsaved.markSaved();
       }
     } catch (err) {
+      sa530Unsaved.markSaved();
       console.warn('SA 530 auto-load deferred:', err);
     }
   };
@@ -404,10 +427,10 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
     loadSa530History();
   }, [fromDate, evaluationDate]);
 
-  const handleSaveSamplingPaper = async () => {
+  const handleSaveSamplingPaper = async (): Promise<boolean> => {
     if (sampledItems.length === 0) {
       toast.warning('No sampled vouchers generated. Connect to Tally or run simulation first.');
-      return;
+      return false;
     }
     setIsSavingSample(true);
     try {
@@ -435,13 +458,17 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
       const data = await res.json();
       if (data.success) {
         setLastSavedSample(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
+        sa530Unsaved.markSaved();
         toast.success('SA 530 Sampling Workpaper saved to SQLite database successfully!');
         loadSa530History();
+        return true;
       } else {
         toast.error(`Save failed: ${data.error || 'Server error'}`);
+        return false;
       }
     } catch (err: any) {
       toast.error(`Save error: ${err.message || 'Network unavailable'}`);
+      return false;
     } finally {
       setIsSavingSample(false);
     }
@@ -475,6 +502,14 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
   // AI match suggestions for the selected party (suggestions only; the user applies and confirms)
   const [aiBusy, setAiBusy] = useState(false);
   const [aiSuggestions, setAiSuggestions] = useState<{ bills: number[]; payments: number[]; confidence: number; reason: string }[]>([]);
+  // Unsaved edits: the debtors & creditors Save button writes to SQLite; leaving the sub-module asks first
+  const debtorsUnsaved = useUnsavedTracker(
+    'debtors-snapshot',
+    'Debtors & creditors snapshot',
+    () => JSON.stringify({ debtors, creditors, smallCleared, matchedKeys, matchLog, companyName, fromDate, evaluationDate }),
+    () => handleSaveDebtorsSnapshot(),
+  );
+
   // Restore the last saved clear / write-off / match decisions for this client and year
   useEffect(() => {
     const gstin = localStorage.getItem('last_active_gstin') || localStorage.getItem('monthly_audit_selected_client') || 'DEFAULT_CLIENT';
@@ -483,12 +518,14 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
       .then(r => r.json())
       .then(d => {
         const adj = d?.snapshots?.[0]?.metadata?.adjustments;
-        if (cancelled || !adj) return;
+        if (cancelled) return;
+        if (!adj) { debtorsUnsaved.markSaved(); return; }
         setSmallCleared(adj.smallCleared || {});
         setMatchedKeys(adj.matchedKeys || []);
         setMatchLog(adj.matchLog || []);
+        debtorsUnsaved.captureAfterCommit();
       })
-      .catch(() => {});
+      .catch(() => { debtorsUnsaved.markSaved(); });
     return () => { cancelled = true; };
   }, [companyName, evaluationDate]);
   const [partyNotes, setPartyNotes] = useState<Record<string, string>>({});
@@ -1100,7 +1137,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
 
   // --- Debtors & Creditors: explicit Save to SQLite (sync is click-only) ---
   const [isSavingDebtors, setIsSavingDebtors] = useState(false);
-  const handleSaveDebtorsSnapshot = async () => {
+  const handleSaveDebtorsSnapshot = async (): Promise<boolean> => {
     setIsSavingDebtors(true);
     try {
       const clientGstin = localStorage.getItem('last_active_gstin') || localStorage.getItem('monthly_audit_selected_client') || 'DEFAULT_CLIENT';
@@ -1118,14 +1155,18 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
       });
       const data = await res.json();
       if (data.success) {
+        debtorsUnsaved.markSaved();
         toast.success('Debtors & creditors saved', {
           description: data.folder ? `Folder: ${data.folder}` : (data.folderError ? `Folder not written: ${data.folderError}` : undefined),
         });
+        return true;
       } else {
         toast.error(`Save failed: ${data.error || 'Server error'}`);
+        return false;
       }
     } catch (err: any) {
       toast.error(`Save error: ${err.message || 'Network unavailable'}`);
+      return false;
     } finally {
       setIsSavingDebtors(false);
     }
@@ -1598,7 +1639,7 @@ export default function AuditModule({ onBack, onOpenRoute }: AuditModuleProps) {
 
 
   if (selectedSubModule === 'monthly-audit') {
-    return <MonthlyAuditSuite onBack={() => setSelectedSubModule('menu')} />;
+    return <MonthlyAuditSuite onBack={() => { void requestLeave().then((decision) => { if (decision === 'proceed') setSelectedSubModule('menu'); }); }} />;
   }
 
   if (selectedSubModule === 'menu') {

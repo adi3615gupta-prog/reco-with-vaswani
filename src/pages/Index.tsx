@@ -42,12 +42,12 @@ import { GSTVerification } from '@/components/GSTVerification';
 import { executeOutputReconciliation } from '@/lib/outputReconciliationService';
 import { reconcileDebitNotes, exportDebitNoteReconciliation } from '@/lib/debitNoteEngine';
 import { removeDebitNoteDuplicatesFromPr } from '@/lib/debitNoteDedupe';
-import { saveLocalRecoSnapshot } from '@/lib/gdrive';
 import { idbSet, idbGet, idbRemove } from '@/lib/idbStorage';
 
 // Import compliance suites
 import Splash from './Splash';
 import { AppShell, type AppRoute } from '@/components/AppShell';
+import { hasUnsavedChanges, requestLeave } from '@/lib/unsavedChanges';
 
 // Code-split compliance suites (loaded on-demand as async chunks)
 const ClientDashboard = lazy(() => import('./ClientDashboard'));
@@ -251,9 +251,24 @@ export default function Index() {
   const [isGDriveConnectOpen, setIsGDriveConnectOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
-  const [appRoute, setAppRoute] = useState<AppRoute>(() => {
+  const [appRoute, setAppRouteRaw] = useState<AppRoute>(() => {
     return (safeGetItem('np_app_route') as any) || 'hub';
   });
+
+  // Every suite/module switch goes through here, so unsaved work is checked first.
+  // afterLeave runs only when the switch actually happens (not on "Stay").
+  const setAppRoute = (route: AppRoute, afterLeave?: () => void) => {
+    if (!hasUnsavedChanges()) {
+      setAppRouteRaw(route);
+      afterLeave?.();
+      return;
+    }
+    void requestLeave().then((decision) => {
+      if (decision !== 'proceed') return;
+      setAppRouteRaw(route);
+      afterLeave?.();
+    });
+  };
 
   const [activeCategoryCard, setActiveCategoryCard] = useState<'returns' | 'wip' | 'reco' | 'collector' | 'audit' | 'tax' | null>(null);
   // Sidebar suite clicks open the same card page as the hub, not the module directly
@@ -276,11 +291,21 @@ export default function Index() {
     if (drill) {
       // Already on the hub: the route will not change, so open the card now
       if (appRoute === 'hub') setActiveCategoryCard(drill);
-      else { setPendingDrill(drill); setAppRoute('hub'); }
+      else setAppRoute('hub', () => setPendingDrill(drill));
     }
     else setAppRoute(route);
   };
   const [returnsInitialTab, setReturnsInitialTab] = useState<'working3b' | 'matrix' | 'ims2b' | 'gstr2b_downloader' | 'gstr3b_downloader' | 'gstr1_working' | 'gstr1_downloader' | 'returns_tracking'>('working3b');
+  // Sidebar tab switches inside Returns go through the same unsaved-changes guard as route changes
+  const setReturnsTabGuarded = (tab: typeof returnsInitialTab) => {
+    if (tab === returnsInitialTab || !hasUnsavedChanges()) {
+      setReturnsInitialTab(tab);
+      return;
+    }
+    void requestLeave().then((decision) => {
+      if (decision === 'proceed') setReturnsInitialTab(tab);
+    });
+  };
   const [returnsTargetClient, setReturnsTargetClient] = useState<{
     gstin?: string;
     clientName?: string;
@@ -852,6 +877,9 @@ export default function Index() {
     if (prFile && twoBFile) setStep('map');
   };
 
+  // True after a reconciliation run until the user saves it from the Reconciliation page
+  const [recoRunUnsaved, setRecoRunUnsaved] = useState(false);
+
   const handleReconcile = async () => {
     try {
       const res = await safeApiFetch('/api/usage/increment', {
@@ -1115,23 +1143,8 @@ export default function Index() {
       const issues = detectGstinIssues(res);
       setGstIssues(issues);
 
-      // Automatically persist reconciliation run to SQLite database & PC disk history
-      try {
-        saveLocalRecoSnapshot({
-          version: '1.0',
-          timestamp: new Date().toISOString(),
-          companyName: companyName || 'Company',
-          financialYear: 'FY 2026-27',
-          mode: mode || 'input',
-          moduleType: 'gst-reco',
-          moduleName: 'GST 2B Reco',
-          results: res,
-          debitNotes: parsedDebitNotes,
-          summary: getSummary(res),
-        }).catch(err => console.warn('[Auto-Save Reco Warning]:', err));
-      } catch (autoSaveErr) {
-        console.warn('[Auto-Save Reco Error]:', autoSaveErr);
-      }
+      // Fresh run is unsaved until the user clicks Save Run (no automatic save)
+      setRecoRunUnsaved(true);
 
       try {
         safeSetItem('np_reco_issues', JSON.stringify(issues));
@@ -1412,7 +1425,14 @@ export default function Index() {
     }
   };
 
+  // Logout asks about unsaved work first; "Stay" keeps the user signed in.
   const handleLogout = () => {
+    void requestLeave().then((decision) => {
+      if (decision === 'proceed') performLogout();
+    });
+  };
+
+  const performLogout = () => {
     const token = safeGetItem('np_token') || safeGetItem('np_token', true);
     if (token && token !== 'null' && token !== 'undefined') {
       const activeKey = serialKey || safeGetItem('np_serial_key', true) || '';
@@ -1448,7 +1468,7 @@ export default function Index() {
     setUserName('');
     setUserDesignation('');
     setUserDepartment('');
-    setAppRoute('hub');
+    setAppRouteRaw('hub');
     setVisitedLanding(false);
     setShowAdmin(false);
 
@@ -1943,7 +1963,7 @@ export default function Index() {
         appRoute={appRoute}
         setAppRoute={navigateFromSidebar}
         returnsTab={returnsInitialTab}
-        setReturnsTab={setReturnsInitialTab}
+        setReturnsTab={setReturnsTabGuarded}
         companyName={companyName}
         setCompanyName={setCompanyName}
         financialYear="2026-27"
@@ -2056,8 +2076,7 @@ export default function Index() {
                               key={m.key}
                               type="button"
                               onClick={() => {
-                                setReturnsInitialTab(m.tab as any);
-                                setAppRoute('returns');
+                                setAppRoute('returns', () => setReturnsInitialTab(m.tab as any));
                               }}
                               className="relative text-left bg-white border border-slate-200 hover:border-slate-300 hover:shadow-sm rounded-xl p-4 flex flex-col gap-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                             >
@@ -2223,7 +2242,7 @@ export default function Index() {
                           </div>
                         </motion.div>
                         <motion.div
-                          onClick={() => { if (moduleConfig['RecoEngine'] !== 0) { setAppRoute('reco'); setMode(null); setStep('upload'); } }}
+                          onClick={() => { if (moduleConfig['RecoEngine'] !== 0) { setAppRoute('reco', () => { setMode(null); setStep('upload'); }); } }}
                           initial={{ opacity: 0, scale: 0.9 }}
                           whileInView={{ opacity: 1, scale: 1 }}
                           viewport={{ once: true }}
@@ -2586,8 +2605,9 @@ export default function Index() {
             companyName={companyName} setCompanyName={setCompanyName} tolerance={tolerance} setTolerance={setTolerance}
             fuzzyStrictness={fuzzyStrictness} setFuzzyStrictness={setFuzzyStrictness} processing={processing}
             progressValue={progressValue} results={results} setResults={setResults} summary={summary} setSummary={setSummary} parsedDebitNotes={parsedDebitNotes}
+            recoRunUnsaved={recoRunUnsaved} setRecoRunUnsaved={setRecoRunUnsaved}
             gstr3bData={gstr3bData}
-            handleProcess={handleReconcile} handleExport={null} handleBack={() => { setAppRoute('hub'); setMode(null); }}
+            handleProcess={handleReconcile} handleExport={null} handleBack={() => setAppRoute('hub', () => setMode(null))}
             prMapping={prMapping}
             setPrMapping={setPrMapping}
             prFile={prFile} prDnFile={prDnFile} prCnFile={prCnFile}

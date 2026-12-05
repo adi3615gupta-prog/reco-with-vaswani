@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
+import { useUnsavedTracker } from '@/hooks/useUnsavedTracker';
 import { safeApiFetch } from '@/lib/api';
 
 import * as XLSX from 'xlsx-js-style';
@@ -200,6 +201,14 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
   const [isSaving, setIsSaving] = useState(false);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
 
+  // Unsaved edits: the Save button (or "Save and switch") writes to SQLite; leaving the screen asks first
+  const unsaved = useUnsavedTracker(
+    'depreciation-schedule',
+    'Depreciation schedule',
+    () => JSON.stringify({ companyName, entityType, compAssets, tallyAssets, itBlocks, assetBlockMapping, fyStart, fyEnd, totalCompDep, totalItDep, dtaDtl, dtaDtlType }),
+    () => handleSaveDepreciationSchedule(),
+  );
+
   // Auto-load existing depreciation schedule from SQLite
   useEffect(() => {
     const clientGstin = localStorage.getItem('last_active_gstin') || localStorage.getItem('monthly_audit_selected_client') || 'DEFAULT_CLIENT';
@@ -217,18 +226,22 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
             if (ad.itBlocks && Array.isArray(ad.itBlocks)) setItBlocks(ad.itBlocks);
             if (ad.assetBlockMapping) setAssetBlockMapping(ad.assetBlockMapping);
             setLastSaved(new Date(data.data.updated_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
+            unsaved.captureAfterCommit();
+          } else {
+            unsaved.markSaved();
           }
         })
         .catch(err => {
+          unsaved.markSaved();
           console.warn('Depreciation auto-load deferred:', err);
         });
     }
   }, [fyStart, fyEnd]);
 
-  const handleSaveDepreciationSchedule = async () => {
+  const handleSaveDepreciationSchedule = async (): Promise<boolean> => {
     if (compAssets.length === 0 && itBlocks.length === 0) {
       toast.error('No depreciation schedule data to save. Fetch from Tally or load template first.');
-      return;
+      return false;
     }
     setIsSaving(true);
     try {
@@ -261,12 +274,16 @@ export default function DepreciationModule({ onBack }: DepreciationModuleProps) 
       const data = await res.json();
       if (data.success) {
         setLastSaved(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
+        unsaved.markSaved();
         toast.success('Dual Depreciation Schedule saved to central database!');
+        return true;
       } else {
         toast.error(data.error || 'Failed to save depreciation schedule');
+        return false;
       }
     } catch (err: any) {
       toast.error('Local database connection error: ' + err.message);
+      return false;
     } finally {
       setIsSaving(false);
     }

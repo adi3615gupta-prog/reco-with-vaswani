@@ -106,6 +106,7 @@ function initializeUpdater() {
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
+let closeApproved = false; // set after the user chose Save and switch / Don't save at the close prompt
 let backendProcess = null;
 let currentAppMode = 'server';
 const BACKEND_PORT = 3001; // Single port — Express serves both API and frontend
@@ -355,15 +356,25 @@ async function createWindow(appMode = currentAppMode) {
     });
   }
 
-  // Intercept window close to minimize to tray instead of killing the background server
+  // Close (or quit) asks the renderer first: unsaved work gets the Save / Don't save / Stay prompt.
+  // The window only closes after the user decides, then the normal behaviour runs (tray or quit).
   mainWindow.on('close', (event) => {
-    if (!isQuitting) {
-      event.preventDefault();
-      mainWindow.hide();
-      logMain('mainWindow close intercepted: minimized to background System Tray.');
-      return false;
+    if (closeApproved) {
+      closeApproved = false;
+      if (!isQuitting) {
+        event.preventDefault();
+        mainWindow.hide();
+        logMain('mainWindow close intercepted: minimized to background System Tray.');
+        return false;
+      }
+      logMain('mainWindow closing for app quit.');
+      return;
     }
-    logMain('mainWindow closing for app quit.');
+    const wc = mainWindow.webContents;
+    if (wc.isDestroyed() || wc.isCrashed()) return; // renderer gone: nothing to ask
+    event.preventDefault();
+    wc.send('app_close_request', { quit: isQuitting }); // renderer shares one open prompt across repeated requests
+    return false;
   });
 
   try {
@@ -948,13 +959,24 @@ app.on('before-quit', () => {
   try {
     globalShortcut.unregisterAll();
   } catch (e) {}
-  if (backendProcess) backendProcess.kill();
 });
 
+// Backend stops only when the quit really goes ahead (a "Stay" at the close prompt cancels it)
 app.on('will-quit', () => {
   try {
     globalShortcut.unregisterAll();
   } catch (e) {}
+  if (backendProcess) backendProcess.kill();
+});
+
+ipcMain.on('app_close_response', (_event, response = {}) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!response.proceed) {
+    if (response.quit) isQuitting = false; // quit cancelled: later window close must hide to tray again
+    return;
+  }
+  closeApproved = true;
+  mainWindow.close();
 });
 
 app.on('window-all-closed', () => {

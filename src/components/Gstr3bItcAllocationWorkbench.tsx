@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { registerUnsavedSource, requestLeave } from '@/lib/unsavedChanges';
 import {
   ArrowLeft, Download, Save, RefreshCw, CheckCircle2, AlertTriangle,
   Search, ShieldCheck, CheckSquare, Square, X, Filter, Sparkles,
@@ -226,37 +227,17 @@ export default function Gstr3bItcAllocationWorkbench({
     });
   }, [invoices, searchQuery, activeTab]);
 
-  // Helper to persist allocations directly to backend SQLite
-  const persistAllocations = async (itemsToSave: { invoiceId: string; targetTable: StatutoryTargetTable; notes?: string }[], showToast = false) => {
-    if (!itemsToSave.length || !clientGstin) return false;
-    try {
-      const payload = {
-        clientGstin,
-        returnPeriod,
-        allocations: itemsToSave.map(item => ({
-          invoiceId: item.invoiceId,
-          targetTable: item.targetTable,
-          notes: item.notes || ''
-        }))
-      };
-      const res = await safeApiFetch('/api/gstr3b/itc-allocations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (data && data.success) {
-        if (showToast) toast.success(`Saved allocations for ${data.updatedCount || itemsToSave.length} vouchers to database!`);
-        return true;
-      }
-    } catch (err: any) {
-      console.error('[ITC Workbench] Auto-save error:', err);
-    }
-    return false;
+  // Allocation edits stay in this screen until saved (Save button, Apply to 3B, or the unsaved-changes prompt)
+  const [allocationsUnsaved, setAllocationsUnsaved] = useState(false);
+  const allocationsDirtyRef = useRef(false);
+  const discardedRef = useRef(false);
+  const setDirty = (value: boolean) => {
+    allocationsDirtyRef.current = value;
+    setAllocationsUnsaved(value);
   };
 
-  // Change individual invoice destination & auto-persist
-  const handleUpdateSingleInvoice = (id: string, targetTable: StatutoryTargetTable, notes?: string, persistNow = true) => {
+  // Change individual invoice destination (not saved until Save)
+  const handleUpdateSingleInvoice = (id: string, targetTable: StatutoryTargetTable, notes?: string) => {
     if (isLocked) {
       toast.error('Working Sheet is Locked', { description: 'Unlock 3B Working Sheet to reallocate vouchers.' });
       return;
@@ -273,10 +254,7 @@ export default function Gstr3bItcAllocationWorkbench({
       }
       return inv;
     }));
-
-    if (persistNow) {
-      persistAllocations([{ invoiceId: id, targetTable, notes }]);
-    }
+    setDirty(true);
   };
 
   // Bulk move selected invoices to destination & auto-persist
@@ -286,11 +264,9 @@ export default function Gstr3bItcAllocationWorkbench({
       return;
     }
     if (selectedIds.size === 0) return;
-    const itemsToSave: { invoiceId: string; targetTable: StatutoryTargetTable; notes?: string }[] = [];
     setInvoices(prev => prev.map(inv => {
       if (selectedIds.has(inv.id)) {
         const finalNote = defaultNote ? defaultNote : inv.notes;
-        itemsToSave.push({ invoiceId: inv.id, targetTable, notes: finalNote });
         return {
           ...inv,
           targetTable,
@@ -302,9 +278,8 @@ export default function Gstr3bItcAllocationWorkbench({
       return inv;
     }));
 
-    // Auto-save all bulk moved items immediately to backend
-    persistAllocations(itemsToSave, false);
-    toast.success(`Moved ${selectedIds.size} vouchers to ${targetTable} & saved to database!`);
+    setDirty(true);
+    toast.success(`Moved ${selectedIds.size} vouchers to ${targetTable}. Click Save to keep changes.`);
     setSelectedIds(new Set());
   };
 
@@ -327,6 +302,8 @@ export default function Gstr3bItcAllocationWorkbench({
   };
 
   // Save current allocations to SQLite
+  const saveAllocationsRef = useRef<() => Promise<boolean>>(async () => false);
+
   const handleSaveToBackend = async (showToast = true, customInvoices?: Gstr2bInvoiceRow[]) => {
     if (isLocked) {
       if (showToast) toast.error('Working Sheet is Locked', { description: 'Unlock 3B Working Sheet to save allocations.' });
@@ -352,6 +329,7 @@ export default function Gstr3bItcAllocationWorkbench({
       const data = await res.json();
 
       if (data && data.success) {
+        setDirty(false);
         if (showToast) toast.success(`Saved allocations for ${data.updatedCount || targetList.length} vouchers to database!`);
         return true;
       } else {
@@ -384,11 +362,22 @@ export default function Gstr3bItcAllocationWorkbench({
     onApplyAllocations(summary, invoices);
   };
 
-  // Handle navigation back to main GSTR-3B sheet: auto-save and sync allocations
+  // Unsaved-changes source for allocations: "Save and switch" saves; "Don't save" drops the edits
+  saveAllocationsRef.current = () => handleSaveToBackend(true);
+  useEffect(() => registerUnsavedSource('itc-allocations', {
+    label: `GSTR-3B ITC allocations (${returnPeriod})`,
+    isDirty: () => allocationsDirtyRef.current,
+    save: () => saveAllocationsRef.current(),
+    discard: () => { discardedRef.current = true; setDirty(false); },
+  }), [returnPeriod]);
+
+  // Back to GSTR-3B sheet: unsaved allocations ask first (Save and switch / Don't save / Stay)
   const handleBack = async () => {
     if (!isLocked) {
-      await handleSaveToBackend(false);
-      onApplyAllocations(summary, invoices);
+      discardedRef.current = false;
+      const decision = allocationsDirtyRef.current ? await requestLeave() : 'proceed';
+      if (decision !== 'proceed') return;
+      if (!discardedRef.current) onApplyAllocations(summary, invoices);
     }
     onBack();
   };
@@ -928,8 +917,7 @@ export default function Gstr3bItcAllocationWorkbench({
                         <input
                           type="text"
                           value={inv.notes || ''}
-                          onChange={(e) => handleUpdateSingleInvoice(inv.id, inv.targetTable, e.target.value, false)}
-                          onBlur={(e) => handleUpdateSingleInvoice(inv.id, inv.targetTable, e.target.value, true)}
+                          onChange={(e) => handleUpdateSingleInvoice(inv.id, inv.targetTable, e.target.value)}
                           placeholder="Optional audit reason / remarks..."
                           className="w-full text-[11px] bg-slate-50 focus:bg-white border border-slate-200 focus:border-indigo-400 rounded px-2 py-1 text-slate-800 outline-none transition-colors"
                         />

@@ -12,6 +12,7 @@ import { exportTdsReport, computeAdvanceTdsAudit, computeMultiLedgerPans, export
 import { pingTally, fetchCompanyInfo, fetchTdsTransactions, fetchExpenseLedgerMaster, fetchTaxLedgerMaster, fetchPartyBalances, clearTallyMetadataCache, type TallyCompanyInfo, type TdsMasterLedger } from '@/lib/tallyApi';
 import { safeApiFetch } from '@/lib/api';
 import { saveLocalRecoSnapshot } from '@/lib/gdrive';
+import { registerUnsavedSource } from '@/lib/unsavedChanges';
 import { RecoHistoryModal } from '@/components/RecoHistoryModal';
 import { TdsGroupTree, type GroupTreeData, type GroupTreeNode } from '@/components/TdsGroupTree';
 
@@ -187,10 +188,10 @@ export default function TdsReconciliation({ onBack }: TdsReconciliationProps) {
         toast.success(`Restored TDS Session: ${payload.companyName || 'Snapshot'} (${payload.financialYear || selectedFY})`);
     };
 
-    const handleSaveTdsRun = async () => {
+    const handleSaveTdsRun = async (): Promise<boolean> => {
         if (!reconResults) {
             toast.error("No active reconciliation results to save");
-            return;
+            return false;
         }
         try {
             toast.loading("Saving TDS run to SQLite database...", { id: 'tds-save-run' });
@@ -205,9 +206,12 @@ export default function TdsReconciliation({ onBack }: TdsReconciliationProps) {
                 results: reconResults,
                 summary: reconSummary,
             });
+            setTdsRunUnsaved(false);
             toast.success(`Saved TDS reconciliation for '${companyInfo?.name || 'Company'}' (${selectedFY}) to SQLite!`, { id: 'tds-save-run' });
+            return true;
         } catch (err: any) {
             toast.error("Save failed", { id: 'tds-save-run', description: err.message });
+            return false;
         }
     };
 
@@ -321,6 +325,17 @@ export default function TdsReconciliation({ onBack }: TdsReconciliationProps) {
     const [isProcessing, setIsProcessing] = useState(false);
     const [reconSummary, setReconSummary] = useState<any>(null);
     const [reconResults, setReconResults] = useState<any[] | null>(null);
+    // True after a run until the user saves it (no automatic save)
+    const [tdsRunUnsaved, setTdsRunUnsaved] = useState(false);
+    // Unsaved-changes source: "Save and switch" runs handleSaveTdsRun; "Don't save" clears the flag
+    useEffect(() => {
+        return registerUnsavedSource('tds-reco', {
+            label: `TDS reconciliation run (${selectedFY})`,
+            isDirty: () => tdsRunUnsaved && reconResults !== null,
+            save: handleSaveTdsRun,
+            discard: () => setTdsRunUnsaved(false),
+        });
+    }, [tdsRunUnsaved, reconResults, selectedFY, handleSaveTdsRun]);
     const [multiLedgerPans, setMultiLedgerPans] = useState<MultiLedgerPanInfo[]>([]);
     const [advanceTdsResults, setAdvanceTdsResults] = useState<AdvanceTdsResult[]>([]);
     const [activeResultsSubTab, setActiveResultsSubTab] = useState<'RECONCILIATION' | 'SPLIT_PANS' | 'ADVANCE_AUDIT'>('RECONCILIATION');
@@ -1614,25 +1629,13 @@ export default function TdsReconciliation({ onBack }: TdsReconciliationProps) {
             setReconResults(mappedResults);
             setActiveStep(3);
             setExpandedRows(new Set());
+            setTdsRunUnsaved(true);
             toast.success("TDS Reconciliation engine executed successfully!");
-
-            // Auto-save session snapshot locally to PC hard drive
-            saveLocalRecoSnapshot({
-                version: '1.0',
-                timestamp: new Date().toISOString(),
-                companyName: companyInfo?.name || 'Company',
-                financialYear: selectedFY,
-                mode: 'input',
-                moduleType: 'tds-reco',
-                moduleName: 'TDS Audit & Reconciliation',
-                results: mappedResults,
-                summary: data.summary,
-            }).catch(err => console.error('Auto-save local snapshot error:', err));
         } catch (err: any) { toast.error("Reconciliation failed", { description: err.message }); }
         finally { setIsProcessing(false); }
     };
 
-    const handleReset = () => { setForm26qFile(null); setItrJsonFile(null); setItrParsedTdsRecords(null); setTallyDirectData(null); setReconResults(null); setReconSummary(null); setMultiLedgerPans([]); setActiveStep(0); toast.info("Reconciliation state cleared."); };
+    const handleReset = () => { setTdsRunUnsaved(false); setForm26qFile(null); setItrJsonFile(null); setItrParsedTdsRecords(null); setTallyDirectData(null); setReconResults(null); setReconSummary(null); setMultiLedgerPans([]); setActiveStep(0); toast.info("Reconciliation state cleared."); };
 
     const handleFullReset = async () => {
         const ok = await confirm({

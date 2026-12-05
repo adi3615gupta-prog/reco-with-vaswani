@@ -49,7 +49,7 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
 
         expect(content.includes("import MonthlyAuditSuite from './MonthlyAuditSuite'") || content.includes("import('./MonthlyAuditSuite')")).toBe(true);
         expect(content).toContain("selectedSubModule === 'monthly-audit'");
-        expect(content).toContain("<MonthlyAuditSuite onBack={() => setSelectedSubModule('menu')} />");
+        expect(content).toContain("<MonthlyAuditSuite onBack={() => { void requestLeave().then((decision) => { if (decision === 'proceed') setSelectedSubModule('menu'); }); }} />");
     });
 
     it('UI Component: MonthlyAuditSuite.tsx implements all 5 core sections and Maker-Checker flow', () => {

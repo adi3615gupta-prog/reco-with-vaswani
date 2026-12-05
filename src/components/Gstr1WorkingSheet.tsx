@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { safeApiFetch } from '@/lib/api';
+import { registerUnsavedSource } from '@/lib/unsavedChanges';
 import {
   Gstr1ReturnData,
   Gstr1B2BInvoice,
@@ -63,6 +64,10 @@ export default function Gstr1WorkingSheet({
 
   // Return Data State
   const [rawRecords, setRawRecords] = useState<RawSalesRecord[]>([]);
+  // Unsaved-changes baseline: records signature as last saved ('[]' = nothing loaded yet)
+  const [savedSignature, setSavedSignature] = useState<string>('[]');
+  const workingSignature = useMemo(() => JSON.stringify(rawRecords), [rawRecords]);
+  const isWorkingDirty = rawRecords.length > 0 && workingSignature !== savedSignature;
 
   // Format month to MMYYYY (e.g. "September" + "2026-27" -> "092026")
   const formatPeriodCode = useCallback((monthName: string, fy: string): string => {
@@ -187,8 +192,8 @@ export default function Gstr1WorkingSheet({
     reader.readAsArrayBuffer(file);
   };
 
-  // Silent Auto-Save to <dataPath>/<Client>/<FY>/<Month>/1 Working/
-  const handleSaveWorkingSheet = useCallback(async () => {
+  // Save to <dataPath>/<Client>/<FY>/<Month>/1 Working/ (Save button, Ctrl+S, or "Save and switch")
+  const handleSaveWorkingSheet = useCallback(async (): Promise<boolean> => {
     setIsSaving(true);
     try {
       const portalJson = generateGstr1PortalJson(returnData);
@@ -241,22 +246,36 @@ export default function Gstr1WorkingSheet({
       const json = await res.json();
       if (json.success) {
         setLastSavedFolder(json.folderPath);
-        toast.success('GSTR-1 Working Sheet Auto-Saved Successfully!', {
+        setSavedSignature(workingSignature);
+        toast.success('GSTR-1 Working Sheet saved', {
           description: `Assets saved in 1 Working folder: ${json.savedFiles?.join(', ')}`,
           action: {
             label: 'Open Folder',
             onClick: () => handleOpenFolder(json.folderPath)
           }
         });
+        return true;
       } else {
         toast.error(`Save failed: ${json.error}`);
+        return false;
       }
     } catch (err: any) {
-      toast.error(`Auto-save error: ${err.message}`);
+      toast.error(`Save error: ${err.message}`);
+      return false;
     } finally {
       setIsSaving(false);
     }
-  }, [returnData, clientName, currentGstin, financialYear, selectedMonth, gstr3bOutwardTaxable, eff3bIgst, eff3bCgst, eff3bSgst, eff3bCess, fpCode]);
+  }, [returnData, clientName, currentGstin, financialYear, selectedMonth, gstr3bOutwardTaxable, eff3bIgst, eff3bCgst, eff3bSgst, eff3bCess, fpCode, workingSignature]);
+
+  // Unsaved-changes source: "Save and switch" saves via handleSaveWorkingSheet; "Don't save" marks it clean
+  useEffect(() => {
+    return registerUnsavedSource('gstr1-working', {
+      label: `GSTR-1 working sheet (${selectedMonth})`,
+      isDirty: () => isWorkingDirty,
+      save: handleSaveWorkingSheet,
+      discard: () => setSavedSignature(workingSignature),
+    });
+  }, [isWorkingDirty, workingSignature, selectedMonth, handleSaveWorkingSheet]);
 
   // Open destination folder in Windows Explorer
   const handleOpenFolder = async (folderPath?: string) => {

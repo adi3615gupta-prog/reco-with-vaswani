@@ -26,6 +26,7 @@ import { idbSet, idbGet, idbRemove } from '../lib/idbStorage';
 import { getSummary } from '../lib/reconciliation';
 import { cn, safeSetItem, safeRemoveItem } from '../lib/utils';
 import { safeApiFetch } from '../lib/api';
+import { registerUnsavedSource } from '../lib/unsavedChanges';
 import { toast } from 'sonner';
 import { TERMS, getTerms, normalizeMode } from '../lib/mode';
 import { SnapshotPicker } from '../components/SnapshotPicker';
@@ -55,7 +56,7 @@ export default function Reconciliation(props: any) {
   const {
     setAppRoute, mode, setMode, step, setStep, companyName, setCompanyName,
     tolerance, setTolerance, fuzzyStrictness, setFuzzyStrictness,
-    processing, progressValue, results, setResults, summary, setSummary, parsedDebitNotes, setParsedDebitNotes, gstr3bData,
+    processing, progressValue, results, setResults, summary, setSummary, parsedDebitNotes, setParsedDebitNotes, gstr3bData, recoRunUnsaved, setRecoRunUnsaved,
     handleFileUpload, handleProcess, handleExport, handleBack,
     gstr2bMapping, prMapping, gstr1Mapping, srMapping, b2bMapping, b2cMapping, b2clMapping, cnMapping, nilMapping,
     setGstr2bMapping, setPrMapping, setGstr1Mapping, setSrMapping, setB2bMapping, setB2cMapping, setB2clMapping, setCnMapping, setNilMapping,
@@ -141,10 +142,10 @@ export default function Reconciliation(props: any) {
     return `${fyStart}-${(fyStart + 1).toString().slice(-2)}`;
   };
 
-  const handleSaveReconciliationRun = async () => {
+  const handleSaveReconciliationRun = async (): Promise<boolean> => {
     if (!results || !summary) {
       toast.warning('No reconciliation results available to save.');
-      return;
+      return false;
     }
     setIsSavingRun(true);
     try {
@@ -235,18 +236,32 @@ export default function Reconciliation(props: any) {
       if (data.success) {
         const timeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
         setLastSavedRun(timeStr);
+        setRecoRunUnsaved(false);
         toast.success(`Reconciliation run & vendor disputes saved to SQLite database successfully!`);
+        return true;
       } else {
         toast.warning(`Database save note: ${data.error || 'Saved locally'}`);
+        return false;
       }
     } catch (err: any) {
       toast.error(err.message || 'Failed to save reconciliation run');
+      return false;
     } finally {
       setIsSavingRun(false);
     }
   };
 
   const handleSaveToLocal = handleSaveReconciliationRun;
+
+  // Unsaved-changes source: a fresh run is saved only by "Save Run" (or "Save and switch"); "Don't save" clears the flag
+  React.useEffect(() => {
+    return registerUnsavedSource('gst-reco', {
+      label: `GST 2B reconciliation (${companyName || 'Company'})`,
+      isDirty: () => !!recoRunUnsaved && !!results && results.length > 0,
+      save: handleSaveReconciliationRun,
+      discard: () => setRecoRunUnsaved(false),
+    });
+  }, [recoRunUnsaved, setRecoRunUnsaved, results, companyName, handleSaveReconciliationRun]);
 
   const handleSwitchMode = (targetMode: 'input' | 'output') => {
     if (mode === targetMode) return;

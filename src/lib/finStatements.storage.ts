@@ -572,6 +572,16 @@ export function resetAllData(): void {
 // SQLite Central Storage Persistence Integration (Phase 31)
 // ============================================================
 
+/** Serialized workspace as the database save would store it (used for unsaved-changes checks). */
+export function workspaceSnapshot(): string {
+  return JSON.stringify({
+    clientSetup: getClientSetup(),
+    trialBalance: getTrialBalance(),
+    fixedAssets: getFixedAssets(),
+    partnersCapital: getPartnersCapital(),
+  });
+}
+
 /**
  * Synchronize complete Financial Statements workspace to SQLite backend persistence
  */

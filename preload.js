@@ -42,5 +42,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveActivationInfo: (info) => ipcRenderer.invoke('save_activation_info', info),
   scanNetwork: () => ipcRenderer.invoke('scan_network'),
   getSystemInfo: () => ipcRenderer.invoke('get_system_info'),
-  getDeviceId: () => ipcRenderer.invoke('get_device_id')
+  getDeviceId: () => ipcRenderer.invoke('get_device_id'),
+
+  // Unsaved-work check before the window closes or the app quits
+  onAppCloseRequest: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('app_close_request', handler);
+    return () => ipcRenderer.removeListener('app_close_request', handler);
+  },
+  respondAppClose: (response) => ipcRenderer.send('app_close_response', response)
 });

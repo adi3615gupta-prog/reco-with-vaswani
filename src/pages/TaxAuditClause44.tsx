@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
+import { useUnsavedTracker } from '@/hooks/useUnsavedTracker';
 import { safeApiFetch } from '@/lib/api';
 import * as XLSX from 'xlsx-js-style';
 import {
@@ -45,6 +46,14 @@ export default function TaxAuditClause44({ onBack }: TaxAuditClause44Props) {
   const [isSaving, setIsSaving] = useState(false);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
 
+  // Unsaved edits: the Save button (or "Save and switch") writes to SQLite; leaving the screen asks first
+  const unsaved = useUnsavedTracker(
+    'clause44-working-paper',
+    'Clause 44 working paper',
+    () => JSON.stringify({ result, taxLedgersInput, fromDate, toDate, totalExpense, gstTotal, nonGstTotal, reviewTotal }),
+    () => handleSaveClause44WorkingPaper(),
+  );
+
   // Auto-load existing Clause 44 working paper on mount
   useEffect(() => {
     const clientGstin = localStorage.getItem('last_active_gstin') || localStorage.getItem('monthly_audit_selected_client') || 'DEFAULT_CLIENT';
@@ -60,18 +69,22 @@ export default function TaxAuditClause44({ onBack }: TaxAuditClause44Props) {
             if (sd.fromDate) setFromDate(sd.fromDate);
             if (sd.toDate) setToDate(sd.toDate);
             setLastSaved(new Date(data.data.updated_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
+            unsaved.captureAfterCommit();
+          } else {
+            unsaved.markSaved();
           }
         })
         .catch(err => {
+          unsaved.markSaved();
           console.warn('Clause 44 auto-load deferred:', err);
         });
     }
   }, [fyStart]);
 
-  const handleSaveClause44WorkingPaper = async () => {
+  const handleSaveClause44WorkingPaper = async (): Promise<boolean> => {
     if (!result) {
       toast.error('No Clause 44 computation available. Run audit extraction from Tally or load existing paper first.');
-      return;
+      return false;
     }
     setIsSaving(true);
     try {
@@ -100,12 +113,16 @@ export default function TaxAuditClause44({ onBack }: TaxAuditClause44Props) {
       const data = await res.json();
       if (data.success) {
         setLastSaved(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
+        unsaved.markSaved();
         toast.success('Form 3CD Clause 44 Working Paper saved to central database!');
+        return true;
       } else {
         toast.error(data.error || 'Failed to save working paper');
+        return false;
       }
     } catch (err: any) {
       toast.error('Local database connection error: ' + err.message);
+      return false;
     } finally {
       setIsSaving(false);
     }

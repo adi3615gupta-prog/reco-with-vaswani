@@ -46,6 +46,7 @@ import Gstr2bMasterDownloader from '@/components/Gstr2bMasterDownloader';
 import Gstr3bDownloader from '@/components/Gstr3bDownloader';
 import Gstr1MasterDownloader from '@/components/Gstr1MasterDownloader';
 import Gstr1WorkingSheet from '@/components/Gstr1WorkingSheet';
+import { guardedChange, hasUnsavedChanges, requestLeave, registerUnsavedSource } from '@/lib/unsavedChanges';
 import ReturnsTrackingMaster from '@/components/ReturnsTrackingMaster';
 import Gstr3bItcAllocationWorkbench, { AllocationSummary, Gstr2bInvoiceRow } from '@/components/Gstr3bItcAllocationWorkbench';
 import { pingTally, fetchCompanyInfo } from '@/lib/tallyApi';
@@ -74,7 +75,22 @@ export default function ReturnsDashboard({
 }: ReturnsDashboardProps) {
   const confirm = useConfirm();
   // Navigation & View States
-  const [activeTab, setActiveTab] = useState<'working3b' | 'matrix' | 'ims2b' | 'gstr2b_downloader' | 'gstr3b_downloader' | 'gstr1_working' | 'gstr1_downloader' | 'returns_tracking'>(initialTab || 'working3b');
+  const [activeTab, setActiveTabRaw] = useState<'working3b' | 'matrix' | 'ims2b' | 'gstr2b_downloader' | 'gstr3b_downloader' | 'gstr1_working' | 'gstr1_downloader' | 'returns_tracking'>(initialTab || 'working3b');
+  // Leaving the GSTR-1 working sheet with unsaved records asks first (Save and switch / Don't save / Stay)
+  const setActiveTab = (next: typeof activeTab) => {
+    if (activeTab !== 'gstr1_working' || next === 'gstr1_working' || !hasUnsavedChanges()) {
+      setActiveTabRaw(next);
+      return;
+    }
+    void requestLeave().then((decision) => {
+      if (decision === 'proceed') setActiveTabRaw(next);
+    });
+  };
+  // Changing the period while the working sheet holds unsaved records would save them under the new month
+  const changeReturnMonth = (month: GSTR3BMonthKey) => {
+    if (month === selectedMonth) return;
+    guardedChange(() => setSelectedMonth(month));
+  };
   const [selectedMonth, setSelectedMonth] = useState<GSTR3BMonthKey>('April');
   // GSTR-1 queue per month: requestedAt (ms) while the portal timer runs, 0 once ready. Reported by the auto-ingest deck,
   // kept across month switches so every queued tab keeps its colour.
@@ -122,7 +138,8 @@ export default function ReturnsDashboard({
   // Sync activeTab when initialTab prop changes
   useEffect(() => {
     if (initialTab) {
-      setActiveTab(initialTab);
+      // Parent-driven switch: the parent's own guard (Index setReturnsTabGuarded) has already asked
+      setActiveTabRaw(initialTab);
     }
   }, [initialTab]);
 
@@ -666,6 +683,7 @@ export default function ReturnsDashboard({
       if (resData && resData.success) {
         setLastServerSyncTime(Date.now());
         localStorage.removeItem(`${key}_dirty`);
+        savedWorkingRef.current = JSON.stringify(data);
         return true;
       }
       return false;
@@ -692,18 +710,18 @@ export default function ReturnsDashboard({
 
   // Manual save triggered by user clicking the Save button:
   // Saves Excel (.xlsx), PDF (.pdf), Portal JSON (.json), and Master Working Data date-wise & time-wise!
-  const handleManualSave = async () => {
+  const handleManualSave = async (): Promise<boolean> => {
     if (isSheetLocked) {
       toast.error('Working Sheet is Locked', {
         description: 'Please unlock the sheet using password before saving changes.'
       });
-      return;
+      return false;
     }
     const firm = workingData?.profile?.firmName || workingData?.profile?.gstin || 'Client';
     const gstin = workingData?.profile?.gstin;
     if (!gstin || gstin === 'Not Specified') {
       toast.error('Please select a client with a valid GSTIN first.');
-      return;
+      return false;
     }
 
     const now = new Date();
@@ -781,7 +799,7 @@ export default function ReturnsDashboard({
         const fallbackOk = await saveToServerStorage(workingData);
         if (!fallbackOk) {
           toast.error('Server did not confirm the save', { id, description: 'Changes are kept on this PC. Try Save again.' });
-          return;
+          return false;
         }
       }
 
@@ -806,24 +824,38 @@ export default function ReturnsDashboard({
             }
           }
         });
+        return true;
       } else if (resData === null) {
         toast.success(`3B Working Sheet Saved!`, {
           id,
           description: `Saved on this PC; server copy confirmed by the fallback save.`
         });
+        return true;
       } else {
         toast.error('Server did not confirm the save', {
           id,
           description: resData?.error || 'Changes are kept on this PC. Try Save again.'
         });
+        return false;
       }
     } catch (err: any) {
       console.error('[Manual Save Error]:', err);
       toast.error('Save Failed', { id, description: err?.message || 'Error saving working data' });
+      return false;
     } finally {
       setIsSyncingToServer(false);
     }
   };
+
+  // Unsaved-changes source for the GSTR-3B working sheet: "Save and switch" runs the manual save
+  const manualSaveRef = useRef<() => Promise<boolean>>(async () => false);
+  manualSaveRef.current = handleManualSave;
+  useEffect(() => registerUnsavedSource('gstr3b-working', {
+    label: `GSTR-3B working sheet (${workingData.profile.firmName || workingData.profile.gstin || 'client'}, FY ${workingData.profile.financialYear || ''})`,
+    isDirty: isWorkingDirty,
+    save: () => manualSaveRef.current(),
+    discard: () => { savedWorkingRef.current = serializeWorkingRef.current(); },
+  }), [workingData]);
 
   // Fingerprint of the current working data (SHA-256). A fingerprint, not a seal.
   useEffect(() => {
@@ -834,45 +866,19 @@ export default function ReturnsDashboard({
     return () => { cancelled = true; };
   }, [workingData]);
 
-  // Debounced auto-save effect
-  const saveDebounceTimer = useRef<any>(null);
+  // Local browser copy on every change (offline protection only). The server save is manual: Save button or Ctrl+S.
   useEffect(() => {
-    // If client hydration or switch is actively in progress, suppress auto-save to prevent race overwrite
     if (isHydratingClientRef.current) {
       return;
     }
-
-    // 1. Save locally
     saveClientWorkingData(workingData);
-
-    // 2. Debounced save to Central Server Shared Storage
-    if (saveDebounceTimer.current) clearTimeout(saveDebounceTimer.current);
-    saveDebounceTimer.current = setTimeout(() => {
-      if (!isHydratingClientRef.current) {
-        saveToServerStorage(workingData);
-      }
-    }, 800);
-
-    return () => {
-      if (saveDebounceTimer.current) clearTimeout(saveDebounceTimer.current);
-    };
   }, [workingData]);
 
-  // Network online sync listener: flushes dirty local working data when network recovers
-  useEffect(() => {
-    const handleOnline = () => {
-      if (workingData?.profile?.gstin && workingData.profile.gstin !== 'Not Specified') {
-        const fy = normalizeFy(workingData.profile.financialYear || '2026-27');
-        const key = getClientStorageKey(workingData.profile.gstin, fy);
-        if (localStorage.getItem(`${key}_dirty`) === 'true') {
-          toast.info('Network reconnected. Syncing offline changes to server...');
-          saveToServerStorage(workingData);
-        }
-      }
-    };
-    window.addEventListener('online', handleOnline);
-    return () => window.removeEventListener('online', handleOnline);
-  }, [workingData]);
+  // Unsaved-changes baseline: the sheet as last loaded from or saved to the server (null = nothing to compare)
+  const savedWorkingRef = useRef<string | null>(null);
+  const serializeWorkingRef = useRef<() => string>(() => '');
+  serializeWorkingRef.current = () => JSON.stringify(workingData);
+  const isWorkingDirty = () => savedWorkingRef.current !== null && serializeWorkingRef.current() !== savedWorkingRef.current;
 
   // Global Ctrl+S / Cmd+S shortcut to save working paper instantly
   useEffect(() => {
@@ -895,19 +901,20 @@ export default function ReturnsDashboard({
     const firmName = client.trade_name || client.legal_name || gstin;
     const currentFy = normalizeFy(explicitFy || workingData.profile.financialYear || '2026-27');
 
-    // 1. Activate hydration lock immediately to suppress debounced auto-save during client switch
+    // Unsaved 3B edits for the previous client: Save and switch / Don't save / Stay
+    const switchingClient = !!workingData.profile.gstin && workingData.profile.gstin !== 'Not Specified' && workingData.profile.gstin !== gstin;
+    if (switchingClient && isWorkingDirty()) {
+      const decision = await requestLeave();
+      if (decision !== 'proceed') return;
+    }
+
+    // 1. Activate hydration lock immediately to block the local copy effect during client switch
     isHydratingClientRef.current = true;
-    if (saveDebounceTimer.current) clearTimeout(saveDebounceTimer.current);
 
     // 2. Immediately close dropdown and update active client in storage & state
     setIsClientDropdownOpen(false);
     localStorage.setItem('gstr3b_active_client_gstin', gstin);
     setTargetGstin(gstin);
-
-    // 3. Non-blocking background save of previous client (if any valid client was active)
-    if (workingData.profile.gstin && workingData.profile.gstin !== 'Not Specified' && workingData.profile.gstin !== gstin) {
-      saveToServerStorage(workingData).catch(() => {});
-    }
 
     // 4. Query Server as the authoritative primary source of truth
     try {
@@ -927,6 +934,7 @@ export default function ReturnsDashboard({
           loaded.profile.financialYear = normalizeFy(explicitFy || loaded.profile.financialYear || currentFy);
           setWorkingData(loaded);
           saveClientWorkingData(loaded);
+          savedWorkingRef.current = JSON.stringify(loaded);
           setLastServerSyncTime(data.lastModified || Date.now());
 
           if (data.workingData.lockedMonths && typeof data.workingData.lockedMonths === 'object') {
@@ -958,6 +966,7 @@ export default function ReturnsDashboard({
     immediateWorking.profile.gstin = gstin;
     if (client.address) immediateWorking.profile.address = client.address;
     setWorkingData(immediateWorking);
+    savedWorkingRef.current = JSON.stringify(immediateWorking);
 
     if (showNotification) {
       toast.success(`Active Client: ${firmName}`, {
@@ -1469,6 +1478,10 @@ export default function ReturnsDashboard({
   // Switch Financial Year across all 12 months & recalculate per client
   const handleFinancialYearChange = async (newFy: string) => {
     const normalizedFy = normalizeFy(newFy);
+    if (hasUnsavedChanges()) {
+      const decision = await requestLeave();
+      if (decision !== 'proceed') return;
+    }
     const gstin = (workingData?.profile?.gstin || '').trim().toUpperCase();
     const firmName = workingData?.profile?.firmName || '';
     const address = workingData?.profile?.address || '';
@@ -3024,7 +3037,7 @@ export default function ReturnsDashboard({
                       key={m}
                       type="button"
                       aria-pressed={isSelected}
-                      onClick={() => setSelectedMonth(m)}
+                      onClick={() => changeReturnMonth(m)}
                       className={`h-7 px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors duration-150 flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                         isSelected && tabPhase === 'pending'
                           ? 'bg-amber-500 text-white font-semibold shadow-sm shadow-amber-500/30'
@@ -5746,10 +5759,10 @@ export default function ReturnsDashboard({
                           <th key={m} className="py-2 px-1.5 text-right font-mono font-bold w-28">
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={() => guardedChange(() => {
                                 setSelectedMonth(m);
                                 setActiveTab('working3b');
-                              }}
+                              })}
                               title={`Open ${m} on the working sheet`}
                               className="hover:text-indigo-600 hover:underline cursor-pointer inline-flex items-center justify-end gap-0.5 font-mono"
                             >
@@ -5861,7 +5874,7 @@ export default function ReturnsDashboard({
               <span className="text-xs text-slate-500 font-medium">Period:</span>
               <select
                 value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value as GSTR3BMonthKey)}
+                onChange={(e) => changeReturnMonth(e.target.value as GSTR3BMonthKey)}
                 className="bg-transparent text-slate-900 text-xs font-bold border-none outline-none focus:ring-0 cursor-pointer pr-1"
                 title="Select Return Month"
               >

@@ -27,7 +27,9 @@ import {
   evaluateNonCorporateLevel,
   saveWorkspaceToBackend,
   loadWorkspaceFromBackend,
+  workspaceSnapshot,
 } from '@/lib/finStatements.storage';
+import { useUnsavedTracker } from '@/hooks/useUnsavedTracker';
 import TBImportMapping from '@/components/finstatements/TBImportMapping';
 import FixedAssetsRegister from '@/components/finstatements/FixedAssetsRegister';
 import FinancialReports from '@/components/finstatements/FinancialReports';
@@ -106,10 +108,19 @@ export default function FinancialStatements({ onBack }: Props) {
     }
   }, []);
 
+  // Unsaved edits: the workspace lives in localStorage until "Save to database"; leaving the screen asks first
+  const unsaved = useUnsavedTracker(
+    'fin-statements-workspace',
+    'Financial statements workspace',
+    () => workspaceSnapshot(),
+    () => handleSaveToDatabase(),
+  );
+
   // Load data on mount & attempt SQLite hydration
   useEffect(() => {
     setMasterCodes(getMasterGroupCodes());
     refreshDashboard();
+    unsaved.markSaved();
 
     // Auto-load from central SQLite persistence if available
     if (clientGstin) {
@@ -118,8 +129,10 @@ export default function FinancialStatements({ onBack }: Props) {
           refreshDashboard();
           setLastSaved(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
         }
+        unsaved.markSaved();
       }).catch(() => {
         // Non-blocking fallback to existing localStorage
+        unsaved.markSaved();
       });
     }
   }, [clientGstin, fy]);
@@ -130,18 +143,22 @@ export default function FinancialStatements({ onBack }: Props) {
     setTbCount(getTrialBalance().length);
   };
 
-  const handleSaveToDatabase = async () => {
+  const handleSaveToDatabase = async (): Promise<boolean> => {
     setIsSaving(true);
     try {
       const res = await saveWorkspaceToBackend(clientGstin, fy, 'company');
       if (res.success) {
+        unsaved.markSaved();
         setLastSaved(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
         toast.success('Financial Statements workspace saved to central database!');
+        return true;
       } else {
         toast.error(res.message || 'Failed to save to central database');
+        return false;
       }
     } catch (err: any) {
       toast.error('Local database unreachable: ' + err.message);
+      return false;
     } finally {
       setIsSaving(false);
     }

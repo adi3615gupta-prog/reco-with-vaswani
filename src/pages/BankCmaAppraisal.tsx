@@ -18,6 +18,7 @@ import {
   Lock, CheckSquare, Save
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useUnsavedTracker } from '@/hooks/useUnsavedTracker';
 import { safeApiFetch } from '@/lib/api';
 import { pingTally, fetchCompanyInfo, type TallyConnectionConfig, type TallyCompanyInfo , clearTallyMetadataCache } from '@/lib/tallyApi';
 import { fetchTallyCmaData, getSampleCmaCaseStudyData, type TallyCmaExtractionResult } from '@/lib/tallyCmaApi';
@@ -115,6 +116,14 @@ export default function BankCmaAppraisal({ onBack }: BankCmaAppraisalProps) {
     return generateCmaAppraisalReport(cmaExtraction, options);
   }, [cmaExtraction, options]);
 
+  // Unsaved edits: the Save button (or "Save and switch") writes to SQLite; leaving the screen asks first
+  const unsaved = useUnsavedTracker(
+    'bank-cma-appraisal',
+    'Bank CMA credit appraisal',
+    () => JSON.stringify({ cmaExtraction, companyInfo, options, mpbf: report?.mpbfMethodII ?? null }),
+    () => handleSaveCmaAppraisal(),
+  );
+
   // Auto-load existing CMA appraisal from SQLite on mount
   useEffect(() => {
     const clientGstin = localStorage.getItem('last_active_gstin') || localStorage.getItem('monthly_audit_selected_client') || 'DEFAULT_CLIENT';
@@ -128,19 +137,23 @@ export default function BankCmaAppraisal({ onBack }: BankCmaAppraisalProps) {
             if (pd.cmaExtraction) setCmaExtraction(pd.cmaExtraction);
             if (pd.companyInfo) setCompanyInfo(pd.companyInfo);
             if (pd.options) setOptions(pd.options);
+            unsaved.captureAfterCommit();
             setLastSaved(new Date(data.data.updated_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
+          } else {
+            unsaved.markSaved();
           }
         })
         .catch(err => {
+          unsaved.markSaved();
           console.warn('CMA appraisal auto-load deferred:', err);
         });
     }
   }, []);
 
-  const handleSaveCmaAppraisal = async () => {
+  const handleSaveCmaAppraisal = async (): Promise<boolean> => {
     if (!report || !cmaExtraction) {
       toast.error('No CMA appraisal report to save. Sync live Tally data first.');
-      return;
+      return false;
     }
     setIsSaving(true);
     try {
@@ -163,12 +176,16 @@ export default function BankCmaAppraisal({ onBack }: BankCmaAppraisalProps) {
       const data = await res.json();
       if (data.success) {
         setLastSaved(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
+        unsaved.markSaved();
         toast.success('CMA Bank Credit Appraisal saved to central database!');
+        return true;
       } else {
         toast.error(data.error || 'Failed to save CMA appraisal');
+        return false;
       }
     } catch (err: any) {
       toast.error('Local database connection error: ' + err.message);
+      return false;
     } finally {
       setIsSaving(false);
     }

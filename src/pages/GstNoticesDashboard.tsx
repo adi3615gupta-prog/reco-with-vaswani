@@ -46,6 +46,7 @@ import { analyzeSanitizedNotice, TaxNoticeAnalysis } from '@/lib/geminiTaxEngine
 import { NoticePipelineVisualizer, PipelineStage } from '@/components/NoticePipelineVisualizer';
 import { PrivacyVaultDiffViewer } from '@/components/PrivacyVaultDiffViewer';
 import { NoticeReplyWorkbenchModal } from '@/components/NoticeReplyWorkbenchModal';
+import { requestLeave } from '@/lib/unsavedChanges';
 import { safeApiFetch, parseJsonSafe } from '@/lib/api';
 import * as XLSX from 'xlsx';
 
@@ -676,7 +677,7 @@ export default function GstNoticesDashboard({ onBack }: { onBack?: () => void } 
                 <NoticeReplyWorkbenchModal
                     asPage
                     isOpen
-                    onClose={() => setWorkbenchOpen(false)}
+                    onClose={() => { void requestLeave().then((decision) => { if (decision === 'proceed') setWorkbenchOpen(false); }); }}
                     notice={workbenchNotice}
                     analysis={taxAiAnalysis}
                     recoResult={recoResult}

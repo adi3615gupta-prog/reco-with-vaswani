@@ -34,6 +34,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
+import { useUnsavedTracker } from '@/hooks/useUnsavedTracker';
 import { TaxNoticeAnalysis, DEFENSE_QUICK_CHIPS } from '@/lib/geminiTaxEngine';
 import { generateNoticeDocxBlob, generateNoticePdf } from '@/lib/noticeDocxExporter';
 import {
@@ -328,13 +329,14 @@ export const NoticeReplyWorkbenchModal: React.FC<NoticeReplyWorkbenchModalProps>
         if (typeof saved.drcCaseRef === 'string') setDrcCaseRef(saved.drcCaseRef);
         if (typeof saved.drcIntimationId === 'string') setDrcIntimationId(saved.drcIntimationId);
         // Re-run only when a different notice is opened.
+        portalUnsaved.captureAfterCommit();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [notice?.id]);
 
-    const handleSavePortalInputs = async () => {
+    const handleSavePortalInputs = async (): Promise<boolean> => {
         if (!notice?.id) {
             toast({ title: 'Cannot save', description: 'This notice has no saved ID yet. Save the notice first.', variant: 'destructive' });
-            return;
+            return false;
         }
         const inputs = {
             portalReasoning, portalSignatory, portalDesignation, portalBankIncluded, portalDrc03Paid,
@@ -354,13 +356,42 @@ export const NoticeReplyWorkbenchModal: React.FC<NoticeReplyWorkbenchModalProps>
             if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
             setPortalInputsSaved(true);
             setTimeout(() => setPortalInputsSaved(false), 2500);
+            portalUnsaved.markSaved();
             toast({ title: 'Portal inputs saved', description: 'They will be here the next time this notice is opened.' });
+            return true;
         } catch (err: any) {
             toast({ title: 'Save failed', description: err?.message || 'Could not save portal inputs.', variant: 'destructive' });
+            return false;
         } finally {
             setPortalInputsSaving(false);
         }
     };
+    // Unsaved edits: the reply draft and the portal inputs are saved separately; leaving the workbench asks first
+    const draftUnsaved = useUnsavedTracker(
+        'notice-reply-draft',
+        `GST notice reply draft (${notice?.reference_no || 'notice'})`,
+        () => JSON.stringify({ draftText, selectedForm }),
+        async () => {
+            try {
+                await handleSaveToCaseDossier();
+                return true;
+            } catch {
+                return false;
+            }
+        },
+    );
+    const portalUnsaved = useUnsavedTracker(
+        'notice-portal-inputs',
+        `GST notice portal inputs (${notice?.reference_no || 'notice'})`,
+        () => JSON.stringify({
+            portalReasoning, portalSignatory, portalDesignation, portalBankIncluded, portalDrc03Paid,
+            portalLiabilityAccepted, portalCommunicationDate, portalFiledOn, apl01Amounts, apl01Rep,
+            apl01Address, apl01BriefIssue, apl01PeriodOfDispute, apl01PreDepositRef, apl01PreDepositAmount,
+            apl01WishToBeHeard, drcCaseRef, drcIntimationId,
+        }),
+        () => (notice?.id ? handleSavePortalInputs() : Promise.resolve(true)),
+    );
+
     const [savedToDbState, setSavedToDbState] = useState<boolean>(false);
     const [exportingDocx, setExportingDocx] = useState<boolean>(false);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -464,6 +495,7 @@ export const NoticeReplyWorkbenchModal: React.FC<NoticeReplyWorkbenchModalProps>
         setActiveWorkflowTab('explain'); // Step 1: Explain Notice First
         setSelectedIssueIndex(0);
         setSavedToDbState(false);
+        draftUnsaved.captureAfterCommit();
     }, [initialDraftText, notice, isOpen]);
 
     if (!notice) return null;
@@ -763,6 +795,7 @@ ${issues.map((iss, i) => `${i + 1}. ${iss.allegationTitle}:
     const handleSaveToCaseDossier = async () => {
         if (onSaveToDb) {
             await onSaveToDb(draftText, selectedForm);
+            draftUnsaved.markSaved();
             setSavedToDbState(true);
             toast({ title: 'Saved to Case Dossier', description: 'Reply draft and explanation persisted to database.' });
         }

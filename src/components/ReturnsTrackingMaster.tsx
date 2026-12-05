@@ -7,6 +7,8 @@ import {
   FileText, ShieldAlert, CheckCheck, Landmark, Globe, CheckSquare, Square
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useUnsavedTracker } from '@/hooks/useUnsavedTracker';
+import { requestLeave } from '@/lib/unsavedChanges';
 import * as XLSX from 'xlsx';
 import { removeAllMergesFromWorkbook } from '@/lib/gstr2bFullYearExport';
 import { safeApiFetch } from '@/lib/api';
@@ -513,6 +515,21 @@ export default function ReturnsTrackingMaster({
     }
   };
 
+  // Unsaved edits in the filing dialog: baseline is the form as it was opened
+  const filingUnsaved = useUnsavedTracker(
+    'returns-tracking-filing',
+    'Returns tracking filing record',
+    () => JSON.stringify({ formReturnType, formArn, formFilingDate, formStatus, formCashPaid, formOfficeStage, formRemarks }),
+    () => handleSaveFiling(),
+  );
+
+  // Closing the dialog with unsaved edits asks first (Save and switch / Don't save / Stay)
+  const closeEditModal = () => {
+    void requestLeave().then((decision) => {
+      if (decision === 'proceed') setIsEditModalOpen(false);
+    });
+  };
+
   // Open Edit Filing Dialog
   const handleOpenEditModal = (r: ComplianceRecord) => {
     setEditingRecord(r);
@@ -523,12 +540,13 @@ export default function ReturnsTrackingMaster({
     setFormCashPaid(r.gstr3b.cashPaid || 0);
     setFormOfficeStage(r.officeStage || 'NOT_STARTED');
     setFormRemarks(r.remarks || '');
+    filingUnsaved.captureAfterCommit();
     setIsEditModalOpen(true);
   };
 
   // Save Edit / Override Filing
-  const handleSaveFiling = async () => {
-    if (!editingRecord) return;
+  const handleSaveFiling = async (): Promise<boolean> => {
+    if (!editingRecord) return false;
     const toastId = toast.loading('Saving compliance filing record...');
 
     try {
@@ -564,13 +582,16 @@ export default function ReturnsTrackingMaster({
           id: toastId,
           description: `Updated ${formReturnType} record for ${editingRecord.clientName} (${editingRecord.month}).`
         });
+        filingUnsaved.markSaved();
         setIsEditModalOpen(false);
         await fetchTrackingData();
+        return true;
       } else {
         throw new Error(data.error || 'Failed to save record');
       }
     } catch (err: any) {
       toast.error('Save Error', { id: toastId, description: err.message || 'Database update failed.' });
+      return false;
     }
   };
 
@@ -2054,7 +2075,7 @@ export default function ReturnsTrackingMaster({
               </div>
               <button
                 type="button"
-                onClick={() => setIsEditModalOpen(false)}
+                onClick={closeEditModal}
                 className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
               >
                 <X className="w-4 h-4" />
@@ -2170,7 +2191,7 @@ export default function ReturnsTrackingMaster({
             <div className="bg-slate-50 px-6 py-4 border-t border-slate-100 flex items-center justify-end gap-3">
               <button
                 type="button"
-                onClick={() => setIsEditModalOpen(false)}
+                onClick={closeEditModal}
                 className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200 transition-colors cursor-pointer"
               >
                 Cancel

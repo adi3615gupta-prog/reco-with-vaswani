@@ -12,6 +12,7 @@
  */
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { guardedChange, registerUnsavedSource } from '@/lib/unsavedChanges';
 import {
     ArrowLeft,
     CheckCircle2,
@@ -532,6 +533,10 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     const cashCancelRef = useRef<boolean>(false);
     const cashKeyRef = useRef<string>('');
     const unsavedCashScansRef = useRef(new Map<string, CashScanSnapshot>());
+    // Unsaved-changes tracking: serialized working paper now vs the last loaded or saved state (see registration below)
+    const serializeWorkingPaperRef = useRef<() => string>(() => '');
+    const savedWorkingPaperRef = useRef<string | null>(null);
+    const captureBaselineRef = useRef<boolean>(false);
     const [salesRecoRuns, setSalesRecoRuns] = useState<SavedRecoRun[]>([]);
     const [purchaseRecoOverwrite, setPurchaseRecoOverwrite] = useState<boolean>(false);
     const [purchaseRecoSource, setPurchaseRecoSource] = useState<string>('');
@@ -2264,6 +2269,8 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             selectedMonth,
             (cloudData) => {
                 if (cloudData) {
+            // Next commit (with the loaded state) becomes the unsaved-changes baseline
+            captureBaselineRef.current = true;
                     setCloudAuditRecord(cloudData);
                     setAuditHeader(prev => {
                         let hasChange = false;
@@ -4146,6 +4153,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     }, [remarkSaveTick]);
 
     // ─── Global Ctrl+S Hotkey Handler ──────────────────────────────────────────
+            savedWorkingPaperRef.current = serializeWorkingPaperRef.current();
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -4156,6 +4164,26 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [auditHeader, checklists, registers, verification, observations, pendingPoints]);
+
+    // Signature leaves out reviewedBy/preparedBy, which are filled in automatically on load
+    serializeWorkingPaperRef.current = () => JSON.stringify({
+        header: { ...auditHeader, reviewedBy: '', preparedBy: '' },
+        checklists, verification, observations, pendingPoints, registers, profitability,
+    });
+
+    useEffect(() => {
+        if (!captureBaselineRef.current) return;
+        captureBaselineRef.current = false;
+        savedWorkingPaperRef.current = serializeWorkingPaperRef.current();
+    });
+
+    // Unsaved-changes source: "Save and switch" runs handleSaveAudit; "Don't save" resets the baseline
+    useEffect(() => registerUnsavedSource('monthly-audit', {
+        label: `Monthly audit working paper (${selectedMonth} ${selectedFy})`,
+        isDirty: () => cashScanUnsaved || (savedWorkingPaperRef.current !== null && serializeWorkingPaperRef.current() !== savedWorkingPaperRef.current),
+        save: () => handleSaveAudit(true),
+        discard: () => { savedWorkingPaperRef.current = serializeWorkingPaperRef.current(); },
+    }), [cashScanUnsaved, selectedMonth, selectedFy, handleSaveAudit]);
 
     // ─── Maker-Checker Review Transitions (with Firebase Cloud Remote Sync) ───
     const handleOpenSubmitReviewModal = () => {
@@ -6156,7 +6184,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                         <div className="relative">
                             <select
                                 value={selectedFy}
-                                onChange={(e) => setSelectedFy(e.target.value)}
+                                onChange={(e) => { const fy = e.target.value; guardedChange(() => setSelectedFy(fy)); }}
                                 className="appearance-none bg-slate-100 hover:bg-slate-200/80 focus:bg-white text-slate-900 font-mono font-bold text-xs border border-slate-200 rounded-xl pl-3 pr-8 py-1.5 shadow-2xs transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                                 title="Select Financial Year"
                             >
@@ -6176,8 +6204,10 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                 title={auditHeader.periodMode === 'multiple' ? 'Multi-month audit: pick the months in the Start step' : undefined}
                                 onChange={(e) => {
                                     const m = e.target.value;
-                                    setSelectedMonth(m);
-                                    setAuditHeader(prev => ({ ...prev, periodMode: 'single', selectedMonths: [m] }));
+                                    guardedChange(() => {
+                                        setSelectedMonth(m);
+                                        setAuditHeader(prev => ({ ...prev, periodMode: 'single', selectedMonths: [m] }));
+                                    });
                                 }}
                                 className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-600"
                             >
@@ -6520,7 +6550,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 <AnimatePresence mode="wait" initial={false}>
                 <motion.div key={activeTab} className="space-y-5" {...motionProps(8)}>
                 {activeTab === 'scope' && (
-                    <StartStep auditHeader={auditHeader} availableSeniorOptions={availableSeniorOptions} customSeniorName={customSeniorName} handleAddTeamMember={handleAddTeamMember} handleApplyPreset={handleApplyPreset} handleRemoveTeamMember={handleRemoveTeamMember} handleToggleMonthInMultiMode={handleToggleMonthInMultiMode} handleUpdateTeamMember={handleUpdateTeamMember} isJuniorAllowedToEdit={isJuniorAllowedToEdit} normalizedTeamMembers={normalizedTeamMembers} observations={observations} selectedFy={selectedFy} selectedMonth={selectedMonth} selectedSenior={selectedSenior} setActiveTab={setActiveTab} setAuditHeader={setAuditHeader} setCustomSeniorName={setCustomSeniorName} setSelectedMonth={setSelectedMonth} setSelectedSenior={setSelectedSenior} />
+                    <StartStep auditHeader={auditHeader} availableSeniorOptions={availableSeniorOptions} customSeniorName={customSeniorName} handleAddTeamMember={handleAddTeamMember} handleApplyPreset={handleApplyPreset} handleRemoveTeamMember={handleRemoveTeamMember} handleToggleMonthInMultiMode={handleToggleMonthInMultiMode} handleUpdateTeamMember={handleUpdateTeamMember} isJuniorAllowedToEdit={isJuniorAllowedToEdit} normalizedTeamMembers={normalizedTeamMembers} observations={observations} selectedFy={selectedFy} selectedMonth={selectedMonth} selectedSenior={selectedSenior} setActiveTab={setActiveTab} setAuditHeader={setAuditHeader} setCustomSeniorName={setCustomSeniorName} setSelectedMonth={(m: string) => guardedChange(() => setSelectedMonth(m))} setSelectedSenior={setSelectedSenior} />
                 )}
 
                 {/* ─── TAB 2: Profitability Status (Schedule III P&L) ────────── */}
