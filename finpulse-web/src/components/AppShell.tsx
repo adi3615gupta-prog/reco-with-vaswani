@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { DataFolderButton } from '@/components/DataFolderButton';
-import { IS_WEB_BUILD } from '@/lib/webBuild';
+import { IS_WEB_BUILD, isRouteAvailableOnWeb } from '@/lib/webBuild';
 import { SettingsModal, SettingsTabKey } from '@/components/SettingsModal';
 import { SouravChatbot } from '@/components/SouravChatbot';
 import { HelpSupportWidget } from '@/components/HelpSupportWidget';
@@ -597,7 +597,7 @@ export function AppShell({
         )}
 
         {/* Returns submodules, shown above the dock while Returns & Filing is active */}
-        {appRoute === 'returns' && (
+        {appRoute === 'returns' && isRouteAvailableOnWeb('returns') && (
           <div className="flex gap-1 px-3 pt-2 overflow-x-auto max-w-full scrollbar-none">
             {RETURNS_SUBMODULES.map(sub => {
               const SubIcon = sub.icon;

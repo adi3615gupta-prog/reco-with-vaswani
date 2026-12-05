@@ -230,6 +230,14 @@ export function CommandHub({
     { label: "Monthly audits pending", value: counts.monthlyAuditPending, unit: counts.monthlyAuditPending === 1 ? "audit" : "audits", tone: "bg-indigo-400" },
   ];
 
+  // Web badge: "available" only when every route in the card runs in the browser, "partly" when some do.
+  const webBadge = (card: CommandHubCard): string => {
+    const routes = card.items?.length ? card.items.map((i) => i.route) : [card.route];
+    const allowed = routes.filter((r) => r && isRouteAvailableOnWeb(r)).length;
+    if (allowed === 0) return "Desktop app";
+    return allowed === routes.length ? "Web par available" : "Partly on web";
+  };
+
   const SUITE_BADGES: Record<string, string> = {
     reco: "±₹2.00 Tol Active",
     collector: "Port 9000 Ready",
@@ -246,7 +254,7 @@ export function CommandHub({
     image: SUITE_PHOTOS[index % SUITE_PHOTOS.length] as string,
     suite: card.suite,
     badge: IS_WEB_BUILD
-      ? ([card.route, ...(card.items ?? []).map((i) => i.route)].some((r) => r && isRouteAvailableOnWeb(r)) ? "Web par available" : "Desktop app")
+      ? webBadge(card)
       : SUITE_BADGES[card.id] || card.items?.[0]?.badge || "Active",
     tone: card.tone,
     subtitle: card.description,
