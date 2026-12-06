@@ -272,3 +272,43 @@ describe('Review Needed and Duplicate Removed statuses', () => {
     expect(s.duplicateRemoved).toBe(1);
   });
 });
+
+describe('Vendor-scoped name matching and Review Needed (Task 4)', () => {
+  const rec = (src: 'PR' | '2B', name: string, gstin: string, inv: string): InvoiceRecord => ({
+    source: src, supplierName: name, gstin, invoiceNo: inv, invoiceDate: '2026-04-05',
+    igst: 0, cgst: 450, sgst: 450, taxableValue: 10000,
+  });
+
+  it('books row with blank GSTIN is Review Needed, never Perfect Match, when only the name fragment matches', () => {
+    const res = reconcile(
+      [rec('PR', 'Sharma Enterprises', '', 'INV/1')],
+      [rec('2B', 'Sharma Electric Works', '09BBBPS9999K1Z3', 'INV/1')],
+      'input'
+    );
+    expect(res[0].status).toBe('Review Needed');
+  });
+
+  it('keeps a GSTIN-matched pair as Perfect Match', () => {
+    const res = reconcile(
+      [rec('PR', 'Acme Traders', '27AAAPL1234C1Z5', 'INV/1')],
+      [rec('2B', 'Acme Traders', '27AAAPL1234C1Z5', 'INV/1')],
+      'input'
+    );
+    expect(res[0].status).toBe('Perfect Match');
+  });
+
+  it('pairs the name-fragment candidate vendor that holds the same invoice, not another vendor', () => {
+    const res = reconcile(
+      [rec('PR', 'Sharma Enterprises', '', 'INV/1')],
+      [
+        rec('2B', 'Sharma Electric Works', '09BBBPS9999K1Z3', 'INV/9'),
+        rec('2B', 'Sharma Electric Stores', '07CCCXX1111L1Z9', 'INV/1'),
+      ],
+      'input'
+    );
+    const matched = res.find(r => r.prRecord);
+    expect(matched?.status).toBe('Review Needed');
+    expect(matched?.twoBRecord?.supplierName).toBe('Sharma Electric Stores');
+    expect(matched?.twoBRecord?.invoiceNo).toBe('INV/1');
+  });
+});

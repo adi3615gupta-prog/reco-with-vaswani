@@ -309,14 +309,15 @@ function buildTrigramIndex(vendors: { normName: string; indices: number[] }[]): 
 }
 
 /**
- * Return 2B record indices whose vendor name has a substring relationship
- * with `query`, using the trigram index for a fast pre-filter.
+ * Return one group of 2B record indices per vendor whose name has a substring
+ * relationship with `query`, using the trigram index for a fast pre-filter.
+ * Groups are kept apart so a name match never mixes two vendors' invoices.
  */
 function findSubstringCandidates(
   query: string,
   trigramIndex: Map<string, Set<number>>,
   vendors: { normName: string; indices: number[] }[]
-): number[] {
+): number[][] {
   if (query.length < 5) return [];
   const scores = new Map<number, number>();
   let tgCount = 0;
@@ -328,16 +329,34 @@ function findSubstringCandidates(
     for (const vIdx of vSet) scores.set(vIdx, (scores.get(vIdx) || 0) + 1);
   }
   const threshold = Math.max(2, Math.floor(tgCount * 0.5));
-  const result: number[] = [];
+  const groups: number[][] = [];
   for (const [vIdx, score] of scores) {
     if (score >= threshold) {
       const v = vendors[vIdx];
       if (v.normName.length >= 5 && (query.includes(v.normName) || v.normName.includes(query))) {
-        for (const j of v.indices) result.push(j);
+        groups.push(v.indices);
       }
     }
   }
-  return result;
+  return groups;
+}
+
+/**
+ * Pick the one vendor group a name-only match may use. A single name-candidate
+ * vendor is used as is. With several, only the vendor that holds the same
+ * invoice number is used, and only if it is the only such vendor. Otherwise
+ * no candidates are used, so a name fragment never pairs two vendors' invoices.
+ */
+function pickNameGroup(
+  groups: number[][],
+  cleanedInvoice: string | undefined,
+  twoB: InvoiceRecord[]
+): number[] {
+  if (groups.length === 0) return [];
+  if (groups.length === 1) return groups[0];
+  if (!cleanedInvoice) return [];
+  const withInvoice = groups.filter(g => g.some(j => twoB[j].cleanedInvoice === cleanedInvoice));
+  return withInvoice.length === 1 ? withInvoice[0] : [];
 }
 
 // --- Hierarchical reconciliation engine ---
@@ -482,7 +501,7 @@ export function reconcile(
     vendorRemark?: string;
   };
 
-  const fuseSearchCache = new Map<string, number[]>();
+  const fuseSearchCache = new Map<string, number[][]>();
 
   emitProgress('Building match indexes…', 15);
 
@@ -519,7 +538,8 @@ export function reconcile(
       let foundSubstring = false;
       if (pNorm && pNorm.length >= 5) {
         // O(T) trigram-based substring lookup instead of O(U) linear scan
-        const substringHits = findSubstringCandidates(pNorm, trigramIdx, uniqueVendorsList);
+        const substringGroups = findSubstringCandidates(pNorm, trigramIdx, uniqueVendorsList);
+        const substringHits = pickNameGroup(substringGroups, p.cleanedInvoice, twoB);
         if (substringHits.length > 0) {
           candidateIdxs = substringHits;
           matchMethod = 'Name (Fuzzy)';
@@ -529,12 +549,13 @@ export function reconcile(
       }
 
       if (!foundSubstring && pNorm && pNorm.length >= 4 && USE_FUSE && fuse) {
-        let cachedCandidates = fuseSearchCache.get(pNorm);
-        if (!cachedCandidates) {
+        let cachedGroups = fuseSearchCache.get(pNorm);
+        if (!cachedGroups) {
           const hits = fuse.search(pNorm).filter((h) => (h.score ?? 1) <= 0.25);
-          cachedCandidates = hits.flatMap((h) => h.item.indices);
-          fuseSearchCache.set(pNorm, cachedCandidates);
+          cachedGroups = hits.map((h) => h.item.indices);
+          fuseSearchCache.set(pNorm, cachedGroups);
         }
+        const cachedCandidates = pickNameGroup(cachedGroups, p.cleanedInvoice, twoB);
         if (cachedCandidates.length > 0) {
           candidateIdxs = cachedCandidates;
           matchMethod = 'Name (Fuzzy)';
@@ -722,6 +743,13 @@ export function reconcile(
     } else if ((pHasIgst && pHasCgstSgst) || (tHasIgst && tHasCgstSgst)) {
       status = 'Tax Type Error';
       extraRemark = extraRemark ? `${extraRemark} | Dual Tax Type Error (IGST & CGST/SGST both present)` : `Dual Tax Type Error (IGST & CGST/SGST both present)`;
+    }
+
+    // Name-only vendor match with a blank books GSTIN: a person must check it before the ITC is relied on.
+    const nameOnly = (matchMethod === 'Name (Exact)' || matchMethod === 'Name (Fuzzy)') && !p.gstin;
+    if (nameOnly && status !== 'Tax Type Error') {
+      status = 'Review Needed';
+      extraRemark = `Name-only match: books GSTIN blank.${extraRemark ? ` ${extraRemark}` : ''}`;
     }
 
     if (status === 'Perfect Match') {
