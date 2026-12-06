@@ -14,6 +14,8 @@ import {
   CalendarClock,
 } from 'lucide-react';
 import type { ReconciliationResult, ReconciliationSummary } from '@/lib/reconciliation';
+import { buildPriorFyRows } from '@/lib/priorFyItc';
+import { PriorFyItcTable } from '@/components/PriorFyItcTable';
 import { cn } from '@/lib/utils';
 import { motion } from 'framer-motion';
 
@@ -38,6 +40,7 @@ function getRecordTax(rec?: { igst?: number; cgst?: number; sgst?: number }): nu
 export function SummaryCards({ summary, results, onFilterSelect, activeFilter }: SummaryCardsProps) {
   const total = summary.total || 1;
   const matchRate = (summary.perfectMatch / total) * 100;
+  const priorFyRows = useMemo(() => (results ? buildPriorFyRows(results) : []), [results]);
 
   const financials = useMemo(() => {
     if (!results || results.length === 0) return null;
@@ -368,10 +371,13 @@ export function SummaryCards({ summary, results, onFilterSelect, activeFilter }:
               <CalendarClock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
             </div>
             <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 dark:text-slate-100">{formatINR(financials.priorFyTax)}</div>
-            <span className="text-[11px] text-slate-600 dark:text-slate-400">Earlier-FY invoices in 2B. Verify the Section 16(4) deadline before claiming.</span>
+            <span className="text-[11px] text-slate-600 dark:text-slate-400">Earlier-FY invoices in 2B. Deadline-wise list below.</span>
           </div>
         </div>
       ) : null}
+
+      {/* Row 1c: per-invoice prior-FY ITC with its Section 16(4) deadline (renders nothing when none) */}
+      <PriorFyItcTable rows={priorFyRows} />
 
       {/* Row 2: 4x2 Readable Clickable Status Breakdown Cards */}
       <motion.div
