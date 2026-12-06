@@ -361,3 +361,30 @@ describe('Tier-wise global assignment (Task 6)', () => {
     expect(res.filter(r => r.prRecord).map(r => r.prRecord!.invoiceNo)).toEqual(['INV/A', 'INV/B']);
   });
 });
+
+describe('Date window for blank-invoice fuzzy matches (Task 7)', () => {
+  const rec = (src: 'PR' | '2B', date: string, inv = ''): InvoiceRecord => ({
+    source: src, supplierName: 'Acme Traders', gstin: '27AAAPL1234C1Z5', invoiceNo: inv, invoiceDate: date,
+    igst: 0, cgst: 450, sgst: 450, taxableValue: 10000,
+  });
+
+  it('does not match two blank-invoice rows 20 days apart', () => {
+    const res = reconcile([rec('PR', '2026-04-05')], [rec('2B', '2026-04-25')], 'input');
+    expect(res.find(r => r.prRecord)?.status).toBe('Not in 2B');
+  });
+
+  it('matches two blank-invoice rows 13 days apart', () => {
+    const res = reconcile([rec('PR', '2026-04-05')], [rec('2B', '2026-04-18')], 'input');
+    expect(res.find(r => r.prRecord)?.twoBRecord).toBeDefined();
+  });
+
+  it('keeps an exact invoice number 200 days apart as Matched (Diff Date)', () => {
+    const res = reconcile([rec('PR', '2026-04-05', 'INV/010')], [rec('2B', '2026-10-25', 'INV/010')], 'input');
+    expect(res[0].status).toBe('Matched (Diff Date)');
+  });
+
+  it('honours a custom dateWindowDays option', () => {
+    const res = reconcile([rec('PR', '2026-04-05')], [rec('2B', '2026-04-25')], { mode: 'input', dateWindowDays: 30 });
+    expect(res.find(r => r.prRecord)?.twoBRecord).toBeDefined();
+  });
+});

@@ -20,6 +20,8 @@ export interface ReconciliationOptions {
   filterType?: 'documentDate' | 'documentPeriod';
   /** TaxPower Setting: Detect next period timing differences (default: false) */
   considerInvoicesNextPeriod?: boolean;
+  /** Max days between books and 2B dates for a value + date match (default: 15). */
+  dateWindowDays?: number;
   /** TaxPower Setting: Exclude invoices where ITC is marked Not Available (default: true) */
   considerITCNotAvailable?: boolean;
   /** TaxPower Setting: Matching mode strictly exact vs multi-pass waterfall */
@@ -378,6 +380,7 @@ export function reconcile(
   let considerITCNotAvailable = true;
   let documentNoMatchType: 'exact' | 'fuzzy' | 'coreSerial' = 'coreSerial';
   let considerInvoicesNextPeriod = false;
+  let dateWindowDays = 15;
 
   if (typeof modeOrOptions === 'string') {
     mode = modeOrOptions;
@@ -390,6 +393,7 @@ export function reconcile(
     considerITCNotAvailable = modeOrOptions.considerITCNotAvailable ?? true;
     documentNoMatchType = modeOrOptions.documentNoMatchType ?? 'coreSerial';
     considerInvoicesNextPeriod = modeOrOptions.considerInvoicesNextPeriod ?? false;
+    dateWindowDays = modeOrOptions.dateWindowDays ?? 15;
   }
 
   const totalPR = prRecords.length;
@@ -632,14 +636,10 @@ export function reconcile(
       (p.igst > 0 || p.cgst > 0 || p.sgst > 0);
     if (!valMatch) return false;
 
-    if (p.normalizedDate && t.normalizedDate) {
-      const diffDays = Math.abs(p.normalizedDate.getTime() - t.normalizedDate.getTime()) / (1000 * 60 * 60 * 24);
-      if (diffDays <= 15) return true;
-    }
-
-    if (!p.cleanedInvoice && !t.cleanedInvoice) return true;
-
-    return false;
+    // The date window applies to blank-invoice and one-sided matches alike. A missing date never matches.
+    if (!p.normalizedDate || !t.normalizedDate) return false;
+    const diffDays = Math.abs(p.normalizedDate.getTime() - t.normalizedDate.getTime()) / (1000 * 60 * 60 * 24);
+    return diffDays <= dateWindowDays;
   };
 
   const tiers: { remark: string; test: (p: InvoiceRecord, t: InvoiceRecord) => boolean }[] = [
