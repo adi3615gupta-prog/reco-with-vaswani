@@ -21,6 +21,8 @@ const STATUS_CONFIG: Record<MatchStatus, { bg: string; text: string; dot: string
   'Debit Note (Books)': { bg: 'bg-amber-50 border-amber-300 dark:bg-amber-950/50', text: 'text-amber-800 dark:text-amber-300', dot: 'bg-amber-600' },
   'Debit Note (Portal)': { bg: 'bg-amber-50 border-amber-300 dark:bg-amber-950/50', text: 'text-amber-800 dark:text-amber-300', dot: 'bg-amber-600' },
   'Tax Type Error': { bg: 'bg-orange-50 dark:bg-orange-950/50', text: 'text-orange-700 dark:text-orange-300', dot: 'bg-orange-600' },
+  'Review Needed': { bg: 'bg-amber-50 dark:bg-amber-950/50', text: 'text-amber-800 dark:text-amber-300', dot: 'bg-amber-500' },
+  'Duplicate Removed': { bg: 'bg-slate-100 dark:bg-slate-800/60', text: 'text-slate-600 dark:text-slate-300', dot: 'bg-slate-500' },
   'Prior FY (Excluded)': { bg: 'bg-slate-100 dark:bg-slate-800', text: 'text-slate-600 dark:text-slate-300', dot: 'bg-slate-500' },
   'Reconciled (Exact Match)': { bg: 'bg-emerald-50 dark:bg-emerald-950/50', text: 'text-emerald-700 dark:text-emerald-300', dot: 'bg-emerald-600' },
   'Reconciled (Rounding Diff)': { bg: 'bg-emerald-50 dark:bg-emerald-950/50', text: 'text-emerald-700 dark:text-emerald-300', dot: 'bg-emerald-500' },

@@ -87,7 +87,9 @@ export type MatchStatus =
   | 'In 2B Credit Notes Only (Not in Books)'
   | 'In 2B Supplier Debit Notes (ITC Claimable)'
   | 'In Books Only - Taxable (Not in 2B)'
-  | 'In Books Only - Nil-Rated Seed (Exempt)';
+  | 'In Books Only - Nil-Rated Seed (Exempt)'
+  | 'Review Needed'
+  | 'Duplicate Removed';
 
 export interface ReconciliationResult {
   prRecord?: InvoiceRecord;
@@ -123,6 +125,10 @@ export interface ReconciliationSummary {
   missingInPR: number;
   taxTypeError: number;
   priorFyExcluded: number;
+  /** Name-only vendor matches that need a human look. */
+  reviewNeeded: number;
+  /** Set by the caller from the duplicate-removal step; reconcile() itself never emits it. */
+  duplicateRemoved: number;
   // Back-compat aliases used by existing UI:
   matched: number;
   matchedRounded: number;
@@ -869,6 +875,8 @@ export function getSummary(results: ReconciliationResult[]): ReconciliationSumma
   const unmatchedVendor = count('Unmatched Vendor');
   const missingInPR = count('Not in Books') + count('Missing in PR');
   const priorFyExcluded = count('Prior FY (Excluded)');
+  const reviewNeeded = count('Review Needed');
+  const duplicateRemoved = count('Duplicate Removed');
 
   return {
     total: results.length,
@@ -888,6 +896,8 @@ export function getSummary(results: ReconciliationResult[]): ReconciliationSumma
     nameMatched: results.filter((r) => r.matchMethod === 'Name (Fuzzy)' || r.matchMethod === 'Name (Exact)').length,
     wrongGstin: results.filter((r) => r.remark?.startsWith('Wrong GSTIN')).length,
     nameMismatch: 0,
+    reviewNeeded,
+    duplicateRemoved,
   };
 }
 
