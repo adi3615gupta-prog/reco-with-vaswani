@@ -103,7 +103,7 @@ async function main() {
   console.log('GitHub authentication token verified.\n');
 
   const owner = 'adi3615gupta-prog';
-  const repo = 'reco-with-vaswani';
+  const repo = 'vaswani-releases';
 
   // Check or create release
   console.log(`Checking GitHub for existing release ${tag}...`);
