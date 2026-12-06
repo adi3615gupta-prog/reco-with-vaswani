@@ -334,3 +334,30 @@ describe('Prefix invoice matching is exact in tax and leftover (Task 5)', () => 
     expect(res[0].status).toBe('Perfect Match');
   });
 });
+
+describe('Tier-wise global assignment (Task 6)', () => {
+  const rec = (src: 'PR' | '2B', date: string, inv = ''): InvoiceRecord => ({
+    source: src, supplierName: 'Acme Traders', gstin: '27AAAPL1234C1Z5', invoiceNo: inv, invoiceDate: date,
+    igst: 0, cgst: 450, sgst: 450, taxableValue: 10000,
+  });
+
+  it('gives the single 2B invoice to the PR row with the closer date, not the first row', () => {
+    const res = reconcile(
+      [rec('PR', '2026-04-06'), rec('PR', '2026-04-05')],
+      [rec('2B', '2026-04-05')],
+      'input'
+    );
+    const byDate = (d: string) => res.find(r => r.prRecord?.invoiceDate === d);
+    expect(byDate('2026-04-05')?.twoBRecord).toBeDefined();
+    expect(byDate('2026-04-06')?.status).toBe('Not in 2B');
+  });
+
+  it('keeps PR-side results in input order', () => {
+    const res = reconcile(
+      [rec('PR', '2026-04-06', 'INV/A'), rec('PR', '2026-04-05', 'INV/B')],
+      [rec('2B', '2026-04-05', 'INV/B')],
+      'input'
+    );
+    expect(res.filter(r => r.prRecord).map(r => r.prRecord!.invoiceNo)).toEqual(['INV/A', 'INV/B']);
+  });
+});

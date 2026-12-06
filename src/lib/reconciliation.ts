@@ -507,18 +507,30 @@ export function reconcile(
 
   const pendingPR: MatchCandidate[] = [];
 
-  // Pass 1: Strict & Fuzzy Invoice / Value Matching
+  {
+  // Phase A (input order): pick each PR row's vendor candidates. No invoice is matched here.
+  type PrepRow = {
+    i: number;
+    p: InvoiceRecord;
+    candidateIdxs: number[];
+    matchMethod?: 'GSTIN' | 'PAN' | 'Name (Exact)' | 'Name (Fuzzy)';
+    vendorRemark?: string;
+    done: boolean;
+  };
+  const prep: PrepRow[] = [];
+  const prResults: (ReconciliationResult | undefined)[] = new Array(pr.length);
+
+  const isOut = mode === 'output';
+  const partyType = isOut ? 'Customer' : 'Vendor';
+  const govtName = isOut ? 'GSTR-1' : '2B';
+  const bookName = isOut ? 'Sales' : 'PR';
+
   for (let i = 0; i < pr.length; i++) {
     const p = pr[i];
 
-    let candidateIdxs: number[] | null = null;
-    let matchMethod: 'GSTIN' | 'PAN' | 'Name (Exact)' | 'Name (Fuzzy)' | undefined;
+    let candidateIdxs: number[] = [];
+    let matchMethod: PrepRow['matchMethod'];
     let vendorRemark: string | undefined;
-    
-    const isOut = mode === 'output';
-    const partyType = isOut ? 'Customer' : 'Vendor';
-    const govtName = isOut ? 'GSTR-1' : '2B';
-    const bookName = isOut ? 'Sales' : 'PR';
 
     const pNorm = normalizePartyName(p.supplierName);
     const pPan = p.gstin && p.gstin.length >= 14 ? p.gstin.slice(2, 12) : null;
@@ -564,143 +576,142 @@ export function reconcile(
       }
     }
 
+    prep.push({ i, p, candidateIdxs, matchMethod, vendorRemark, done: false });
+
     // Emit fine-grained progress during Pass 1
     if (i - lastProgressEmit >= PROGRESS_CHUNK || i === totalPR - 1) {
       lastProgressEmit = i;
       const pct = 15 + Math.round((i / Math.max(totalPR, 1)) * 55);
       emitProgress(`Pass 1: Matching PR record ${i + 1} of ${totalPR}…`, pct);
     }
+  }
 
-    if (!candidateIdxs || candidateIdxs.length === 0) {
-      results.push({
-        prRecord: p,
-        status: 'Not in 2B',
-        cgstDiff: p.cgst, sgstDiff: p.sgst, igstDiff: p.igst, gstDiff: p.cgst + p.sgst + p.igst,
-        taxableDiff: p.taxableValue,
-        remark: `${partyType} "${p.supplierName}" not found in ${govtName}`,
-      });
-      continue;
+  // Invoice tests, one per tier. Phase B runs each tier over ALL PR rows before the next tier starts.
+  const withRemark = (base: string | undefined, add: string): string | undefined =>
+    !add ? base : base ? `${base} | ${add}` : add;
+
+  const partialInvoiceMatch = (p: InvoiceRecord, t: InvoiceRecord): boolean => {
+    if (!t.cleanedInvoice) return false;
+    const pRaw = (p.invoiceNo || '').trim().toUpperCase();
+    const tRaw = (t.invoiceNo || '').trim().toUpperCase();
+
+    const pNum = pRaw.replace(/\D/g, '');
+    const tNum = tRaw.replace(/\D/g, '');
+
+    // Exact numeric match (e.g. "0012" vs "12" -> pNum = "12", tNum = "12")
+    if (pNum && tNum && pNum === tNum) return true;
+
+    // Bounded string prefix/suffix match for strings with length >= 3 (e.g., "INV-2024-0012" vs "0012")
+    // Accept only when the numbers differ by a financial-year token or separators alone (so "INV/100" and
+    // "INV/1001" never pair) AND every tax head agrees within tolerance.
+    if (pRaw.length >= 3 && tRaw.length >= 3) {
+      const [longer, shorter] = pRaw.length >= tRaw.length ? [pRaw, tRaw] : [tRaw, pRaw];
+      let leftover: string | null = null;
+      if (longer.startsWith(shorter)) leftover = longer.slice(shorter.length);
+      else if (longer.endsWith(shorter)) leftover = longer.slice(0, longer.length - shorter.length);
+      if (leftover !== null) {
+        const leftoverClean = leftover.replace(/(?:FY\s*)?(?:20)?\d{2}\s*[\/\-\\]\s*(?:20)?\d{2}/gi, '').replace(/[\s\/\-\\_.]/g, '');
+        const headsMatch =
+          Math.abs(p.igst - t.igst) <= tolerance &&
+          Math.abs(p.cgst - t.cgst) <= tolerance &&
+          Math.abs(p.sgst - t.sgst) <= tolerance;
+        if (leftoverClean === '' && headsMatch) return true;
+      }
+    }
+    return false;
+  };
+
+  const valueDateMatch = (p: InvoiceRecord, t: InvoiceRecord): boolean => {
+    // If BOTH records have explicit non-matching invoice numbers, do NOT pair them
+    if (p.cleanedInvoice && t.cleanedInvoice && p.cleanedInvoice !== t.cleanedInvoice) return false;
+
+    const valMatch =
+      Math.abs(p.igst - t.igst) <= tolerance &&
+      Math.abs(p.cgst - t.cgst) <= tolerance &&
+      Math.abs(p.sgst - t.sgst) <= tolerance &&
+      (p.igst > 0 || p.cgst > 0 || p.sgst > 0);
+    if (!valMatch) return false;
+
+    if (p.normalizedDate && t.normalizedDate) {
+      const diffDays = Math.abs(p.normalizedDate.getTime() - t.normalizedDate.getTime()) / (1000 * 60 * 60 * 24);
+      if (diffDays <= 15) return true;
     }
 
-    const availableCandidates = candidateIdxs.filter((j) => !matched2B.has(j));
-    if (availableCandidates.length === 0) {
-      results.push({
-        prRecord: p,
-        status: 'Not in 2B',
-        cgstDiff: p.cgst, sgstDiff: p.sgst, igstDiff: p.igst, gstDiff: p.cgst + p.sgst + p.igst,
-        taxableDiff: p.taxableValue,
-        remark: `${partyType} "${p.supplierName}" not found in ${govtName}`,
-      });
-      continue;
-    }
+    if (!p.cleanedInvoice && !t.cleanedInvoice) return true;
 
+    return false;
+  };
+
+  const tiers: { remark: string; test: (p: InvoiceRecord, t: InvoiceRecord) => boolean }[] = [
     // 1. Exact cleaned invoice match
-    let invoiceMatchIdx = p.cleanedInvoice ? availableCandidates.find(
-      (j) => twoB[j].cleanedInvoice === p.cleanedInvoice
-    ) : undefined;
+    { remark: '', test: (p, t) => !!p.cleanedInvoice && t.cleanedInvoice === p.cleanedInvoice },
+    // 2. Core invoice match (skipped if documentNoMatchType === 'exact')
+    {
+      remark: 'Matched by core invoice number',
+      test: (p, t) => documentNoMatchType !== 'exact' && !!p.coreInvoice && t.coreInvoice !== '' && t.coreInvoice === p.coreInvoice,
+    },
+    // 3. Partial prefix/suffix match
+    {
+      remark: 'Matched by partial invoice no.',
+      test: (p, t) => documentNoMatchType !== 'exact' && !!p.cleanedInvoice && partialInvoiceMatch(p, t),
+    },
+    // 4. Value + approximate date match
+    {
+      remark: 'Matched by value and approx date',
+      test: (p, t) => documentNoMatchType !== 'exact' && valueDateMatch(p, t),
+    },
+  ];
 
-    // 2. Pre-computed core invoice match (skipped if documentNoMatchType === 'exact')
-    if (documentNoMatchType !== 'exact' && invoiceMatchIdx === undefined && p.coreInvoice) {
-      const pCore = p.coreInvoice;
-      const coreMatchIdx = availableCandidates.find((j) => twoB[j].coreInvoice !== '' && twoB[j].coreInvoice === pCore);
-      if (coreMatchIdx !== undefined) {
-        invoiceMatchIdx = coreMatchIdx;
-        vendorRemark = vendorRemark ? `${vendorRemark} | Matched by core invoice number` : 'Matched by core invoice number';
+  // Closest date first within a tier; rows without a date sort last; ties keep input order.
+  const dateGapMs = (p: InvoiceRecord, t: InvoiceRecord) =>
+    p.normalizedDate && t.normalizedDate
+      ? Math.abs(p.normalizedDate.getTime() - t.normalizedDate.getTime())
+      : Number.MAX_SAFE_INTEGER;
+
+  for (const tier of tiers) {
+    const pairs: { row: PrepRow; j: number; gap: number }[] = [];
+    for (const row of prep) {
+      if (row.done) continue;
+      for (const j of row.candidateIdxs) {
+        if (matched2B.has(j)) continue;
+        if (tier.test(row.p, twoB[j])) pairs.push({ row, j, gap: dateGapMs(row.p, twoB[j]) });
       }
     }
-
-    if (documentNoMatchType !== 'exact' && invoiceMatchIdx === undefined && p.cleanedInvoice) {
-      const fallbackIdx = availableCandidates.find((j) => {
-        const t = twoB[j];
-        const pInv = p.cleanedInvoice!;
-        const tInv = t.cleanedInvoice!;
-        if (!tInv) return false;
-        
-        const pRaw = (p.invoiceNo || '').trim().toUpperCase();
-        const tRaw = (t.invoiceNo || '').trim().toUpperCase();
-
-        const pNum = pRaw.replace(/\D/g, '');
-        const tNum = tRaw.replace(/\D/g, '');
-        
-        // Exact numeric match (e.g. "0012" vs "12" -> pNum = "12", tNum = "12")
-        if (pNum && tNum && pNum === tNum) {
-          return true;
-        }
-
-        // Bounded string prefix/suffix match for strings with length >= 3 (e.g., "INV-2024-0012" vs "0012")
-        // Accept only when the numbers differ by a financial-year token or separators alone (so "INV/100" and
-        // "INV/1001" never pair) AND every tax head agrees within tolerance.
-        if (pRaw.length >= 3 && tRaw.length >= 3) {
-          const [longer, shorter] = pRaw.length >= tRaw.length ? [pRaw, tRaw] : [tRaw, pRaw];
-          let leftover: string | null = null;
-          if (longer.startsWith(shorter)) leftover = longer.slice(shorter.length);
-          else if (longer.endsWith(shorter)) leftover = longer.slice(0, longer.length - shorter.length);
-          if (leftover !== null) {
-            const leftoverClean = leftover.replace(/(?:FY\s*)?(?:20)?\d{2}\s*[\/\-\\]\s*(?:20)?\d{2}/gi, '').replace(/[\s\/\-\\_.]/g, '');
-            const headsMatch =
-              Math.abs(p.igst - t.igst) <= tolerance &&
-              Math.abs(p.cgst - t.cgst) <= tolerance &&
-              Math.abs(p.sgst - t.sgst) <= tolerance;
-            if (leftoverClean === '' && headsMatch) {
-              return true;
-            }
-          }
-        }
-        
-        return false;
-      });
-      if (fallbackIdx !== undefined) {
-        invoiceMatchIdx = fallbackIdx;
-        vendorRemark = vendorRemark ? `${vendorRemark} | Matched by partial invoice` : 'Matched by partial invoice no.';
-      }
+    pairs.sort((a, b) => (a.gap - b.gap) || (a.row.i - b.row.i) || (a.j - b.j));
+    for (const { row, j } of pairs) {
+      if (row.done || matched2B.has(j)) continue;
+      row.done = true;
+      matched2B.add(j);
+      prResults[row.i] = processMatchedPair(row.p, twoB[j], row.matchMethod, withRemark(row.vendorRemark, tier.remark));
     }
+  }
 
-    if (documentNoMatchType !== 'exact' && invoiceMatchIdx === undefined) {
-      const fuzzyIdx = availableCandidates.find((j) => {
-        const t = twoB[j];
-        
-        // If BOTH records have explicit non-matching invoice numbers, do NOT pair them
-        if (p.cleanedInvoice && t.cleanedInvoice && p.cleanedInvoice !== t.cleanedInvoice) {
-          return false;
-        }
-
-        const valMatch = 
-               Math.abs(p.igst - t.igst) <= tolerance && 
-               Math.abs(p.cgst - t.cgst) <= tolerance && 
-               Math.abs(p.sgst - t.sgst) <= tolerance &&
-               (p.igst > 0 || p.cgst > 0 || p.sgst > 0);
-        
-        if (!valMatch) return false;
-
-        if (p.normalizedDate && t.normalizedDate) {
-          const diffDays = Math.abs(p.normalizedDate.getTime() - t.normalizedDate.getTime()) / (1000 * 60 * 60 * 24);
-          if (diffDays <= 15) return true;
-        }
-        
-        if (!p.cleanedInvoice && !t.cleanedInvoice) return true;
-
-        return false;
-      });
-      
-      if (fuzzyIdx !== undefined) {
-        invoiceMatchIdx = fuzzyIdx;
-        vendorRemark = vendorRemark ? `${vendorRemark} | Matched by value and approx date` : 'Matched by value and approx date';
-      }
+  // PR-side results, in input order.
+  for (const row of prep) {
+    const done = prResults[row.i];
+    if (done) {
+      results.push(done);
+      continue;
     }
-
-    if (invoiceMatchIdx !== undefined) {
-      matched2B.add(invoiceMatchIdx);
-      processMatchedPair(p, twoB[invoiceMatchIdx], matchMethod, vendorRemark);
-    } else {
-      results.push({
+    const p = row.p;
+    const noVendor = row.candidateIdxs.length === 0 || row.candidateIdxs.every((j) => matched2B.has(j));
+    results.push(noVendor
+      ? {
         prRecord: p,
         status: 'Not in 2B',
-        remark: vendorRemark || `${partyType} found in ${govtName} but invoice "${p.invoiceNo}" not present`,
-        matchMethod,
+        cgstDiff: p.cgst, sgstDiff: p.sgst, igstDiff: p.igst, gstDiff: p.cgst + p.sgst + p.igst,
+        taxableDiff: p.taxableValue,
+        remark: `${partyType} "${p.supplierName}" not found in ${govtName}`,
+      }
+      : {
+        prRecord: p,
+        status: 'Not in 2B',
+        remark: row.vendorRemark || `${partyType} found in ${govtName} but invoice "${p.invoiceNo}" not present`,
+        matchMethod: row.matchMethod,
         cgstDiff: p.cgst, sgstDiff: p.sgst, igstDiff: p.igst, gstDiff: p.cgst + p.sgst + p.igst,
         taxableDiff: p.taxableValue,
       });
-    }
+  }
   }
 
   function processMatchedPair(
@@ -708,7 +719,7 @@ export function reconcile(
     t: InvoiceRecord,
     matchMethod?: 'GSTIN' | 'PAN' | 'Name (Exact)' | 'Name (Fuzzy)',
     vendorRemark?: string
-  ) {
+  ): ReconciliationResult {
     const isOut = mode === 'output';
     const govtName = isOut ? 'GSTR-1' : '2B';
     const bookName = isOut ? 'Sales' : 'PR';
@@ -769,7 +780,7 @@ export function reconcile(
       extraRemark = extraRemark ? `${extraRemark} | Taxable Value differs by ₹${taxableDiff}` : `Taxable Value differs by ₹${taxableDiff}`;
     }
 
-    results.push({
+    return {
       prRecord: p,
       twoBRecord: t,
       status,
@@ -780,7 +791,7 @@ export function reconcile(
       taxableDiff,
       remark: extraRemark,
       matchMethod,
-    });
+    };
   }
 
   // 2B records with no PR counterpart — build descriptive remark mirroring "Not in 2B" style
