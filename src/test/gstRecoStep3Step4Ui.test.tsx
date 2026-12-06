@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import React from 'react';
 import { GSTVerification } from '@/components/GSTVerification';
 import { SummaryCards } from '@/components/SummaryCards';
@@ -386,5 +386,25 @@ describe('Step 4: SummaryCards, Reconciliation Dashboard & OutputDashboard UI', 
 
     fireEvent.click(screen.getByRole('button', { name: /Cross-Check Tie-Out/i }));
     expect(screen.getByText(/Table 1: Four-Way Totality Audit Confirmation/i)).toBeInTheDocument();
+  });
+});
+
+describe('Task 10: review, wrong-GSTIN and prior-FY ITC cards', () => {
+  const inv = (src: 'PR' | '2B', tax: number): any => ({
+    source: src, supplierName: 'Sharma Enterprises', gstin: '27AAAPL1234C1Z5', invoiceNo: 'INV/1',
+    invoiceDate: '2026-04-05', igst: 0, cgst: tax / 2, sgst: tax / 2,
+  });
+  const T10_RESULTS: ReconciliationResult[] = [
+    { status: 'Review Needed', prRecord: inv('PR', 1000), remark: 'Name-only match' } as ReconciliationResult,
+    { status: 'Wrong GSTIN', prRecord: inv('PR', 600), twoBRecord: inv('2B', 600) } as ReconciliationResult,
+    { status: 'Prior FY (Excluded)', twoBRecord: inv('2B', 400) } as ReconciliationResult,
+  ];
+
+  it('shows Under Review, Wrong GSTIN at-risk and Prior-FY ITC totals', () => {
+    render(<SummaryCards summary={getSummary(T10_RESULTS)} results={T10_RESULTS} onFilterSelect={vi.fn()} />);
+    const cardOf = (label: string) => screen.getByText(label).parentElement!.parentElement!;
+    expect(within(cardOf('Under Review ITC')).getByText('₹1,000')).toBeInTheDocument();
+    expect(within(cardOf('Wrong GSTIN ITC (at risk)')).getByText('₹600')).toBeInTheDocument();
+    expect(within(cardOf('Prior-FY ITC')).getByText('₹400')).toBeInTheDocument();
   });
 });

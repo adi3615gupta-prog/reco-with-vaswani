@@ -11,6 +11,7 @@ import {
   ArrowUpRight,
   IndianRupee,
   Scale,
+  CalendarClock,
 } from 'lucide-react';
 import type { ReconciliationResult, ReconciliationSummary } from '@/lib/reconciliation';
 import { cn } from '@/lib/utils';
@@ -48,6 +49,9 @@ export function SummaryCards({ summary, results, onFilterSelect, activeFilter }:
     let eligibleTax = 0;
     let atRiskTax = 0;
     let unclaimedTwoBTax = 0;
+    let reviewTax = 0;
+    let wrongGstinTax = 0;
+    let priorFyTax = 0;
 
     const bucketTax = {
       all: 0,
@@ -61,7 +65,11 @@ export function SummaryCards({ summary, results, onFilterSelect, activeFilter }:
     };
 
     for (const r of results) {
-      if (r.status === 'Prior FY (Excluded)') continue;
+      if (r.status === 'Prior FY (Excluded)') {
+        // Earlier-FY invoices: kept out of the totals, shown as their own figure for the Section 16(4) check.
+        priorFyTax += getRecordTax(r.prRecord) || getRecordTax(r.twoBRecord);
+        continue;
+      }
       const prTax = getRecordTax(r.prRecord);
       const tbTax = getRecordTax(r.twoBRecord);
 
@@ -94,6 +102,13 @@ export function SummaryCards({ summary, results, onFilterSelect, activeFilter }:
       } else if (r.status === 'Not in Books' || r.status === 'Missing in PR') {
         unclaimedTwoBTax += tbTax;
         bucketTax.missingPR += tbTax;
+      } else if (r.status === 'Wrong GSTIN') {
+        atRiskTax += refTax;
+        wrongGstinTax += refTax;
+        bucketTax.wrongGstin += refTax;
+      } else if (r.status === 'Review Needed') {
+        // Name-only match: neither eligible nor at risk until a person reviews it.
+        reviewTax += refTax;
       } else if (r.status === 'Tax Type Error') {
         atRiskTax += refTax;
         bucketTax.taxTypeError += refTax;
@@ -111,6 +126,9 @@ export function SummaryCards({ summary, results, onFilterSelect, activeFilter }:
       twoBTaxable,
       netVariance: booksTax - twoBTax,
       eligibleTax,
+      reviewTax,
+      wrongGstinTax,
+      priorFyTax,
       atRiskTax,
       unclaimedTwoBTax,
       bucketTax,
@@ -324,6 +342,36 @@ export function SummaryCards({ summary, results, onFilterSelect, activeFilter }:
           </div>
         </div>
       )}
+
+      {/* Row 1b: ITC that is neither eligible nor in the at-risk split above */}
+      {financials ? (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col gap-2">
+            <div className="flex items-start justify-between gap-3">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-amber-700 dark:text-amber-400 font-mono">Under Review ITC</span>
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+            </div>
+            <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 dark:text-slate-100">{formatINR(financials.reviewTax)}</div>
+            <span className="text-[11px] text-slate-600 dark:text-slate-400">Name-only vendor matches. Not counted as eligible.</span>
+          </div>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col gap-2">
+            <div className="flex items-start justify-between gap-3">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-rose-700 dark:text-rose-400 font-mono">Wrong GSTIN ITC (at risk)</span>
+              <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" aria-hidden="true" />
+            </div>
+            <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 dark:text-slate-100">{formatINR(financials.wrongGstinTax)}</div>
+            <span className="text-[11px] text-slate-600 dark:text-slate-400">Same PAN, different GSTIN in 2B. Included in At-Risk ITC.</span>
+          </div>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col gap-2">
+            <div className="flex items-start justify-between gap-3">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-slate-700 dark:text-slate-300 font-mono">Prior-FY ITC</span>
+              <CalendarClock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+            </div>
+            <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 dark:text-slate-100">{formatINR(financials.priorFyTax)}</div>
+            <span className="text-[11px] text-slate-600 dark:text-slate-400">Earlier-FY invoices in 2B. Verify the Section 16(4) deadline before claiming.</span>
+          </div>
+        </div>
+      ) : null}
 
       {/* Row 2: 4x2 Readable Clickable Status Breakdown Cards */}
       <motion.div
