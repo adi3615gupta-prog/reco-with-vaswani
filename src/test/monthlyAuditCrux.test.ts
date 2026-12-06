@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cruxLine, buildGlanceCards, openHighQueryCount, computeCheckStatus, REPORT_STATUS_LABEL } from '../lib/monthlyAuditCrux';
+import { cruxLine, buildGlanceCards, openHighQueryCount, computeCheckStatus, REPORT_STATUS_LABEL, formatAsOnDate } from '../lib/monthlyAuditCrux';
 import { CHECK_DEFS } from '../components/monthly-audit/checkDefs';
 import type { FullAuditVerificationSnapshot } from '../lib/monthlyAuditEngine';
 import type { ExpenseIssue } from '../lib/expenseAnalysis';
@@ -113,5 +113,13 @@ describe('monthly audit crux rules', () => {
         const status = computeCheckStatus(snap, NO_EXTRAS);
         expect(status.expenses).toBe('started');
         expect(status.incomes).toBe('started');
+    });
+});
+
+describe('bank balance as-on date', () => {
+    it('formats a stored yyyy-mm-dd date as dd-mm-yyyy and leaves a missing date empty', () => {
+        expect(formatAsOnDate('2026-11-05')).toBe('05-11-2026');
+        expect(formatAsOnDate(undefined)).toBe('');
+        expect(formatAsOnDate('')).toBe('');
     });
 });

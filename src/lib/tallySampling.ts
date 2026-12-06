@@ -106,19 +106,19 @@ export const TALLY_REGISTER_MAPPING: Record<
         registerName: 'Journal Register',
         baseType: 'Journal',
         customTypes: ['Journal'],
-        defaultTechnique: '100% Comprehensive Examination'
+        defaultTechnique: 'Stratified Sampling'
     },
     debit_credit_notes: {
         registerName: 'Debit & Credit Notes',
         baseType: 'Credit Note',
         customTypes: ['Credit Note', 'Debit Note'],
-        defaultTechnique: '100% Comprehensive Examination'
+        defaultTechnique: 'Stratified Sampling'
     },
     bank_loans: {
         registerName: 'Bank & Loan Statements',
         baseType: 'Payment',
         customTypes: ['Payment', 'Receipt', 'Contra'],
-        defaultTechnique: 'Systematic Selection (Interval Sampling)'
+        defaultTechnique: 'Stratified Sampling'
     }
 };
 

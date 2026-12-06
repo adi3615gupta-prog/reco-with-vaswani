@@ -461,6 +461,8 @@ export interface BankFacilityItem {
     facilityType: BankFacilityType;
     name: string;
     balance: number;
+    /** Date (yyyy-mm-dd) up to which the balance is correct: last Tally entry on the account, or FY start if none */
+    balanceAsOn?: string;
     status: BankMatchStatus;
     comment?: string;
 }
@@ -890,9 +892,9 @@ export const STANDARD_CHECKLIST_MASTER: Omit<StandardChecklistItem, 'id' | 'stat
 export const INITIAL_VOUCHING_REGISTERS: VouchingScopeRegister[] = [
     { key: 'sales', registerName: 'Sales Register', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '25% high-value', totalVouchers: 0, auditedAmount: 0, remarks: '' },
     { key: 'purchase', registerName: 'Purchase Register', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '30% random + all > 50k', totalVouchers: 0, auditedAmount: 0, remarks: '' },
-    { key: 'journal', registerName: 'Journal Register', samplingTechnique: '100% Comprehensive Examination', vouched: '', sampleChecked: '100% all vouchers', totalVouchers: 0, auditedAmount: 0, remarks: '' },
-    { key: 'debit_credit_notes', registerName: 'Debit & Credit Notes', samplingTechnique: '100% Comprehensive Examination', vouched: '', sampleChecked: '100%', totalVouchers: 0, auditedAmount: 0, remarks: '' },
-    { key: 'bank_loans', registerName: 'Bank & Loan Statements', samplingTechnique: 'Systematic Selection (Interval Sampling)', vouched: '', sampleChecked: '100% statement lines', totalVouchers: 0, auditedAmount: 0, remarks: '' }
+    { key: 'journal', registerName: 'Journal Register', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' },
+    { key: 'debit_credit_notes', registerName: 'Debit & Credit Notes', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' },
+    { key: 'bank_loans', registerName: 'Bank & Loan Statements', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' }
 ];
 
 // ─── 3. Role-Based Permission & Workflow State Helpers ──────────────────────

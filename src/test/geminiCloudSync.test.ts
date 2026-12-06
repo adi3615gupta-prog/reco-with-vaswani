@@ -4,6 +4,9 @@ import sqlite3 from 'sqlite3';
 import setupGeminiRoutes, { fetchCloudGeminiKey, syncCloudGeminiKey } from '../../gemini_routes.js';
 import type { Server } from 'http';
 
+// AI runs only on a loopback Ollama. Point it at a closed port so tests never reach a real model.
+process.env.OLLAMA_URL = 'http://127.0.0.1:1';
+
 describe('Gemini Cloud Sync & Office Distribution', () => {
   let app: express.Express;
   let db: sqlite3.Database;
@@ -73,11 +76,11 @@ describe('Gemini Cloud Sync & Office Distribution', () => {
     expect(data.ok).toBe(true);
     expect(data.origin).toBe('local_manual');
 
-    // Verify status returns configured: true and origin: local_manual
+    // Status reflects local Ollama reachability, not the saved cloud key
     const statusRes = await fetch(`${baseUrl}/api/gemini/status`);
     const statusData = await statusRes.json();
-    expect(statusData.configured).toBe(true);
-    expect(statusData.origin).toBe('local_manual');
+    expect(statusData.configured).toBe(false);
+    expect(statusData.origin).toBeNull();
   });
 
   it('syncCloudGeminiKey helper should return synced: false when firestore has no keys', async () => {

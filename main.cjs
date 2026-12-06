@@ -160,6 +160,64 @@ function getOrCreateDpapiVaultMasterKey() {
   }
 }
 
+// ── Data folder: one root for the database and all module data (stored in bootstrap.json in userData) ──
+let dataRootPath = null;
+
+function bootstrapFilePath() {
+  return path.join(app.getPath('userData'), 'bootstrap.json');
+}
+
+function readBootstrap() {
+  try {
+    return JSON.parse(fs.readFileSync(bootstrapFilePath(), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeBootstrap(data) {
+  fs.mkdirSync(app.getPath('userData'), { recursive: true });
+  fs.writeFileSync(bootstrapFilePath(), JSON.stringify(data, null, 2));
+}
+
+// First run on a new PC (or the saved folder is gone): ask for the data folder. Cancel quits the app.
+async function ensureDataRoot() {
+  const saved = readBootstrap();
+  if (saved?.dataRoot && fs.existsSync(saved.dataRoot)) {
+    dataRootPath = saved.dataRoot;
+    return dataRootPath;
+  }
+  logMain(`Data folder not set (saved: ${saved?.dataRoot || 'none'}). Asking the user.`);
+  const result = await dialog.showOpenDialog({
+    title: 'Data folder select karein (database aur sab module data isi folder mein rahega)',
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (result.canceled || !result.filePaths?.length) return null;
+  const dataRoot = path.resolve(result.filePaths[0]);
+  const previous = saved?.dataRoot && saved.dataRoot !== dataRoot ? saved.dataRoot : saved?.previousDataRoot || null;
+  writeBootstrap({ dataRoot, previousDataRoot: previous, updatedAt: new Date().toISOString() });
+  dataRootPath = dataRoot;
+  return dataRootPath;
+}
+
+// The root was changed in Settings: copy the database from the old root once, before the server starts.
+function moveDatabaseIfNeeded() {
+  const saved = readBootstrap();
+  if (!saved?.dataRoot || !saved.previousDataRoot) return;
+  const newDb = path.join(saved.dataRoot, 'database', 'network_data.db');
+  const oldDb = path.join(saved.previousDataRoot, 'database', 'network_data.db');
+  if (fs.existsSync(newDb) || !fs.existsSync(oldDb)) {
+    writeBootstrap({ ...saved, previousDataRoot: null });
+    return;
+  }
+  fs.mkdirSync(path.dirname(newDb), { recursive: true });
+  for (const suffix of ['', '-wal', '-shm']) {
+    if (fs.existsSync(oldDb + suffix)) fs.copyFileSync(oldDb + suffix, newDb + suffix);
+  }
+  logMain(`Database copied from ${oldDb} to ${newDb}`);
+  writeBootstrap({ ...saved, previousDataRoot: null });
+}
+
 function startBackendServer(serverJsPath) {
   try {
     logMain(`startBackendServer called with path: ${serverJsPath}`);
@@ -173,7 +231,7 @@ function startBackendServer(serverJsPath) {
     logStream.write(`Process env keys count: ${Object.keys(process.env).length}\n`);
 
     const dpapiVaultMasterKey = getOrCreateDpapiVaultMasterKey();
-    const childEnv = { ...process.env, USER_DATA_PATH: app.getPath('userData') };
+    const childEnv = { ...process.env, USER_DATA_PATH: app.getPath('userData'), DATA_ROOT: dataRootPath || '' };
     if (dpapiVaultMasterKey) {
       childEnv.VAULT_MASTER_KEY = dpapiVaultMasterKey;
     }
@@ -618,6 +676,13 @@ app.whenReady().then(async () => {
   currentAppMode = appMode;
 
   if (appMode !== 'client' && exists) {
+    const dataRoot = await ensureDataRoot();
+    if (!dataRoot) {
+      logMain('No data folder chosen. Quitting.');
+      app.quit();
+      return;
+    }
+    moveDatabaseIfNeeded();
     logMain('Triggering startBackendServer...');
     startBackendServer(serverJsPath);
   } else if (appMode === 'client') {

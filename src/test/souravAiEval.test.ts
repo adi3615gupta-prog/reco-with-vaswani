@@ -2,6 +2,9 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import express from 'express';
 import sqlite3 from 'sqlite3';
 import type { Server } from 'http';
+
+// AI runs only on a loopback Ollama. Point it at a closed port so tests never reach a real model.
+process.env.OLLAMA_URL = 'http://127.0.0.1:1';
 import setupGeminiRoutes, {
   buildSystemPrompt,
   tryFastPathNavigation,
@@ -189,14 +192,14 @@ describe('Sourav AI Evaluation Suite (Phase 22 AI-SPEC Alignment)', () => {
   });
 
   describe('6. Online Guardrails & Adversarial Defenses', () => {
-    it('should enforce Missing API Key guard (403 with unconfigured: true)', async () => {
+    it('should report unconfigured (503) when local Ollama is not running', async () => {
       const res = await fetch(`${baseUrl}/api/gemini/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: 'What is Section 16(2)?' }),
       });
       const data = await res.json();
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(503);
       expect(data.unconfigured).toBe(true);
     });
 

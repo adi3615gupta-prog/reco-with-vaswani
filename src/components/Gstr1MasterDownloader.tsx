@@ -146,9 +146,9 @@ export default function Gstr1MasterDownloader({
   // Inline Month Invoices State
   const [monthInvoices, setMonthInvoices] = useState<Gstr1InvoiceItem[]>([]);
   const [loadingMonthInvoices, setLoadingMonthInvoices] = useState(false);
-  const [monthSectionFilter, setMonthSectionFilter] = useState<string>('ALL');
   const [monthInvoiceSearch, setMonthInvoiceSearch] = useState('');
-  const [isClearingMonth, setIsClearingMonth] = useState(false);
+  // Like GSTR-2B: the month table stays hidden until "View Data" is clicked
+  const [monthReportOpen, setMonthReportOpen] = useState(false);
 
   // Detail Modal States
   const [activeClientDetail, setActiveClientDetail] = useState<Gstr1ClientBatch | null>(null);
@@ -390,22 +390,8 @@ export default function Gstr1MasterDownloader({
   }, [currentSelectedMonth, activeCockpitClient?.gstin, activeCockpitClient?.totalInvoices, financialYear]);
 
   // Filtered month invoices calculation
-  const b2bMonthCount = useMemo(() => monthInvoices.filter(i => (i.section || '').toUpperCase().includes('B2B')).length, [monthInvoices]);
-  const b2clMonthCount = useMemo(() => monthInvoices.filter(i => (i.section || '').toUpperCase().includes('B2CL')).length, [monthInvoices]);
-  const b2csMonthCount = useMemo(() => monthInvoices.filter(i => (i.section || '').toUpperCase().includes('B2CS')).length, [monthInvoices]);
-  const cdnrMonthCount = useMemo(() => monthInvoices.filter(i => (i.section || '').toUpperCase().includes('CDNR')).length, [monthInvoices]);
-  const expMonthCount = useMemo(() => monthInvoices.filter(i => (i.section || '').toUpperCase().includes('EXP')).length, [monthInvoices]);
-
   const filteredMonthInvoices = useMemo(() => {
     return monthInvoices.filter((inv) => {
-      if (monthSectionFilter !== 'ALL') {
-        const sec = (inv.section || '').toUpperCase();
-        if (monthSectionFilter === 'B2B' && !sec.includes('B2B')) return false;
-        if (monthSectionFilter === 'B2CL' && !sec.includes('B2CL')) return false;
-        if (monthSectionFilter === 'B2CS' && !sec.includes('B2CS')) return false;
-        if (monthSectionFilter === 'CDNR' && !sec.includes('CDNR')) return false;
-        if (monthSectionFilter === 'EXP' && !sec.includes('EXP')) return false;
-      }
       if (monthInvoiceSearch.trim()) {
         const q = monthInvoiceSearch.toLowerCase().trim();
         const matchesInum = (inv.inum || '').toLowerCase().includes(q);
@@ -416,7 +402,7 @@ export default function Gstr1MasterDownloader({
       }
       return true;
     });
-  }, [monthInvoices, monthSectionFilter, monthInvoiceSearch]);
+  }, [monthInvoices, monthInvoiceSearch]);
 
   const monthTotals = useMemo(() => {
     return filteredMonthInvoices.reduce(
@@ -492,90 +478,6 @@ export default function Gstr1MasterDownloader({
     viewMode === 'FULL_YEAR' ? `FY_${financialYear}_GSTR1` : `${currentSelectedMonth}_GSTR1`,
     `GSTR1_${activeClientDetail?.gstin || 'client'}_${viewMode === 'FULL_YEAR' ? 'FY' : currentSelectedMonth}_${financialYear}.xlsx`
   );
-
-  // Clear Single Month Data
-  const handleClearMonthData = async (monthName: string) => {
-    if (!activeCockpitClient?.gstin || activeCockpitClient.gstin === 'Not Configured' || activeCockpitClient.gstin === 'client-pending') {
-      toast.error('No client configured or selected.');
-      return;
-    }
-
-    const isSecond = ['January', 'February', 'March'].includes(monthName);
-    const mYear = isSecond ? endYrNum : startYrNum;
-    const targetPeriod = `${monthName} ${mYear}`;
-    const clientDisplayName = activeCockpitClient.trade_name || activeCockpitClient.legal_name || activeCockpitClient.gstin;
-
-    const confirmed = window.confirm(
-      `Clear GSTR-1 outward data for ${monthName} (${mYear})?\n\n` +
-      `Client: ${clientDisplayName} (${activeCockpitClient.gstin})\n\n` +
-      `• All stored outward invoices for ${monthName} will be cleared from database.\n` +
-      `• The month status will be reset back to Queued.\n` +
-      `• You can re-download or re-sync fresh GSTR-1 anytime.`
-    );
-    if (!confirmed) return;
-
-    setIsClearingMonth(true);
-    toast.info(`Clearing ${monthName} (${mYear}) GSTR-1 data...`);
-    try {
-      const url = `/api/gstr1/clear/${encodeURIComponent(activeCockpitClient.gstin)}?period=${encodeURIComponent(targetPeriod)}&month=${encodeURIComponent(monthName)}&fy=${encodeURIComponent(financialYear)}`;
-      const res = await safeApiFetch(url, { method: 'DELETE' });
-      const data = await res.json();
-
-      if (data.success) {
-        toast.success(`Cleared GSTR-1 data for ${monthName} (${mYear}) successfully!`);
-        setMonthInvoices([]);
-        await fetchSummary();
-        await fetchMonthInvoices(monthName, activeCockpitClient.gstin);
-      } else {
-        toast.error(data.error || `Failed to clear GSTR-1 data for ${monthName}`);
-      }
-    } catch (err: any) {
-      console.error('Clear month error:', err);
-      toast.error('Error clearing month data', { description: err.message });
-    } finally {
-      setIsClearingMonth(false);
-    }
-  };
-
-  // Clear All Months Data
-  const handleClearAllMonthsData = async () => {
-    if (!activeCockpitClient?.gstin || activeCockpitClient.gstin === 'Not Configured' || activeCockpitClient.gstin === 'client-pending') {
-      toast.error('No client configured or selected.');
-      return;
-    }
-
-    const clientDisplayName = activeCockpitClient.trade_name || activeCockpitClient.legal_name || activeCockpitClient.gstin;
-
-    const confirmed = window.confirm(
-      `Clear ALL MONTHS of GSTR-1 outward data for FY ${financialYear}?\n\n` +
-      `Client: ${clientDisplayName} (${activeCockpitClient.gstin})\n\n` +
-      `• All stored outward invoices across all 12 months will be removed from local database.\n` +
-      `• All months will be reset back to Queued (0 Synced).\n` +
-      `• You can re-download fresh GSTR-1 via 12-Month Autopilot Loop anytime.`
-    );
-    if (!confirmed) return;
-
-    setIsClearingMonth(true);
-    toast.info(`Clearing all GSTR-1 data for ${activeCockpitClient.gstin}...`);
-    try {
-      const url = `/api/gstr1/clear/${encodeURIComponent(activeCockpitClient.gstin)}?period=ALL&fy=${encodeURIComponent(financialYear)}`;
-      const res = await safeApiFetch(url, { method: 'DELETE' });
-      const data = await res.json();
-
-      if (data.success) {
-        toast.success(`Cleared all 12 months GSTR-1 data for FY ${financialYear}!`);
-        setMonthInvoices([]);
-        await fetchSummary();
-      } else {
-        toast.error(data.error || 'Failed to clear all GSTR-1 data');
-      }
-    } catch (err: any) {
-      console.error('Clear all error:', err);
-      toast.error('Error clearing data', { description: err.message });
-    } finally {
-      setIsClearingMonth(false);
-    }
-  };
 
   // Filtered Client List
   const filteredClients = useMemo(() => {
@@ -699,6 +601,8 @@ export default function Gstr1MasterDownloader({
           setAutopilotState(prev => ({
             ...prev,
             step: snap.phase || prev.step,
+            // Month the portal job is on now (MONTH_START moves it forward)
+            targetPeriod: snap.currentPeriod || prev.targetPeriod,
             // Progress = finished months only; login/CAPTCHA wait stays at 15%
             percent: Math.max(prev.percent, Math.min(95, 15 + Math.round((80 * doneMonths) / total))),
             detail: lastMsg || prev.detail
@@ -824,180 +728,129 @@ export default function Gstr1MasterDownloader({
     }
   };
 
+  // Status of one FY month, same rules as the timeline ribbon (shared by the ribbon and the header count)
+  const monthStatusFor = (item: { full: string; short: string; isSecond: boolean }, idx: number) => {
+    const mYear = item.isSecond ? endYrNum : startYrNum;
+    const canonMonthKey = `${item.full} ${mYear}`;
+    const monthDetail = activeCockpitClient.months?.[canonMonthKey] || activeCockpitClient.months?.[item.full];
+    const isSynced = Boolean(
+      activeCockpitClient.syncedMonths?.some(m => m.toLowerCase().startsWith(item.full.toLowerCase().slice(0, 3))) ||
+      monthDetail?.status === 'SYNCED' ||
+      monthDetail?.status === 'PUSHED_TO_3B' ||
+      (activeCockpitClient.period?.toLowerCase().startsWith(item.full.toLowerCase().slice(0, 3)) && (activeCockpitClient.status === 'SYNCED' || activeCockpitClient.status === 'PUSHED_TO_3B'))
+    );
+    const isSyncing = Boolean(
+      autopilotState.active &&
+      activeAutopilotClient?.gstin === activeCockpitClient.gstin &&
+      autopilotState.targetPeriod === canonMonthKey
+    );
+    // Portal generation request: live 20-min countdown from requestedAt (timerTick re-renders every second)
+    const reqAt = (monthDetail?.status === 'REQUESTED' || monthDetail?.status === 'READY_TO_DOWNLOAD') ? monthDetail?.requestedAt : null;
+    const secsLeft = reqAt ? Math.max(0, 1200 - Math.floor((Date.now() - reqAt) / 1000)) : 0;
+    // monthKeys start at April (index 0) -> JS month (idx + 3) % 12; GSTR-1 exists only once the month is over
+    const notDue = new Date(mYear, ((idx + 3) % 12) + 1, 1).getTime() > Date.now();
+    const status = isSyncing ? 'SYNCING' : isSynced ? 'SYNCED' : notDue ? 'NOT_DUE' : reqAt ? (secsLeft > 0 ? 'REQUESTED' : 'READY') : 'QUEUED';
+    const invCount = monthDetail?.invoices !== undefined
+      ? monthDetail.invoices
+      : (isSynced && activeCockpitClient.period?.toLowerCase().startsWith(item.full.toLowerCase().slice(0, 3))
+          ? (activeCockpitClient.totalInvoices || 0)
+          : 0);
+    return { status, secsLeft, invCount, mYear };
+  };
+  const fyStatuses = monthKeys.map((item, idx) => monthStatusFor(item, idx).status);
+  const syncedFyCount = fyStatuses.filter(s => s === 'SYNCED').length;
+
   return (
     <div className="space-y-3.5 animate-fade-in">
-      {/* ─── CLIENT CREDENTIALS & GOLDEN RULE STRIP ─── */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 shadow-xs space-y-2">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0 shadow-2xs">
-              <Building2 className="w-5 h-5 text-pink-400" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-bold text-slate-900">{activeCockpitClient.trade_name}</span>
-                <span className="px-2 py-0.5 rounded-full bg-pink-50 text-pink-700 text-[10px] font-bold border border-pink-200/60 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-pink-500 animate-pulse"></span> GSTR-1 Active
-                </span>
-                {activeCockpitClient.status === 'SYNCED' && (
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-200 flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Synced
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500 mt-0.5 font-mono">
-                <span>GSTIN: <strong className="text-slate-800">{activeCockpitClient.gstin}</strong></span>
-                <span className="text-slate-300">•</span>
-                <span>User: <span className="text-slate-700 font-sans">{activeCockpitClient.portalUsername || 'Auto-Configured'}</span></span>
-                <span className="text-slate-300">•</span>
-                <span className="flex items-center gap-1">Vault: <span className="tracking-widest">••••••••</span><ShieldCheck className="w-3 h-3 text-emerald-600" /></span>
-                <span className="text-slate-300">•</span>
-                <span>FY: <strong className="text-purple-700">{financialYear}</strong></span>
-              </div>
-            </div>
-          </div>
-
-          {/* Golden Rule Mini Pill & Mode Toggle */}
-          <div className="flex items-center gap-2 flex-wrap self-start lg:self-center">
-            <div className="flex items-center gap-2 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-1.5 text-xs">
-              <ShieldCheck className="w-4 h-4 text-amber-500 shrink-0" />
-              <span className="text-[11px] text-slate-700">
-                <strong className="font-semibold text-slate-900">Golden Rule:</strong> New data download nahi toh purana data remove nahi hoga (Zero Data Loss).
-              </span>
-              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60 ml-1">IMMUTABLE DB</span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setClientCockpitMode(clientCockpitMode === 'COCKPIT' ? 'ALL_CLIENTS' : 'COCKPIT')}
-              className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
-            >
-              <Users className="w-3.5 h-3.5 text-pink-300" />
-              <span>{clientCockpitMode === 'COCKPIT' ? '300+ Clients Overview' : 'Back to Autopilot Cockpit'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
       {clientCockpitMode === 'COCKPIT' ? (
         <>
-          {/* ─── 1. HERO INGESTION & LAUNCH DECK (Modern Clean Architecture) ─── */}
-          <div className="w-full bg-white/95 backdrop-blur-xl rounded-2xl p-4 sm:p-5 shadow-xs border border-slate-200/80 relative overflow-hidden group">
-            <div className="absolute -right-16 -top-16 w-64 h-64 bg-gradient-to-br from-pink-500/10 via-indigo-500/10 to-transparent rounded-full blur-2xl pointer-events-none"></div>
-            
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 relative z-10">
-              {/* Left: Title, Badges, Mode Toggle & Coverage details */}
-              <div className="flex-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                  <span className="text-[11px] uppercase text-pink-700 font-bold tracking-wider flex items-center gap-1">
-                    <Sparkles className="w-3.5 h-3.5 text-pink-500" />
-                    <span>Autonomous Outward GSTR-1 Suite</span>
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 font-mono text-[11px] font-semibold flex items-center gap-1.5">
-                    <span className="relative flex h-1.5 w-1.5">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500"></span>
-                    </span>
-                    <span>Headless Chromium :9222 Ready</span>
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-[11px] font-semibold flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Zero Data Loss Active</span>
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-baseline gap-3 mb-2">
-                  <h2 className="text-lg sm:text-xl text-slate-900 font-bold tracking-tight">
-                    Autonomous 12-Month Outward Ingestion
-                  </h2>
-                  <div className="inline-flex p-0.5 bg-slate-100 rounded-xl border border-slate-200 text-xs font-medium">
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('MONTH')}
-                      className={`px-3 py-1 rounded-lg transition-colors cursor-pointer ${
-                        viewMode === 'MONTH'
-                          ? 'bg-white text-slate-900 font-bold shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Single-Month Download
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('FULL_YEAR')}
-                      className={`px-3 py-1 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 ${
-                        viewMode === 'FULL_YEAR'
-                          ? 'bg-white text-indigo-700 font-bold shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-pulse"></span>
-                      <span>Full FY 12 Months Autopilot Loop</span>
-                    </button>
-                  </div>
-                </div>
-
-                <p className="text-xs text-slate-500 leading-relaxed max-w-3xl">
-                  Background browser worker iterates GST portal tables (4A/4B/6B/6C, 5A/5B, Table 7, 9B CDNR, Table 12 HSN &amp; 13 Docs) synthesizing 12 monthly payloads into normalized ledger cache.
-                </p>
+          {/* ─── 1. MODE & MONTH SELECTOR (client is picked in the page header above) ─── */}
+          <div className="bg-white rounded-xl border border-slate-200/90 px-3.5 py-2 shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/70 shadow-inner">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('MONTH')}
+                  className={`px-3 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                    viewMode === 'MONTH'
+                      ? 'bg-white text-slate-900 shadow-2xs font-bold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Single-Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('FULL_YEAR')}
+                  className={`px-3 py-1 rounded-md text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                    viewMode === 'FULL_YEAR'
+                      ? 'text-white bg-gradient-to-r from-purple-600 via-indigo-600 to-cyan-600 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                  <span>12-Month Loop</span>
+                </button>
               </div>
 
-              {/* Right: Key telemetry pills + Primary Trigger Buttons */}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-                <div className="grid grid-cols-2 sm:flex items-center gap-2">
-                  <div className="bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80 text-center sm:text-left">
-                    <div className="text-[10px] uppercase text-slate-400 font-bold tracking-wider font-mono">Current Speed</div>
-                    <div className="font-mono text-xs font-bold text-slate-900 flex items-center justify-center sm:justify-start gap-1">
-                      <Zap className="w-3.5 h-3.5 text-indigo-600" /> 1.6s / mo
-                    </div>
-                  </div>
-                  <div className="bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80 text-center sm:text-left">
-                    <div className="text-[10px] uppercase text-slate-400 font-bold tracking-wider font-mono">Tables Covered</div>
-                    <div className="font-mono text-xs font-bold text-emerald-700 flex items-center justify-center sm:justify-start gap-1">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> 9 Sections
-                    </div>
-                  </div>
-                </div>
+              <div className="flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100 px-2 py-1 rounded-lg border border-slate-200 text-xs">
+                <Calendar className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <select
+                  value={currentSelectedMonth}
+                  onChange={(e) => setCurrentSelectedMonth(e.target.value as GSTR3BMonthKey)}
+                  className="bg-transparent text-xs font-bold text-slate-800 border-none focus:outline-none focus:ring-0 cursor-pointer pr-1"
+                  title="Select Return Month"
+                >
+                  {monthKeys.map((m) => (
+                    <option key={m.full} value={m.full}>
+                      {m.full} ({m.isSecond ? endYrNum : startYrNum})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
 
+          {/* ─── 2. AUTOPILOT COCKPIT: ACTIONS & LIVE STATUS ─── */}
+          <div className="bg-white rounded-xl shadow-2xs border border-slate-200/90 p-2.5 sm:p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <button
                   type="button"
                   onClick={() => handleRunAutopilot(activeCockpitClient, viewMode === 'MONTH' ? currentSelectedMonth : null)}
-                  className="py-3 px-5 rounded-xl bg-gradient-to-r from-slate-900 via-slate-950 to-black text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md hover:shadow-lg transition-all active:scale-[0.98] group shrink-0 cursor-pointer"
+                  className="px-3.5 py-1.5 h-8 rounded-lg bg-gradient-to-r from-indigo-600 via-indigo-700 to-slate-900 text-white font-bold text-xs shadow-xs hover:shadow-indigo-950/20 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Play className="w-3.5 h-3.5 text-pink-400 fill-pink-400 group-hover:scale-110 transition-transform" />
-                  <span>{viewMode === 'FULL_YEAR' ? 'Launch 12-Month Autopilot Loop' : `Launch ${currentSelectedMonth} Autopilot`}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Sub-action bar inside cockpit */}
-            <div className="pt-3 mt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5 relative z-10">
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={handleCancelTask}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-all flex items-center gap-1.5 cursor-pointer"
-                  title="Cleanly stop current running download"
-                >
-                  <Square className="w-3 h-3 text-slate-500 fill-slate-500" />
-                  <span>Cancel Task</span>
+                  <Play className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
+                  <span>{viewMode === 'FULL_YEAR' ? 'Launch 12-Month Autopilot' : `Launch ${currentSelectedMonth} Autopilot`}</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handleBringToFront}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-all flex items-center gap-1.5 cursor-pointer"
-                  title="Focus GST Portal Chrome window on desktop"
-                >
-                  <Laptop className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>Bring to Front</span>
-                </button>
+                {/* Live: which month the running job is on */}
+                {autopilotState.active && (
+                  <span className="px-2 py-1 h-8 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold flex items-center gap-1.5">
+                    <RefreshCw className="w-3 h-3 animate-spin text-amber-600" />
+                    Running: {autopilotState.targetPeriod} · {autopilotState.percent}%
+                  </span>
+                )}
+
+                {/* Cancel: only while a run is active */}
+                {autopilotState.active && (
+                  <button
+                    type="button"
+                    onClick={handleCancelTask}
+                    className="px-2.5 py-1.5 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-all flex items-center gap-1 cursor-pointer"
+                    title="Cleanly stop current running download"
+                  >
+                    <Square className="w-3 h-3 text-slate-500 fill-slate-500" />
+                    <span>Cancel</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
                   onClick={handleScanDownloads}
                   disabled={isScanningDownloads}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                  className="px-2.5 py-1.5 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-all flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  title="Scan Downloads folder for downloaded GSTR-1 files"
                 >
                   <FolderSearch className={`w-3.5 h-3.5 text-blue-600 ${isScanningDownloads ? 'animate-spin' : ''}`} />
                   <span>Scan Downloads</span>
@@ -1006,155 +859,121 @@ export default function Gstr1MasterDownloader({
                 <button
                   type="button"
                   onClick={() => setShowDropzoneModal(true)}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                  className="px-2.5 py-1.5 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-all flex items-center gap-1 cursor-pointer"
+                  title="Drop or select GSTR-1 JSON files"
                 >
                   <UploadCloud className="w-3.5 h-3.5 text-purple-600" />
-                  <span>Drop Files (.json)</span>
+                  <span>Drop Files</span>
                 </button>
 
+                {/* View Data: shows / hides this month's invoice table */}
                 <button
                   type="button"
-                  onClick={() => handleClearMonthData(currentSelectedMonth)}
-                  disabled={isClearingMonth}
-                  className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/70 font-semibold text-xs transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  title={`Clear stored GSTR-1 data for ${currentSelectedMonth}`}
+                  onClick={() => {
+                    if (!monthReportOpen) fetchMonthInvoices(currentSelectedMonth, activeCockpitClient.gstin);
+                    setMonthReportOpen((v) => !v);
+                  }}
+                  className="px-2.5 py-1.5 h-8 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200/70 font-semibold text-xs transition-all flex items-center gap-1 cursor-pointer"
+                  title={monthReportOpen ? 'Hide this month data' : `View ${currentSelectedMonth} GSTR-1 data`}
                 >
-                  <Trash2 className={`w-3.5 h-3.5 text-rose-600 ${isClearingMonth ? 'animate-spin' : ''}`} />
-                  <span>Clear {currentSelectedMonth} Data</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleClearAllMonthsData}
-                  disabled={isClearingMonth}
-                  className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/70 font-semibold text-xs transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  title="Clear all stored GSTR-1 data across all 12 months for this client"
-                >
-                  <Trash2 className={`w-3.5 h-3.5 text-rose-600 ${isClearingMonth ? 'animate-spin' : ''}`} />
-                  <span>Clear All 12 Months</span>
+                  <FileText className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>{monthReportOpen ? 'Hide Data' : 'View Data'}</span>
                 </button>
               </div>
 
-              <div className="flex items-center gap-3 text-xs font-mono text-slate-500">
-                <span>Total Turnover: <strong className="text-slate-900">₹ {formatCur(activeCockpitClient.totalTaxable || 0)}</strong></span>
-                <span className="text-purple-700 font-semibold">Tax: ₹ {formatCur(activeCockpitClient.totalTax || 0)}</span>
+              {/* Status Indicator & Sync Summary */}
+              <div className="flex items-center gap-2.5 shrink-0">
+                <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${autopilotState.active ? 'bg-amber-50 border border-amber-200 text-amber-700' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>
+                  {autopilotState.active ? 'AUTOPILOT IN FLIGHT' : 'DAEMON READY'}
+                </span>
+                <div className="text-right">
+                  <div className="font-mono text-xs font-bold text-slate-900 leading-tight">
+                    {syncedFyCount} / {viewMode === 'FULL_YEAR' ? '12' : '1'} Months Synced
+                  </div>
+                  <div className="text-[9.5px] text-slate-400 font-mono leading-tight">
+                    {viewMode === 'FULL_YEAR'
+                      ? `${Math.round((syncedFyCount / 12) * 100)}% Complete`
+                      : (fyStatuses[monthKeys.findIndex(m => m.full === currentSelectedMonth)] === 'SYNCED' ? '100% Synced' : 'Ready')}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* ─── 2. 12-MONTH AUTONOMOUS LOOP EXECUTION TIMELINE (Interactive Grid) ─── */}
-          <div className="bg-white rounded-2xl p-3.5 border border-slate-200/90 shadow-xs space-y-2.5">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <div className="flex items-center gap-2">
-                <div className="w-6 h-6 rounded-md bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
-                  <Calendar className="w-3.5 h-3.5" />
-                </div>
-                <div>
-                  <h3 className="text-xs font-bold text-slate-900">
-                    12-Month Autonomous Outward Execution Timeline (FY {financialYear})
-                  </h3>
-                </div>
+          {/* ─── 3. COMPACT 12-MONTH TIMELINE RIBBON (April - March) ─── */}
+          <div className="bg-white rounded-xl p-2.5 border border-slate-200/90 shadow-2xs space-y-1.5">
+            <div className="flex items-center justify-between px-0.5 flex-wrap gap-1.5">
+              <div className="flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-purple-600" />
+                <span className="text-xs font-bold text-slate-900">
+                  12-Month Execution Timeline (FY {financialYear})
+                </span>
               </div>
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold flex-wrap">
+              <div className="flex items-center gap-1.5 text-[10.5px] font-semibold flex-wrap">
                 <span className="flex items-center gap-1 text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/60">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> {activeCockpitClient.syncedCount || (activeCockpitClient.status === 'SYNCED' ? 1 : 0)} Synced
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> {syncedFyCount} Synced
                 </span>
                 <span className="flex items-center gap-1 text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200/60">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span> {activeAutopilotClient ? 1 : 0} In Flight
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span> {autopilotState.active ? 1 : 0} In Flight
                 </span>
-                <span className="flex items-center gap-1 text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span> {Math.max(0, 12 - (activeCockpitClient.syncedCount || (activeCockpitClient.status === 'SYNCED' ? 1 : 0)))} Queued
+                <span className="flex items-center gap-1 text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200/60">
+                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span> {fyStatuses.filter(s => s === 'READY').length} Ready
                 </span>
-                <button
-                  type="button"
-                  onClick={handleClearAllMonthsData}
-                  disabled={isClearingMonth}
-                  className="px-2 py-0.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80 text-[10.5px] font-bold flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50 ml-1"
-                  title="Clear all 12 months GSTR-1 data for this client"
-                >
-                  <Trash2 className={`w-3 h-3 text-rose-600 ${isClearingMonth ? 'animate-spin' : ''}`} />
-                  <span>Clear All 12 Months</span>
-                </button>
+                <span className="flex items-center gap-1 text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span> {fyStatuses.filter(s => s === 'QUEUED').length} Queued
+                </span>
               </div>
             </div>
 
-            {/* 12 Interactive Cards Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-12 gap-1.5">
+            {/* 12 Compact Clickable Month Pills (Single Row on Large Screens) */}
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-12 gap-1.5">
               {monthKeys.map((item, idx) => {
-                const mYear = item.isSecond ? endYrNum : startYrNum;
-                const canonMonthKey = `${item.full} ${mYear}`;
-                const monthDetail = activeCockpitClient.months?.[canonMonthKey] || activeCockpitClient.months?.[item.full];
-
-                const isSynced = Boolean(
-                  activeCockpitClient.syncedMonths?.some(m => m.toLowerCase().startsWith(item.full.toLowerCase().slice(0, 3))) ||
-                  monthDetail?.status === 'SYNCED' ||
-                  monthDetail?.status === 'PUSHED_TO_3B' ||
-                  (activeCockpitClient.period?.toLowerCase().startsWith(item.full.toLowerCase().slice(0, 3)) && (activeCockpitClient.status === 'SYNCED' || activeCockpitClient.status === 'PUSHED_TO_3B'))
-                );
-
-                const isSyncing = Boolean(activeAutopilotClient && activeAutopilotClient.gstin === activeCockpitClient.gstin && idx === (activeCockpitClient.syncedCount || 0));
+                const { status, invCount, secsLeft, mYear } = monthStatusFor(item, idx);
                 const isSelected = currentSelectedMonth === item.full;
-                
-                // Portal generation request: live 20-min countdown from requestedAt (timerTick re-renders every second)
-                const reqAt = (monthDetail?.status === 'REQUESTED' || monthDetail?.status === 'READY_TO_DOWNLOAD') ? monthDetail?.requestedAt : null;
-                const secsLeft = reqAt ? Math.max(0, 1200 - Math.floor((Date.now() - reqAt) / 1000)) : 0;
-                // monthKeys start at April (index 0) -> JS month (idx + 3) % 12; GSTR-1 exists only once the month is over
-                const notDue = new Date(mYear, ((idx + 3) % 12) + 1, 1).getTime() > Date.now();
-                const status = isSyncing ? 'SYNCING' : isSynced ? 'SYNCED' : notDue ? 'NOT_DUE' : reqAt ? (secsLeft > 0 ? 'REQUESTED' : 'READY') : 'QUEUED';
-                const invCount = monthDetail?.invoices !== undefined 
-                  ? monthDetail.invoices 
-                  : (isSynced && activeCockpitClient.period?.toLowerCase().startsWith(item.full.toLowerCase().slice(0, 3)) 
-                      ? (activeCockpitClient.totalInvoices || 0) 
-                      : 0);
 
                 return (
                   <div
                     key={item.short}
                     onClick={() => setCurrentSelectedMonth(item.full as GSTR3BMonthKey)}
-                    className={`rounded-xl p-2 border transition-all cursor-pointer flex flex-col justify-between ${
+                    className={`rounded-lg p-1.5 border transition-all cursor-pointer ${
                       isSelected
-                        ? 'ring-2 ring-pink-500 border-pink-400 bg-pink-50/70 shadow-xs'
+                        ? 'ring-2 ring-indigo-500 border-indigo-400 bg-indigo-50/80 shadow-2xs font-bold'
                         : status === 'SYNCED'
-                        ? 'bg-emerald-50/50 hover:bg-emerald-50/80 border-emerald-200/80'
+                        ? 'bg-emerald-50/60 hover:bg-emerald-50 border-emerald-200/80'
                         : status === 'SYNCING'
-                        ? 'bg-amber-50/70 border-2 border-amber-500/80 shadow-xs'
+                        ? 'bg-amber-50/70 border-2 border-amber-500/80 shadow-2xs'
                         : status === 'REQUESTED'
-                        ? 'bg-amber-50/70 border-amber-300/80'
+                        ? 'bg-amber-50/50 border-amber-300/80'
                         : status === 'READY'
-                        ? 'bg-blue-50/70 border-blue-300/80'
-                        : 'bg-slate-50/50 hover:bg-slate-100/70 border-slate-200/50 opacity-70'
+                        ? 'bg-blue-50/60 hover:bg-blue-50 border-blue-300/80'
+                        : 'bg-slate-50/50 hover:bg-slate-100/70 border-slate-200/50 opacity-75'
                     }`}
                     title={status === 'REQUESTED'
-                      ? `${item.full}: GSTR-1 file generation requested on portal. Ready in ${Math.ceil(secsLeft / 60)} min.`
+                      ? `${item.full} (${mYear}): GSTR-1 generation requested on portal. Ready in ${Math.ceil(secsLeft / 60)} min.`
                       : status === 'READY'
-                      ? `${item.full}: 20 min over. Run Autopilot for ${item.full} to download the generated file.`
+                      ? `${item.full} (${mYear}): run Autopilot for ${item.full} to download the generated file.`
                       : status === 'NOT_DUE'
-                      ? `${item.full} ${mYear} has not ended yet: its GSTR-1 is filed by the 11th of the next month.`
-                      : `Click to inspect ${item.full} (${mYear}) outward invoices`}
+                      ? `${item.full} (${mYear}) has not ended yet: its GSTR-1 is filed by the 11th of the next month.`
+                      : `Click to view ${item.full} (${mYear}) invoices`}
                   >
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-900 leading-tight">
-                      <span>{item.short} {item.yr}</span>
+                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-900 leading-tight">
+                      <span>{item.short}</span>
                       {status === 'SYNCED' ? (
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                       ) : status === 'SYNCING' ? (
-                        <RefreshCw className="w-3.5 h-3.5 text-amber-600 animate-spin" />
+                        <RefreshCw className="w-3 h-3 text-amber-600 animate-spin" />
                       ) : status === 'READY' ? (
-                        <Download className="w-3.5 h-3.5 text-blue-600" />
+                        <Download className="w-3 h-3 text-blue-600" />
                       ) : (
-                        <Clock className={`w-3.5 h-3.5 ${status === 'REQUESTED' ? 'text-amber-600' : 'text-slate-400'}`} />
+                        <Clock className="w-3 h-3 text-slate-400" />
                       )}
                     </div>
-                    <div className="flex items-center justify-between text-[10px] mt-1.5 font-medium leading-none">
-                      <span className={status === 'SYNCED' ? 'text-emerald-700 font-bold' : status === 'SYNCING' ? 'text-amber-800 font-bold' : status === 'REQUESTED' ? 'text-amber-800 font-bold font-mono' : status === 'READY' ? 'text-blue-700 font-bold' : 'text-slate-400'}>
-                        {status === 'SYNCED' ? 'Synced'
-                          : status === 'SYNCING' ? 'Sync'
-                          : status === 'REQUESTED' ? `${String(Math.floor(secsLeft / 60)).padStart(2, '0')}:${String(secsLeft % 60).padStart(2, '0')}`
-                          : status === 'READY' ? 'Ready'
-                          : status === 'NOT_DUE' ? 'Not due'
-                          : 'Queued'}
+                    <div className="flex items-center justify-between text-[9px] mt-0.5 font-medium leading-none">
+                      <span className={status === 'SYNCED' ? 'text-emerald-700 font-semibold' : status === 'READY' ? 'text-blue-700 font-semibold' : status === 'SYNCING' ? 'text-amber-800 font-semibold' : 'text-slate-400'}>
+                        {status === 'SYNCED' ? 'Synced' : status === 'SYNCING' ? 'Syncing' : status === 'REQUESTED' ? `Req ${Math.ceil(secsLeft / 60)}m` : status === 'READY' ? 'Ready' : status === 'NOT_DUE' ? 'Not due' : 'Queued'}
                       </span>
                       {status === 'SYNCED' && (
-                        <span className="font-mono text-slate-700 text-[10px] font-bold">
+                        <span className="font-mono text-slate-600 text-[8.5px] font-bold">
                           {invCount} inv
                         </span>
                       )}
@@ -1165,16 +984,17 @@ export default function Gstr1MasterDownloader({
             </div>
           </div>
 
-          {/* ─── 3. PRECISE INLINE MONTH INVOICE VIEWER (Interactive Ledger) ─── */}
-          <div className="bg-white rounded-2xl p-3.5 border border-slate-200/90 shadow-xs space-y-2.5">
+          {/* ─── 4. MONTH INVOICE VIEWER (opened with View Data) ─── */}
+          {monthReportOpen && (
+          <div className="bg-white rounded-xl p-2.5 sm:p-3 border border-slate-200/90 shadow-2xs space-y-2">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2">
                 <div className="w-6 h-6 rounded-md bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold">
                   <Layers className="w-3.5 h-3.5" />
                 </div>
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <h3 className="text-xs font-bold text-slate-900">
-                    {currentSelectedMonth} ({['January', 'February', 'March'].includes(currentSelectedMonth) ? endYrNum : startYrNum}) Outward Invoices (GSTR-1)
+                    {currentSelectedMonth} ({currentSelectedMonth && ['January', 'February', 'March'].includes(currentSelectedMonth) ? endYrNum : startYrNum}) Outward Invoices (GSTR-1)
                   </h3>
                   <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-mono font-bold border border-slate-200">
                     {filteredMonthInvoices.length} {filteredMonthInvoices.length === monthInvoices.length ? 'Vouchers' : `of ${monthInvoices.length}`}
@@ -1182,17 +1002,15 @@ export default function Gstr1MasterDownloader({
                 </div>
               </div>
 
-              {/* Quick Search & Section Filters & Action Buttons */}
-              <div className="flex items-center gap-2 flex-wrap">
-                {/* Search Input */}
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <div className="relative">
                   <Search className="w-3 h-3 absolute left-2 top-2 text-slate-400" />
                   <input
                     type="text"
                     value={monthInvoiceSearch}
                     onChange={(e) => setMonthInvoiceSearch(e.target.value)}
-                    placeholder="Filter invoice, recipient, name..."
-                    className="pl-6.5 pr-6 py-0.5 h-7 text-[11px] rounded-lg border border-slate-200 bg-slate-50/50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 w-44 md:w-56 font-medium"
+                    placeholder="Filter invoice, GSTIN, party..."
+                    className="pl-6.5 pr-6 py-0.5 h-7 text-[11px] rounded-lg border border-slate-200 bg-slate-50/50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 w-44 md:w-56"
                   />
                   {monthInvoiceSearch && (
                     <button
@@ -1205,56 +1023,17 @@ export default function Gstr1MasterDownloader({
                   )}
                 </div>
 
-                {/* Section Filter Pills */}
-                <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/70 text-[10px] font-semibold">
-                  {[
-                    { key: 'ALL', label: `ALL (${monthInvoices.length})` },
-                    { key: 'B2B', label: `B2B (${b2bMonthCount})` },
-                    { key: 'B2CL', label: `B2CL (${b2clMonthCount})` },
-                    { key: 'B2CS', label: `B2CS (${b2csMonthCount})` },
-                    { key: 'CDNR', label: `CDNR (${cdnrMonthCount})` },
-                    { key: 'EXP', label: `EXP (${expMonthCount})` }
-                  ].map((sec) => (
-                    <button
-                      key={sec.key}
-                      type="button"
-                      onClick={() => setMonthSectionFilter(sec.key)}
-                      className={`px-2 py-1 rounded-md transition-all cursor-pointer ${
-                        monthSectionFilter === sec.key
-                          ? 'bg-white text-indigo-700 shadow-2xs font-bold'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {sec.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Export Month XLSX */}
                 <button
                   type="button"
                   onClick={handleExportMonthInvoices}
                   disabled={filteredMonthInvoices.length === 0}
                   className="px-2.5 py-1 h-7 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold border border-emerald-200/70 flex items-center gap-1 transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                  title="Export this month's invoices to Excel (Zero Merges)"
+                  title="Export this month's invoices to Excel"
                 >
                   <FileSpreadsheet className="w-3 h-3 text-emerald-600" />
                   <span>XLSX</span>
                 </button>
 
-                {/* Clear Month */}
-                <button
-                  type="button"
-                  onClick={() => handleClearMonthData(currentSelectedMonth)}
-                  disabled={isClearingMonth || loadingMonthInvoices}
-                  className="px-2.5 py-1 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold border border-rose-200/70 flex items-center gap-1 transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                  title={`Clear stored GSTR-1 vouchers for ${currentSelectedMonth}`}
-                >
-                  <Trash2 className={`w-3 h-3 text-rose-600 ${isClearingMonth ? 'animate-spin' : ''}`} />
-                  <span>Clear Month</span>
-                </button>
-
-                {/* Refresh */}
                 <button
                   type="button"
                   onClick={() => fetchMonthInvoices(currentSelectedMonth, activeCockpitClient.gstin)}
@@ -1267,367 +1046,180 @@ export default function Gstr1MasterDownloader({
               </div>
             </div>
 
-            {/* Invoices Table Container */}
-            <div className="border border-slate-200/80 rounded-xl overflow-hidden">
-              <div className="overflow-x-auto max-h-[380px]">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-slate-50 sticky top-0 text-slate-600 uppercase text-[10px] font-bold border-b border-slate-200 tracking-wider">
-                    <tr>
-                      <th className="py-2.5 px-3">Section</th>
-                      <th className="py-2.5 px-3">Recipient GSTIN</th>
-                      <th className="py-2.5 px-3">Receiver Name</th>
-                      <th className="py-2.5 px-3">Invoice No</th>
-                      <th className="py-2.5 px-3">Date</th>
-                      <th className="py-2.5 px-2 text-center">POS</th>
-                      <th className="py-2.5 px-2 text-center">Rate</th>
-                      <th className="py-2.5 px-3 text-right">Taxable (₹)</th>
-                      <th className="py-2.5 px-3 text-right">IGST (₹)</th>
-                      <th className="py-2.5 px-3 text-right">CGST (₹)</th>
-                      <th className="py-2.5 px-3 text-right">SGST (₹)</th>
-                      <th className="py-2.5 px-3 text-right">Total Value (₹)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 font-mono text-[11px] text-slate-700">
-                    {loadingMonthInvoices ? (
-                      <tr>
-                        <td colSpan={12} className="py-12 text-center text-slate-400 font-sans">
-                          <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-600" />
-                          <span>Loading outward vouchers for {currentSelectedMonth}...</span>
-                        </td>
-                      </tr>
-                    ) : filteredMonthInvoices.length === 0 ? (
-                      <tr>
-                        <td colSpan={12} className="py-10 text-center text-slate-400 font-sans">
-                          <p className="font-semibold text-slate-600">No invoices found for {currentSelectedMonth}.</p>
-                          <p className="text-xs text-slate-400 mt-0.5">
-                            Run Autopilot above or Drop GSTR-1 JSON files to populate this period.
-                          </p>
-                        </td>
-                      </tr>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-1.5 pt-0.5">
+              <div className="bg-slate-50/80 rounded-lg p-1.5 border border-slate-200/60">
+                <div className="text-[9px] font-medium text-slate-500 uppercase tracking-wider">Taxable Total</div>
+                <div className="text-xs font-mono font-bold text-slate-900">₹{formatCur(monthTotals.txval)}</div>
+              </div>
+              <div className="bg-slate-50/80 rounded-lg p-1.5 border border-slate-200/60">
+                <div className="text-[9px] font-medium text-slate-500 uppercase tracking-wider">IGST</div>
+                <div className="text-xs font-mono font-bold text-slate-900">₹{formatCur(monthTotals.igst)}</div>
+              </div>
+              <div className="bg-slate-50/80 rounded-lg p-1.5 border border-slate-200/60">
+                <div className="text-[9px] font-medium text-slate-500 uppercase tracking-wider">CGST</div>
+                <div className="text-xs font-mono font-bold text-slate-900">₹{formatCur(monthTotals.cgst)}</div>
+              </div>
+              <div className="bg-slate-50/80 rounded-lg p-1.5 border border-slate-200/60">
+                <div className="text-[9px] font-medium text-slate-500 uppercase tracking-wider">SGST</div>
+                <div className="text-xs font-mono font-bold text-slate-900">₹{formatCur(monthTotals.sgst)}</div>
+              </div>
+              <div className="bg-indigo-50/60 rounded-lg p-1.5 border border-indigo-200/50">
+                <div className="text-[9px] font-medium text-indigo-700 uppercase tracking-wider font-semibold">Total Tax</div>
+                <div className="text-xs font-mono font-bold text-indigo-900">₹{formatCur(monthTotals.totalTax)}</div>
+              </div>
+              <div className="bg-emerald-50/60 rounded-lg p-1.5 border border-emerald-200/50">
+                <div className="text-[9px] font-medium text-emerald-700 uppercase tracking-wider font-semibold">Total Outward Val</div>
+                <div className="text-xs font-mono font-bold text-emerald-900">₹{formatCur(monthTotals.totalVal)}</div>
+              </div>
+            </div>
+
+            <div className="border border-slate-200/80 rounded-xl overflow-hidden bg-white">
+              <div className="max-h-[460px] min-h-[280px] overflow-y-auto overflow-x-auto relative">
+                {loadingMonthInvoices ? (
+                  <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-2">
+                    <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
+                    <span className="text-xs">Loading {currentSelectedMonth} invoices...</span>
+                  </div>
+                ) : filteredMonthInvoices.length === 0 ? (
+                  <div className="py-8 text-center text-slate-400 text-xs">
+                    {monthInvoices.length === 0 ? (
+                      <div>
+                        <p className="font-semibold text-slate-600">No outward GSTR-1 vouchers recorded for {currentSelectedMonth}</p>
+                        <p className="text-[11px] text-slate-400 mt-1">Run Autopilot for {currentSelectedMonth} or drop GSTR-1 files above to ingest vouchers.</p>
+                      </div>
                     ) : (
-                      filteredMonthInvoices.map((inv, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-2 px-3">
-                            <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                              {inv.section}
-                            </span>
-                          </td>
-                          <td className="py-2 px-3 text-blue-600 font-semibold">{inv.ctin || '-'}</td>
-                          <td className="py-2 px-3 font-sans truncate max-w-[150px] text-slate-800" title={inv.cname}>
-                            {inv.cname || '-'}
-                          </td>
-                          <td className="py-2 px-3 text-slate-900 font-bold">{inv.inum}</td>
-                          <td className="py-2 px-3 text-slate-500">{inv.idt}</td>
-                          <td className="py-2 px-2 text-center">{inv.pos || '-'}</td>
-                          <td className="py-2 px-2 text-center">{inv.rt ? `${inv.rt}%` : '-'}</td>
-                          <td className="py-2 px-3 text-right font-semibold text-slate-900">
-                            {formatCur(inv.txval)}
-                          </td>
-                          <td className="py-2 px-3 text-right text-blue-600 font-medium">
-                            {inv.iamt ? formatCur(inv.iamt) : '-'}
-                          </td>
-                          <td className="py-2 px-3 text-right text-emerald-600 font-medium">
-                            {inv.camt ? formatCur(inv.camt) : '-'}
-                          </td>
-                          <td className="py-2 px-3 text-right text-emerald-600 font-medium">
-                            {inv.samt ? formatCur(inv.samt) : '-'}
-                          </td>
-                          <td className="py-2 px-3 text-right font-bold text-slate-900">
-                            {formatCur(inv.val || (Number(inv.txval || 0) + Number(inv.iamt || 0) + Number(inv.camt || 0) + Number(inv.samt || 0) + Number(inv.csamt || 0)))}
-                          </td>
-                        </tr>
-                      ))
+                      <p>No invoices match the search query "{monthInvoiceSearch}".</p>
                     )}
-                  </tbody>
-                  {filteredMonthInvoices.length > 0 && (
-                    <tfoot className="bg-slate-50/90 font-bold border-t border-slate-200 text-slate-900 text-xs font-mono">
+                  </div>
+                ) : (
+                  <table className="w-full text-left border-collapse text-[11px]">
+                    <thead className="sticky top-0 bg-slate-100 z-10 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider select-none shadow-2xs">
                       <tr>
-                        <td colSpan={7} className="py-2.5 px-3 uppercase tracking-wider font-sans text-[10.5px]">
-                          Total ({filteredMonthInvoices.length} Invoices)
+                        <th className="py-1 px-2 text-center w-9">#</th>
+                        <th className="py-1 px-2 w-20">Date</th>
+                        <th className="py-1 px-2 w-32">Invoice No</th>
+                        <th className="py-1 px-1.5 w-14 text-center">Type</th>
+                        <th className="py-1 px-2 w-36">Recipient GSTIN</th>
+                        <th className="py-1 px-2 min-w-[160px]">Receiver Name</th>
+                        <th className="py-1 px-2 w-16 text-center">POS</th>
+                        <th className="py-1 px-2 w-14 text-right">Rate</th>
+                        <th className="py-1 px-2 text-right w-24">Taxable (₹)</th>
+                        <th className="py-1 px-2 text-right w-20">IGST (₹)</th>
+                        <th className="py-1 px-2 text-right w-20">CGST (₹)</th>
+                        <th className="py-1 px-2 text-right w-20">SGST (₹)</th>
+                        <th className="py-1 px-2 text-right w-24">Total Val (₹)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-sans">
+                      {filteredMonthInvoices.map((inv, idx) => {
+                        const txval = Number(inv.txval || 0);
+                        const igst = Number(inv.iamt || 0);
+                        const cgst = Number(inv.camt || 0);
+                        const sgst = Number(inv.samt || 0);
+                        const totalVal = Number(inv.val || (txval + igst + cgst + sgst + Number(inv.csamt || 0)));
+                        const sec = (inv.section || 'B2B').toUpperCase();
+                        return (
+                          <tr
+                            key={inv.id || idx}
+                            className={`hover:bg-indigo-50/40 transition-colors ${idx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white'}`}
+                          >
+                            <td className="py-1 px-2 text-center text-slate-400 font-mono text-[10px]">{idx + 1}</td>
+                            <td className="py-1 px-2 font-mono whitespace-nowrap text-slate-600">{inv.idt || '—'}</td>
+                            <td className="py-1 px-2 font-mono font-medium text-slate-900 truncate max-w-[130px]" title={inv.inum}>
+                              {inv.inum}
+                            </td>
+                            <td className="py-1 px-1.5 text-center">
+                              <span className={`px-1 py-0.5 rounded text-[9px] font-bold ${sec.includes('CDNR') ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'}`}>
+                                {inv.section || 'B2B'}
+                              </span>
+                            </td>
+                            <td className="py-1 px-2 font-mono text-[10.5px] text-slate-800 whitespace-nowrap">{inv.ctin || '—'}</td>
+                            <td className="py-1 px-2 text-slate-700 font-medium truncate max-w-[200px]" title={inv.cname}>
+                              {inv.cname || '—'}
+                            </td>
+                            <td className="py-1 px-2 text-center font-mono text-[10.5px] text-slate-600">{inv.pos || '—'}</td>
+                            <td className="py-1 px-2 text-right font-mono text-slate-600">{Number(inv.rt || 0)}%</td>
+                            <td className="py-1 px-2 text-right font-mono text-slate-800">{formatCur(txval)}</td>
+                            <td className="py-1 px-2 text-right font-mono text-slate-600">{igst ? formatCur(igst) : '—'}</td>
+                            <td className="py-1 px-2 text-right font-mono text-slate-600">{cgst ? formatCur(cgst) : '—'}</td>
+                            <td className="py-1 px-2 text-right font-mono text-slate-600">{sgst ? formatCur(sgst) : '—'}</td>
+                            <td className="py-1 px-2 text-right font-mono font-semibold text-slate-900">{formatCur(totalVal)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="sticky bottom-0 bg-slate-100 z-10 border-t-2 border-slate-300 text-[11px] font-bold text-slate-900 font-mono shadow-inner">
+                      <tr>
+                        <td colSpan={8} className="py-1 px-2 text-left font-sans text-slate-800 uppercase tracking-wider text-[10px]">
+                          Total ({filteredMonthInvoices.length} Vouchers)
                         </td>
-                        <td className="py-2.5 px-3 text-right text-slate-900 font-bold">
-                          ₹ {formatCur(monthTotals.txval)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-blue-600 font-bold">
-                          ₹ {formatCur(monthTotals.igst)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-emerald-600 font-bold">
-                          ₹ {formatCur(monthTotals.cgst)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-emerald-600 font-bold">
-                          ₹ {formatCur(monthTotals.sgst)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-slate-900 font-bold">
-                          ₹ {formatCur(monthTotals.totalVal)}
-                        </td>
+                        <td className="py-1 px-2 text-right text-slate-900 font-bold">{formatCur(monthTotals.txval)}</td>
+                        <td className="py-1 px-2 text-right text-slate-800">{formatCur(monthTotals.igst)}</td>
+                        <td className="py-1 px-2 text-right text-slate-800">{formatCur(monthTotals.cgst)}</td>
+                        <td className="py-1 px-2 text-right text-slate-800">{formatCur(monthTotals.sgst)}</td>
+                        <td className="py-1 px-2 text-right text-emerald-900 font-bold">{formatCur(monthTotals.totalVal)}</td>
                       </tr>
                     </tfoot>
-                  )}
-                </table>
+                  </table>
+                )}
               </div>
             </div>
           </div>
+          )}
 
-          {/* ─── 4. OUTWARD TABLES COVERAGE DECK (Compact Dynamic Badges) ───────────── */}
-          <div className="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-xs">
-            <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100 flex-wrap gap-2">
+          {/* ─── 5. CONSOLIDATED 12-MONTH EXCEL ─── */}
+          <div className="bg-white rounded-xl p-2.5 border border-slate-200/90 shadow-2xs space-y-1.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Table className="w-4 h-4 text-slate-700" />
-                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">GSTR-1 Outward Tables Coverage Deck</h3>
-                <span className="text-[11px] text-slate-400 font-normal">Payload schema alignment across statutory outward disclosures</span>
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <h3 className="text-xs font-bold text-slate-900 font-sans">
+                  Consolidated 12-Month GSTR-1 Excel (Outward Summary)
+                </h3>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200/60 px-2 py-0.5 rounded-full">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> {activeCockpitClient.syncedCount || (activeCockpitClient.status === 'SYNCED' ? 1 : 0)} Synced
-                </span>
-                <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 font-medium bg-slate-100 px-2 py-0.5 rounded-full">
-                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span> {Math.max(0, 12 - (activeCockpitClient.syncedCount || (activeCockpitClient.status === 'SYNCED' ? 1 : 0)))} Queued
-                </span>
-              </div>
-            </div>
 
-            {/* Dynamic Badge Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 xl:grid-cols-10 gap-1.5">
-              {[
-                { code: '4A, 4B, 6B', label: 'B2B Invoices', status: 'Synced', count: monthInvoices.length > 0 ? b2bMonthCount : (activeCockpitClient.b2bCount || 0) },
-                { code: '5A, 5B', label: 'B2C Large', status: 'Synced', count: monthInvoices.length > 0 ? b2clMonthCount : (activeCockpitClient.b2clCount || 0) },
-                { code: 'Table 7', label: 'B2C Small Net', status: 'Synced', count: monthInvoices.length > 0 ? b2csMonthCount : (activeCockpitClient.b2csCount || 0) },
-                { code: '9B Reg', label: 'CDNR Reg', status: 'Synced', count: monthInvoices.length > 0 ? cdnrMonthCount : (activeCockpitClient.cdnrCount || 0) },
-                { code: '9B Unreg', label: 'CDNR Unreg', status: 'Synced', count: 0 },
-                { code: '6A - EXP', label: 'Export Inv', status: 'Synced', count: monthInvoices.length > 0 ? expMonthCount : (activeCockpitClient.expCount || 0) },
-                { code: 'Table 8', label: 'Nil / Exempt', status: 'Synced', count: 0 },
-                { code: 'Table 12', label: 'HSN Summary', status: 'Active', count: 0 },
-                { code: 'Table 13', label: 'Docs Issued', status: 'Active', count: 0 },
-                { code: 'Schema #90A7', label: 'Zero Discrepancy', status: 'Verified', count: 0, isHash: true }
-              ].map((chip) => (
-                <div
-                  key={chip.code}
-                  className={`p-2 rounded-xl border transition-colors flex flex-col justify-between ${
-                    chip.isHash
-                      ? 'bg-purple-50/50 border-purple-200/60'
-                      : 'bg-slate-50 hover:bg-slate-100/80 border-slate-200/70'
-                  }`}
+              <div className="flex items-center gap-2 self-start sm:self-center">
+                <button
+                  onClick={() => handleDownload12mExcelDirect(activeCockpitClient)}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-semibold shadow-2xs transition-all flex items-center gap-1.5 shrink-0 cursor-pointer"
                 >
-                  <div className="font-mono font-bold text-[11px] text-slate-900 truncate">{chip.code}</div>
-                  <div className="text-[10px] text-slate-500 truncate mb-1">{chip.label}</div>
-                  <span
-                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded w-fit flex items-center gap-1 font-mono ${
-                      chip.isHash
-                        ? 'text-purple-700 bg-purple-100'
-                        : 'text-emerald-700 bg-emerald-100/80'
-                    }`}
-                  >
-                    <Check className="w-2.5 h-2.5" />
-                    <span>{chip.status} ({chip.count})</span>
-                  </span>
-                </div>
-              ))}
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Download 12M Excel</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* ─── 5. CONSOLIDATED OUTWARD SALES MATRIX SUMMARY (Dynamic Calculations) ─── */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-            <div className="px-4 py-2.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
-              <div className="flex items-center gap-2">
-                <span className="w-6 h-6 rounded-md bg-purple-100 text-purple-700 flex items-center justify-center text-xs font-bold font-mono">
-                  M
-                </span>
-                <div>
-                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-tight">Consolidated Outward Sales Matrix Summary</h3>
-                  <p className="text-[11px] text-slate-500">
-                    {monthInvoices.length > 0 ? `${currentSelectedMonth} Outward supplies breakup` : `FY ${financialYear} Outward supplies summary`}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded-md">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Zero Discrepancy Hash #90A7</span>
-              </div>
+          {/* ─── 6. STICKY BOTTOM STRIP ─── */}
+          <footer className="sticky bottom-2 z-30 bg-white/95 backdrop-blur-md rounded-xl p-2 px-3.5 border border-slate-200/90 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 leading-tight">
+              <span>Cycle:</span>
+              <span className="font-mono text-[10.5px] text-slate-500">{activeCockpitClient.period || activePeriod}</span>
             </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead>
-                  <tr className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider border-b border-slate-100 bg-slate-50/60">
-                    <th className="py-2.5 px-4 font-medium">GSTR-1 Outward Supply Category</th>
-                    <th className="py-2.5 px-3 text-right font-medium">Taxable Turnover (₹)</th>
-                    <th className="py-2.5 px-3 text-right font-medium">Integrated Tax - IGST (₹)</th>
-                    <th className="py-2.5 px-3 text-right font-medium">Central Tax - CGST (₹)</th>
-                    <th className="py-2.5 px-4 text-right font-medium">State Tax - SGST (₹)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-mono text-slate-700">
-                  <tr className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2 px-4 font-sans">
-                      <div className="font-semibold text-slate-900">B2B Taxable Supplies</div>
-                      <div className="text-[11px] text-slate-400">Table 4A, 4B, 6B, 6C Regular Supplies</div>
-                    </td>
-                    <td className="py-2 px-3 text-right font-medium text-slate-900">
-                      {formatCur(monthInvoices.length > 0 ? filteredMonthInvoices.filter(i => (i.section || '').includes('B2B')).reduce((s, i) => s + (i.txval || 0), 0) : (activeCockpitClient.totalTaxable || 0))}
-                    </td>
-                    <td className="py-2 px-3 text-right font-medium text-purple-700">
-                      {formatCur(monthInvoices.length > 0 ? filteredMonthInvoices.filter(i => (i.section || '').includes('B2B')).reduce((s, i) => s + (i.iamt || 0), 0) : (activeCockpitClient.totalIgst || 0))}
-                    </td>
-                    <td className="py-2 px-3 text-right font-medium text-purple-700">
-                      {formatCur(monthInvoices.length > 0 ? filteredMonthInvoices.filter(i => (i.section || '').includes('B2B')).reduce((s, i) => s + (i.camt || 0), 0) : (activeCockpitClient.totalCgst || 0))}
-                    </td>
-                    <td className="py-2 px-4 text-right font-medium text-purple-700">
-                      {formatCur(monthInvoices.length > 0 ? filteredMonthInvoices.filter(i => (i.section || '').includes('B2B')).reduce((s, i) => s + (i.samt || 0), 0) : (activeCockpitClient.totalSgst || 0))}
-                    </td>
-                  </tr>
-                  <tr className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2 px-4 font-sans">
-                      <div className="font-semibold text-slate-900">B2C (Large) Interstate</div>
-                      <div className="text-[11px] text-slate-400">Table 5A, 5B Invoice Value &gt; ₹1L</div>
-                    </td>
-                    <td className="py-2 px-3 text-right font-medium text-slate-900">
-                      {formatCur(monthInvoices.length > 0 ? filteredMonthInvoices.filter(i => (i.section || '').includes('B2CL')).reduce((s, i) => s + (i.txval || 0), 0) : 0)}
-                    </td>
-                    <td className="py-2 px-3 text-right font-medium text-purple-700">
-                      {formatCur(monthInvoices.length > 0 ? filteredMonthInvoices.filter(i => (i.section || '').includes('B2CL')).reduce((s, i) => s + (i.iamt || 0), 0) : 0)}
-                    </td>
-                    <td className="py-2 px-3 text-right text-slate-400">—</td>
-                    <td className="py-2 px-4 text-right text-slate-400">—</td>
-                  </tr>
-                  <tr className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2 px-4 font-sans">
-                      <div className="font-semibold text-slate-900">B2C (Small) Net Supplies</div>
-                      <div className="text-[11px] text-slate-400">Table 7 Intra-State &amp; Small Interstate</div>
-                    </td>
-                    <td className="py-2 px-3 text-right font-medium text-slate-900">
-                      {formatCur(monthInvoices.length > 0 ? filteredMonthInvoices.filter(i => (i.section || '').includes('B2CS')).reduce((s, i) => s + (i.txval || 0), 0) : 0)}
-                    </td>
-                    <td className="py-2 px-3 text-right text-slate-400">—</td>
-                    <td className="py-2 px-3 text-right font-medium text-purple-700">
-                      {formatCur(monthInvoices.length > 0 ? filteredMonthInvoices.filter(i => (i.section || '').includes('B2CS')).reduce((s, i) => s + (i.camt || 0), 0) : 0)}
-                    </td>
-                    <td className="py-2 px-4 text-right font-medium text-purple-700">
-                      {formatCur(monthInvoices.length > 0 ? filteredMonthInvoices.filter(i => (i.section || '').includes('B2CS')).reduce((s, i) => s + (i.samt || 0), 0) : 0)}
-                    </td>
-                  </tr>
-                  <tr className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2 px-4 font-sans">
-                      <div className="font-semibold text-slate-900">Exports (Zero Rated)</div>
-                      <div className="text-[11px] text-slate-400">Table 6A Export with / without payment of tax</div>
-                    </td>
-                    <td className="py-2 px-3 text-right font-medium text-slate-900">
-                      {formatCur(monthInvoices.length > 0 ? filteredMonthInvoices.filter(i => (i.section || '').includes('EXP')).reduce((s, i) => s + (i.txval || 0), 0) : 0)}
-                    </td>
-                    <td className="py-2 px-3 text-right font-medium text-emerald-700">Nil Tax</td>
-                    <td className="py-2 px-3 text-right font-medium text-emerald-700">Nil Tax</td>
-                    <td className="py-2 px-4 text-right font-medium text-emerald-700">Nil Tax</td>
-                  </tr>
-                  <tr className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2 px-4 font-sans">
-                      <div className="font-semibold text-slate-900">Credit &amp; Debit Notes Adjusted</div>
-                      <div className="text-[11px] text-slate-400">Table 9B Registered &amp; Unregistered CDNR</div>
-                    </td>
-                    <td className="py-2 px-3 text-right font-medium text-rose-600">
-                      {formatCur(monthInvoices.length > 0 ? filteredMonthInvoices.filter(i => (i.section || '').includes('CDNR')).reduce((s, i) => s + (i.txval || 0), 0) : 0)}
-                    </td>
-                    <td className="py-2 px-3 text-right text-slate-400">—</td>
-                    <td className="py-2 px-3 text-right text-slate-400">—</td>
-                    <td className="py-2 px-4 text-right text-slate-400">—</td>
-                  </tr>
-                  <tr className="bg-slate-50/80 font-bold border-t-2 border-slate-200 text-slate-900">
-                    <td className="py-2.5 px-4 font-sans text-xs uppercase tracking-wider">
-                      TOTAL OUTWARD TURNOVER &amp; TAX
-                    </td>
-                    <td className="py-2.5 px-3 text-right text-sm text-slate-900">
-                      ₹ {formatCur(monthInvoices.length > 0 ? monthTotals.txval : (activeCockpitClient.totalTaxable || 0))}
-                    </td>
-                    <td className="py-2.5 px-3 text-right text-purple-700">
-                      ₹ {formatCur(monthInvoices.length > 0 ? monthTotals.igst : (activeCockpitClient.totalIgst || 0))}
-                    </td>
-                    <td className="py-2.5 px-3 text-right text-purple-700">
-                      ₹ {formatCur(monthInvoices.length > 0 ? monthTotals.cgst : (activeCockpitClient.totalCgst || 0))}
-                    </td>
-                    <td className="py-2.5 px-4 text-right text-purple-700">
-                      ₹ {formatCur(monthInvoices.length > 0 ? monthTotals.sgst : (activeCockpitClient.totalSgst || 0))}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* ─── 6. EXPORT & DOWNSTREAM INTEGRATION HUB ───────────────────────── */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {/* Action 1 */}
-            <div className="bg-white hover:bg-slate-50/80 p-3.5 rounded-2xl border border-slate-200/80 shadow-xs transition-all flex flex-col justify-between group">
-              <div>
-                <div className="flex items-center gap-2 mb-1.5">
-                  <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center group-hover:scale-105 transition-transform">
-                    <Download className="w-4 h-4 text-pink-400" />
-                  </div>
-                  <h4 className="text-xs font-bold text-slate-900 group-hover:text-purple-700 transition-colors">
-                    Full-Year GSTR-1 Workbook
-                  </h4>
-                </div>
-                <p className="text-[11px] text-slate-500 leading-snug">
-                  Zero-merge multi-sheet Excel with individual month tabs and master pivot.
-                </p>
-              </div>
+            <div className="flex items-center gap-1.5 w-full sm:w-auto justify-end flex-wrap">
               <button
-                type="button"
-                onClick={() => handleDownload12mExcelDirect(activeCockpitClient)}
-                className="mt-3 text-xs font-semibold text-purple-700 flex items-center gap-1 hover:underline w-fit cursor-pointer"
+                onClick={() => handleOpenClientDetails(activeCockpitClient)}
+                className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all active:scale-95 shadow-2xs cursor-pointer"
               >
-                <span>Generate .XLSX</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <Eye className="w-3.5 h-3.5 text-slate-500" />
+                <span>Inspect Invoices</span>
+              </button>
+
+              <button
+                onClick={() => handleRunAutopilot(activeCockpitClient)}
+                className="flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all active:scale-95 shadow-2xs cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
+                <span>Re-Run Failed Months</span>
+              </button>
+              <button
+                onClick={fetchSummary}
+                className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-lg text-xs font-semibold transition-all active:scale-95 shadow-2xs cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Force Refresh Cache</span>
               </button>
             </div>
-
-            {/* Action 2: Decoupled Independent Export */}
-            <div className="bg-white hover:bg-slate-50/80 p-3.5 rounded-2xl border border-slate-200/80 shadow-xs transition-all flex flex-col justify-between group">
-              <div>
-                <div className="flex items-center gap-2 mb-1.5">
-                  <div className="w-8 h-8 rounded-xl bg-purple-700 text-white flex items-center justify-center group-hover:scale-105 transition-transform">
-                    <Download className="w-4 h-4 text-white" />
-                  </div>
-                  <h4 className="text-xs font-bold text-slate-900 group-hover:text-purple-700 transition-colors">
-                    Export Outward Register
-                  </h4>
-                </div>
-                <p className="text-[11px] text-slate-500 leading-snug">
-                  Download audit-ready outward supplies Excel for filing and client review.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleExportExcel(activeCockpitClient)}
-                className="mt-3 text-xs font-semibold text-purple-700 flex items-center gap-1 hover:underline w-fit cursor-pointer"
-              >
-                <span>Export Outward Excel</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Action 3 */}
-            <div className="bg-white hover:bg-slate-50/80 p-3.5 rounded-2xl border border-slate-200/80 shadow-xs transition-all flex flex-col justify-between group">
-              <div>
-                <div className="flex items-center gap-2 mb-1.5">
-                  <div className="w-8 h-8 rounded-xl bg-pink-600 text-white flex items-center justify-center group-hover:scale-105 transition-transform">
-                    <RefreshCw className="w-4 h-4 text-white" />
-                  </div>
-                  <h4 className="text-xs font-bold text-slate-900 group-hover:text-pink-600 transition-colors">
-                    Reconcile with Books Sales Register
-                  </h4>
-                </div>
-                <p className="text-[11px] text-slate-500 leading-snug">
-                  Cross-verify GSTR-1 outward filing against Tally / Books Sales Register.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => toast.info('Launching Books Sales Register Reconciliation Bridge...')}
-                className="mt-3 text-xs font-semibold text-pink-600 flex items-center gap-1 hover:underline w-fit cursor-pointer"
-              >
-                <span>Launch Reco Bridge</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
+          </footer>
         </>
       ) : (
         /* ─── MASTER 300+ CLIENTS TABLE OVERVIEW ────────────────────────── */

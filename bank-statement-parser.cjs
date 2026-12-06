@@ -20,6 +20,8 @@ const DATE_PART = '\\d{2}-[A-Za-z]{3}-\\d{2,4}|\\d{2}[/-]\\d{2}[/-]\\d{2,4}';
 const DATE_LINE_RE = new RegExp(`^(${DATE_PART})$`);
 const ROW_RE = new RegExp(`^(${DATE_PART})(?:\\s+(?:${DATE_PART}))?\\s+(.*)$`);
 const MONEY_RE = /(?<![\d,.])(?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{2}(?!\d)/g;
+// Paytm-style row: "1 S66300061 01/10/2026 01/10/2026 01:24:50 AM - narration"
+const PAYTM_ROW_RE = new RegExp(`^\\d+\\s+[A-Z]\\d{6,}\\s+(${DATE_PART})\\s+(?:${DATE_PART})(?:\\s+\\d{1,2}:\\d{2}:\\d{2}\\s*[AP]M)?\\s*(.*)$`, 'i');
 const FOOTER_RE = /page|statement|customer|account|balance|particulars|generated|end of|transaction|date|opening|total|closing/i;
 
 function detectAccount(hint) {
@@ -57,6 +59,12 @@ function num(v) {
   return isNaN(n) ? 0 : n;
 }
 
+// "17842" -> "17842.00", "21638.8" -> "21638.80"
+const padMoney = (s) => {
+  const [whole, frac = ''] = s.split('.');
+  return `${whole}.${(frac + '00').slice(0, 2)}`;
+};
+
 // Amounts on a row: [amount, balance] or [withdraw, deposit, balance]; direction is decided by the balance chain
 function applyMoney(t, money) {
   if (money.length >= 3) {
@@ -68,6 +76,40 @@ function applyMoney(t, money) {
   }
 }
 
+// Excel with one amount column and a Cr/Dr column (e.g. Paytm: "Value Date", "Cr/Dr", "Transaction Amount")
+function readSingleAmountSheet(rows) {
+  const hi = rows.findIndex(
+    (r) => r.some((c) => /^cr\/dr$/i.test(String(c).trim())) && r.some((c) => /amount/i.test(String(c)))
+  );
+  if (hi < 0) return null;
+  const h = rows[hi].map((c) => String(c).trim());
+  const col = (re) => h.findIndex((c) => re.test(c));
+  const dateC = col(/value\s*date|^date$|posted\s*date/i);
+  const narrC = col(/description|narration|particulars/i);
+  const crdrC = col(/^cr\/dr$/i);
+  const amtC = col(/amount/i);
+  const balC = col(/balance/i);
+  if (dateC < 0 || amtC < 0 || crdrC < 0) return null;
+  const out = [];
+  for (let i = hi + 1; i < rows.length; i++) {
+    const r = rows[i];
+    const date = toIso(r[dateC]);
+    if (!date) continue;
+    const amt = Math.abs(num(r[amtC]));
+    if (amt === 0) continue;
+    const isDr = /^DR/i.test(String(r[crdrC]).trim());
+    out.push({
+      date,
+      narration: String(r[narrC] ?? '').replace(/\s+/g, ' ').trim(),
+      dr: isDr ? amt : 0,
+      cr: isDr ? 0 : amt,
+      balance: balC >= 0 && r[balC] !== '' ? num(r[balC]) : null,
+      status: 'ok',
+    });
+  }
+  return out;
+}
+
 // Excel: find the transaction table (Date + Debit/Withdrawal + Credit/Deposit headers)
 function readExcelSheet(ws) {
   const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
@@ -77,7 +119,7 @@ function readExcelSheet(ws) {
       r.some((c) => /(withdraw|debit)/i.test(String(c))) &&
       r.some((c) => /(deposit|credit)/i.test(String(c)))
   );
-  if (hi < 0) return null;
+  if (hi < 0) return readSingleAmountSheet(rows);
   const h = rows[hi].map((c) => String(c).trim());
   const col = (re) => h.findIndex((c) => re.test(c));
   const dateC = col(/^(transaction\s*)?date$/i);
@@ -112,9 +154,15 @@ function checkChain(tx, opening) {
   for (const t of tx) {
     if (t.balance === null || t.balance === undefined) {
       t.status = 'unclassified';
+      prev = null; // this row's balance is unknown, so the next row cannot be checked against an older one
       continue;
     }
-    if (prev === null) {
+    if (prev === null && t.direction) {
+      // No opening balance yet: the CR/DR token decides the side
+      t.dr = t.direction === 'DR' ? t.amount : 0;
+      t.cr = t.direction === 'CR' ? t.amount : 0;
+      t.status = 'ok';
+    } else if (prev === null) {
       t.status = 'unclassified';
     } else if (Math.abs(prev + t.amount - t.balance) < 0.01) {
       t.cr = t.amount;
@@ -140,7 +188,15 @@ function parseStatementText(text) {
   let opening = null;
   let pending = null; // row whose date has been read but whose amounts are not yet seen
 
-  for (const line of lines) {
+  for (const line0 of lines) {
+    // "CR 42.24 537982.19" style: direction token sits right before an amount (not "NEFT CR-...")
+    // Whole-rupee amounts ("DR 17842") get .00 so they read as money like the rest
+    const dirMatch = line0.match(/(?:^|\s)(CR|DR)\s+(\d[\d,]*(?:\.\d{1,2})?)(?=\s|$)/);
+    const line = dirMatch
+      ? line0.replace(dirMatch[0], ` ${padMoney(dirMatch[2])} `).replace(/(?<![\d.,])(\d+\.\d)(?!\d)/g, '$10').trim()
+      : line0;
+    if (dirMatch && tx.length) tx[tx.length - 1].direction = dirMatch[1];
+    if (!line) continue;
     if (/opening\s*balance/i.test(line) && tx.length === 0) {
       const m = line.match(MONEY_RE);
       if (m) opening = num(m[m.length - 1]);
@@ -154,7 +210,8 @@ function parseStatementText(text) {
       continue;
     }
 
-    const row = line.match(ROW_RE);
+    const paytm = line.match(PAYTM_ROW_RE);
+    const row = (paytm ? `${paytm[1]} ${paytm[2]}` : line).match(ROW_RE);
     if (row) {
       const money = row[2].match(MONEY_RE) || [];
       const narration = row[2].replace(MONEY_RE, ' ').replace(/\s+/g, ' ').trim();

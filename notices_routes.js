@@ -31,6 +31,7 @@ import {
     isSkippableScrutinyFile
 } from './notices/classifier.js';
 import { runNoticesAutopilot } from './notices/autopilot.js';
+import { runInTx } from './dbTxQueue.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
@@ -583,10 +584,15 @@ export function setupNoticesRoutes(app, db, authenticateToken = null) {
                 );
             });
 
+            let savedCase;
+            let importedNotices = 0;
+            let importedPayments = 0;
+            await runInTx(db, async () => {
             await execSql('BEGIN IMMEDIATE');
             inTx = true;
+            try {
 
-            const savedCase = await upsertCase(db, {
+            savedCase = await upsertCase(db, {
                 id: existingCase?.id,
                 client_gstin: gstin,
                 client_name: clientNameOverride || scan.clientName,
@@ -603,8 +609,6 @@ export function setupNoticesRoutes(app, db, authenticateToken = null) {
             await execSql(`DELETE FROM gst_case_events WHERE case_id = ?`, [savedCase.id]);
             await execSql(`DELETE FROM gst_case_payments WHERE case_id = ? AND notes LIKE '%.%'`, [savedCase.id]);
 
-            let importedNotices = 0;
-            let importedPayments = 0;
             for (const doc of scan.documents) {
                 const dueDate = doc.explicitDueDate || (doc.deadlineDays > 0 && doc.issueDate ? computeLimitationDueDate(doc.formCode, doc.issueDate) : '');
                 await addCaseEvent(db, {
@@ -669,11 +673,15 @@ export function setupNoticesRoutes(app, db, authenticateToken = null) {
 
             await execSql('COMMIT');
             inTx = false;
+            } catch (txErr) {
+                if (inTx) { try { await execSql('ROLLBACK'); } catch {} inTx = false; }
+                throw txErr;
+            }
+            });
 
             const fullCase = await getCaseDetail(db, savedCase.id);
             res.json({ success: true, case: fullCase, importedNotices, importedPayments, totalFiles: scan.documents.length });
         } catch (err) {
-            if (inTx) { try { await execSql('ROLLBACK'); } catch {} }
             console.error('[Notices API] import-folder error:', err);
             res.status(500).json({ success: false, error: err.message });
         }

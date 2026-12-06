@@ -50,6 +50,23 @@ function askPassword(rel, wrong) {
   });
 }
 
+// Plain terminal question (visible input). Empty answer or closed input gives ''.
+function askText(prompt) {
+  if (process.stdin.readableEnded || process.stdin.destroyed) return Promise.resolve('');
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      rl.close();
+      resolve(value.trim());
+    };
+    rl.on('close', () => finish(''));
+    rl.question(prompt + ' ', (answer) => finish(answer));
+  });
+}
+
 const SUSPENSE = 'Suspense A/c';
 
 function walk(dir) {
@@ -91,8 +108,13 @@ const codeOf = (ledger) => ledger.replace(/\D/g, '') || ledger.replace(/\s+/g, '
       continue;
     }
     if (!res.account) {
-      report.push({ file: rel, status: 'SKIPPED - account not recognised' });
-      continue;
+      // Bank not recognised from the file: ask for the Tally bank ledger name (Enter skips the file)
+      const typed = await askText(`Bank ledger name for "${rel}" (Enter to skip):`);
+      if (!typed) {
+        report.push({ file: rel, status: 'SKIPPED - bank name not given' });
+        continue;
+      }
+      res.account = typed;
     }
     if (!res.transactions.length) {
       report.push({ file: rel, account: res.account, status: 'SKIPPED - no transactions found' });

@@ -84,6 +84,8 @@ export function computeCheckStatus(
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 /** 2026-10-13 -> 13-10-2026 */
+/** 2026-11-05 -> 05-11-2026; empty when no date is stored */
+export const formatAsOnDate = (d?: string): string => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d.slice(8)}-${d.slice(5, 7)}-${d.slice(0, 4)}` : '');
 const dmy = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d.slice(8)}-${d.slice(5, 7)}-${d.slice(0, 4)}` : 'an unknown date');
 const shortName = (s: string, max = 40) => {
   const t = s.trim();

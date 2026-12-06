@@ -380,6 +380,9 @@ export function SettingsModal({ isOpen, onClose, initialTab = 'storage', onLogou
         setRecoStatus(prev => ({ ...prev, exists: true, isWritable: true }));
         setAuditStatus(prev => ({ ...prev, exists: true, isWritable: true }));
 
+        if (data.restartRequired) {
+          toast.info('Data folder saved', { description: 'Restart the app to switch the database and all module folders to this folder.' });
+        }
         window.dispatchEvent(new CustomEvent('storage-config-updated', { detail: { dataPath: data.masterDataPath } }));
         window.dispatchEvent(new CustomEvent('credentials-updated'));
         window.dispatchEvent(new CustomEvent('clients-updated'));
@@ -1825,60 +1828,6 @@ export function SettingsModal({ isOpen, onClose, initialTab = 'storage', onLogou
                     </div>
                   </div>
 
-                  {/* Change Path Input Section */}
-                  <div className="space-y-2 pt-3 border-t border-slate-100">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-bold text-slate-700">
-                        Update Returns Storage Path (Local Drive or Shared LAN UNC)
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => handleResetPathFor('returns')}
-                        disabled={savingStorageKey === 'returns'}
-                        className="text-[11px] text-blue-600 hover:text-blue-800 font-semibold flex items-center gap-1 hover:underline cursor-pointer disabled:opacity-50"
-                        title="Reset to local application folder"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        Reset to Default
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={newPathInput}
-                        onChange={(e) => setNewPathInput(e.target.value)}
-                        placeholder="e.g. D:\VaswaniReturnsData or \\SERVER\SharedReturns"
-                        className="flex-1 px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 font-mono text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleBrowseFolderFor('returns')}
-                        disabled={browsingStorageKey === 'returns' || savingStorageKey === 'returns'}
-                        className="px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-xs shadow-2xs flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
-                        title="Browse and select folder on disk or network"
-                      >
-                        {browsingStorageKey === 'returns' ? (
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                        ) : (
-                          <FolderOpen className="w-3.5 h-3.5 text-blue-600" />
-                        )}
-                        <span>Browse...</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSavePathFor('returns')}
-                        disabled={savingStorageKey === 'returns'}
-                        className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
-                      >
-                        {savingStorageKey === 'returns' ? (
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        )}
-                        <span>Save Path</span>
-                      </button>
-                    </div>
-                  </div>
                 </div>
 
                 {/* ─────────────────────────────────────────────────────────────
@@ -1965,60 +1914,6 @@ export function SettingsModal({ isOpen, onClose, initialTab = 'storage', onLogou
                     </div>
                   </div>
 
-                  {/* Change Path Input Section */}
-                  <div className="space-y-2 pt-3 border-t border-slate-100">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-bold text-slate-700">
-                        Update Reco &amp; TDS History Path (Local Drive or Shared LAN UNC)
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => handleResetPathFor('reco')}
-                        disabled={savingStorageKey === 'reco'}
-                        className="text-[11px] text-emerald-600 hover:text-emerald-800 font-semibold flex items-center gap-1 hover:underline cursor-pointer disabled:opacity-50"
-                        title="Reset to local application folder"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        Reset to Default
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={newRecoHistoryInput}
-                        onChange={(e) => setNewRecoHistoryInput(e.target.value)}
-                        placeholder="e.g. D:\VaswaniRecoHistory or \\SERVER\SharedReco"
-                        className="flex-1 px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 font-mono text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleBrowseFolderFor('reco')}
-                        disabled={browsingStorageKey === 'reco' || savingStorageKey === 'reco'}
-                        className="px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-xs shadow-2xs flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
-                        title="Browse and select folder on disk or network"
-                      >
-                        {browsingStorageKey === 'reco' ? (
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600" />
-                        ) : (
-                          <FolderOpen className="w-3.5 h-3.5 text-emerald-600" />
-                        )}
-                        <span>Browse...</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSavePathFor('reco')}
-                        disabled={savingStorageKey === 'reco'}
-                        className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
-                      >
-                        {savingStorageKey === 'reco' ? (
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        )}
-                        <span>Save Path</span>
-                      </button>
-                    </div>
-                  </div>
                 </div>
 
                 {/* ─────────────────────────────────────────────────────────────
@@ -2105,60 +2000,6 @@ export function SettingsModal({ isOpen, onClose, initialTab = 'storage', onLogou
                     </div>
                   </div>
 
-                  {/* Change Path Input Section */}
-                  <div className="space-y-2 pt-3 border-t border-slate-100">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-bold text-slate-700">
-                        Update Monthly Audit Working Directory (Local Drive or Shared LAN UNC)
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => handleResetPathFor('audit')}
-                        disabled={savingStorageKey === 'audit'}
-                        className="text-[11px] text-indigo-600 hover:text-indigo-800 font-semibold flex items-center gap-1 hover:underline cursor-pointer disabled:opacity-50"
-                        title="Reset to local application folder"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        Reset to Default
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={newMonthlyAuditInput}
-                        onChange={(e) => setNewMonthlyAuditInput(e.target.value)}
-                        placeholder="e.g. D:\VaswaniMonthlyAudits or \\SERVER\SharedAudits"
-                        className="flex-1 px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 font-mono text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleBrowseFolderFor('audit')}
-                        disabled={browsingStorageKey === 'audit' || savingStorageKey === 'audit'}
-                        className="px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-xs shadow-2xs flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
-                        title="Browse and select folder on disk or network"
-                      >
-                        {browsingStorageKey === 'audit' ? (
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-600" />
-                        ) : (
-                          <FolderOpen className="w-3.5 h-3.5 text-indigo-600" />
-                        )}
-                        <span>Browse...</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSavePathFor('audit')}
-                        disabled={savingStorageKey === 'audit'}
-                        className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
-                      >
-                        {savingStorageKey === 'audit' ? (
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        )}
-                        <span>Save Path</span>
-                      </button>
-                    </div>
-                  </div>
                 </div>
                     </div>
                   )}

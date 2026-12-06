@@ -14,6 +14,15 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { CHECK_DEFS, CHECK_GROUP_TITLES, type CheckId } from './checkDefs';
 import RecoRunPicker from './RecoRunPicker';
+
+/** One-click junior notes; each click adds a line to the note (saved with the check) */
+const JUNIOR_NOTE_PRESETS = [
+    'Sample vouched, no exceptions',
+    'Query raised, awaiting client reply',
+    'Client documents pending',
+    'Tally reconciled, difference explained',
+    'Discussed with senior, action pending',
+];
 import { PARTY_REMARK_PRESETS } from '@/lib/partyLedgerScan';
 import PartyWorkspace from './PartyWorkspace';
 import ExpenseAnalysisPanel from './ExpenseAnalysisPanel';
@@ -441,6 +450,22 @@ export default function VerificationStep({ checkStatus, checkDone, onToggleCheck
                         </div>
                         <div className="space-y-1">
                             <label htmlFor={`junior-note-${currentCheck.id}`} className="block text-xs font-semibold text-slate-700">Junior note for this check <span className="font-normal text-slate-500">(save to keep)</span></label>
+                            <div className="flex flex-wrap gap-1.5" aria-label="Quick notes">
+                                {JUNIOR_NOTE_PRESETS.map(preset => (
+                                    <button
+                                        key={preset}
+                                        type="button"
+                                        disabled={!isJuniorAllowedToEdit}
+                                        onClick={() => {
+                                            const current = (auditHeader?.juniorSectionNotes?.[currentCheck.id] || '').trimEnd();
+                                            onJuniorNoteChange(currentCheck.id, current ? `${current}\n${preset}` : preset);
+                                        }}
+                                        className="px-2.5 py-1 rounded-full border border-slate-200 bg-white text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700 active:scale-[0.97] transition-[transform,border-color,color] duration-150 ease-out disabled:opacity-50 disabled:cursor-not-allowed"
+                                    >
+                                        {preset}
+                                    </button>
+                                ))}
+                            </div>
                             <textarea
                                 id={`junior-note-${currentCheck.id}`}
                                 rows={2}
@@ -3204,6 +3229,18 @@ export default function VerificationStep({ checkStatus, checkDone, onToggleCheck
                                                                     placeholder="0.00"
                                                                     className={`w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-right font-mono tabular-nums text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500 ${Number(item.balance || 0) < 0 ? 'text-rose-700' : 'text-slate-900'}`}
                                                                 />
+                                                                {item.facilityType === 'Bank Account' && (
+                                                                    <label className="mt-1 flex items-center justify-end gap-1.5 text-[10px] font-medium text-slate-500">
+                                                                        <span>Balance as on</span>
+                                                                        <input
+                                                                            type="date"
+                                                                            value={item.balanceAsOn || ''}
+                                                                            onChange={e => handleUpdateBankFacility(item.id, 'balanceAsOn', e.target.value)}
+                                                                            aria-label="Balance as on date"
+                                                                            className="px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-[11px] text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                                                        />
+                                                                    </label>
+                                                                )}
                                                             </td>
                                                             <td className="px-4 py-2.5 align-middle">
                                                                 <select

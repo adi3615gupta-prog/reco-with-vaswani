@@ -28,7 +28,7 @@ import {
     createDefaultTdsSectionMatrix
 } from './monthlyAuditEngine';
 
-import { buildGlanceCards, type CheckStatusExtras, type GlanceCard } from './monthlyAuditCrux';
+import { buildGlanceCards, formatAsOnDate, type CheckStatusExtras, type GlanceCard } from './monthlyAuditCrux';
 
 export interface MonthlyAuditExcelOptions {
     /** Same page-held inputs the PDF gets, so the glance sheet matches it */
@@ -799,7 +799,7 @@ function buildFixedAssetsRocSheet(
     rows.push([]);
 
     rows.push(['3. BANKING, BORROWINGS & INVESTMENTS RECONCILIATION (SECTION 3.4)']);
-    rows.push(['TYPE', 'ACCOUNT / FACILITY NAME', 'BALANCE (₹)', 'STATUS & AUDITOR COMMENT']);
+    rows.push(['TYPE', 'ACCOUNT / FACILITY NAME', 'BALANCE (₹)', 'STATUS & AUDITOR COMMENT', 'BALANCE AS ON']);
 
     const facilities = bank.facilities && bank.facilities.length > 0
         ? bank.facilities
@@ -813,7 +813,8 @@ function buildFixedAssetsRocSheet(
             f.facilityType,
             f.name || '-',
             Number(f.balance || 0),
-            `${f.status}${commentPart}`
+            `${f.status}${commentPart}`,
+            formatAsOnDate(f.balanceAsOn) || (f.facilityType === 'Bank Account' ? 'Not synced' : '')
         ]);
     });
 

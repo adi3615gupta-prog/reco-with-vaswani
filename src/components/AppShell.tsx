@@ -562,7 +562,7 @@ export function AppShell({
         id="smartSidebar"
         className={cn(
           "fixed bottom-2 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center max-w-[calc(100vw-1rem)] bg-white/40 dark:bg-slate-900/40 backdrop-blur-2xl saturate-150 border border-white/60 dark:border-white/10 rounded-3xl shadow-[0_8px_32px_rgba(31,38,135,0.18)] transition-transform duration-200 delay-[150ms] hover:delay-0 has-[:focus-visible]:delay-0",
-          isPinned || appRoute === 'returns' ? "translate-y-0" : "translate-y-[calc(100%-26px)] hover:translate-y-0 has-[:focus-visible]:translate-y-0"
+          isPinned ? "translate-y-0" : "translate-y-[calc(100%-26px)] hover:translate-y-0 has-[:focus-visible]:translate-y-0"
         )}
       >
         <div className="flex flex-col items-center gap-0.5 pt-1.5 shrink-0" aria-hidden="true">

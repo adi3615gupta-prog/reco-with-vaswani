@@ -494,7 +494,7 @@ describe('Phase 37 Plan 01 - Enterprise Auth, Privilege & Transport Hardening', 
         expect(serverSrc).toContain('setupTaxRoutes(app, db, authenticateToken);');
         expect(serverSrc).toContain('setupAuditTrailRoutes(app, db, userDataPath, authenticateToken);');
         expect(serverSrc).toContain('setupNoticesRoutes(app, db, authenticateToken);');
-        expect(serverSrc).toContain('setupAuditStorageRoutes(app, db, userDataPath, authenticateToken);');
+        expect(serverSrc).toContain('setupAuditStorageRoutes(app, db, DATA_BASE, authenticateToken);');
         expect(serverSrc).toMatch(/app\.post\('\/api\/tally-proxy',\s*authenticateToken,/);
         expect(serverSrc).toMatch(/app\.post\('\/api\/reset-license',\s*authRateLimiter,/);
         expect(serverSrc).toContain("License reset is only allowed from this PC.");
@@ -646,10 +646,10 @@ describe('Phase 37 Plan 01 - Enterprise Auth, Privilege & Transport Hardening', 
             expect(rawRow?.value?.startsWith('enc:v1:')).toBe(true);
             expect(rawRow?.value).not.toContain('AIzaTestSecret12345');
 
-            // Authenticated status returns configured: true
+            // Authenticated status: configured only when local Ollama answers
             const statusOk = await httpRequest(gPort, 'GET', '/api/gemini/status', { Authorization: `Bearer ${userToken}` });
             expect(statusOk.status).toBe(200);
-            expect(statusOk.body.configured).toBe(true);
+            expect(statusOk.body.configured).toBe(statusOk.body.origin === 'local_ollama');
         } finally {
             await new Promise<void>((resolve) => gServer.close(() => resolve()));
             await new Promise<void>((resolve) => gDb.close(() => resolve()));

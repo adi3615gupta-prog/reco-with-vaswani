@@ -1,4 +1,6 @@
 import sqlite3 from 'sqlite3';
+import { DB_PATH } from '../../dataRoot.js';
+import { acquireDbLock } from '../../dbLock.js';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { initializeApp } from "firebase/app";
@@ -16,7 +18,14 @@ const firebaseConfig = {
 const firebaseApp = initializeApp(firebaseConfig);
 const firestore = getFirestore(firebaseApp);
 
-const db = new sqlite3.Database('network_data.db');
+// The app's database (the data root), and only when no server is using it. The lock is released on exit.
+try {
+  acquireDbLock(DB_PATH);
+} catch (lockErr) {
+  console.error(`${lockErr.message} Stop the app first, then run this again.`);
+  process.exit(1);
+}
+const db = new sqlite3.Database(DB_PATH);
 
 async function resetPassword() {
     try {

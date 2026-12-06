@@ -130,7 +130,14 @@ export async function syncCredentialsWithCentral(db, dataPath) {
     if (cleanGstin) {
       // Migrate local plaintext passwords transparently
       if (r.portal_password && !isEncryptedSecret(r.portal_password)) {
-        const encrypted = encryptSecret(r.portal_password);
+        let encrypted;
+        try {
+          encrypted = encryptSecret(r.portal_password);
+        } catch (encErr) {
+          // Never sync a plaintext password: this client is skipped until encryption works again.
+          console.error(`[CredentialsSync] Skipping client ${r.id}: could not encrypt password: ${encErr.message}`);
+          continue;
+        }
         await new Promise((resolve) => db.run('UPDATE clients SET portal_password = ? WHERE id = ?', [encrypted, r.id], (err) => {
           if (err) console.error(`[CredentialsSync] Could not save encrypted password for client ${r.id}: ${err.message}`);
           resolve();

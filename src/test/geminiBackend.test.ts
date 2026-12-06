@@ -1,8 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import express from 'express';
 import sqlite3 from 'sqlite3';
-import setupGeminiRoutes, { sanitizeGeminiHistory, findMatchingClients, buildSystemPrompt } from '../../gemini_routes.js';
+import setupGeminiRoutes, { sanitizeGeminiHistory, findMatchingClients, buildSystemPrompt, assertLocalAiUrl } from '../../gemini_routes.js';
 import type { Server } from 'http';
+
+// AI runs only on a loopback Ollama. Point it at a closed port so tests never reach a real model.
+process.env.OLLAMA_URL = 'http://127.0.0.1:1';
 
 describe('Gemini Backend Routes (/api/gemini)', () => {
   let app: express.Express;
@@ -48,15 +51,24 @@ describe('Gemini Backend Routes (/api/gemini)', () => {
     expect(data.configured).toBe(false);
   });
 
-  it('POST /api/gemini/chat should return 403 unconfigured when key is missing', async () => {
+  it('POST /api/gemini/chat should return 503 unconfigured when local Ollama is not running', async () => {
     const res = await fetch(`${baseUrl}/api/gemini/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: 'Hello' }),
     });
     const data = await res.json();
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(503);
     expect(data.unconfigured).toBe(true);
+  });
+
+  it('assertLocalAiUrl allows only loopback hosts (client data never leaves the PC)', () => {
+    expect(assertLocalAiUrl('http://127.0.0.1:11434')).toBe('http://127.0.0.1:11434');
+    expect(assertLocalAiUrl('http://localhost:11434')).toBe('http://localhost:11434');
+    expect(assertLocalAiUrl('http://[::1]:11434')).toBe('http://[::1]:11434');
+    expect(() => assertLocalAiUrl('https://generativelanguage.googleapis.com')).toThrow(/Refusing non-local/);
+    expect(() => assertLocalAiUrl('http://192.168.1.20:11434')).toThrow(/Refusing non-local/);
+    expect(() => assertLocalAiUrl('not a url')).toThrow(/not a valid URL/);
   });
 
   it('POST /api/gemini/config should save API key to app_config', async () => {
@@ -72,7 +84,8 @@ describe('Gemini Backend Routes (/api/gemini)', () => {
     // Verify status is now true
     const statusRes = await fetch(`${baseUrl}/api/gemini/status`);
     const statusData = await statusRes.json();
-    expect(statusData.configured).toBe(true);
+    // A saved cloud key no longer enables AI: status reflects local Ollama only
+    expect(statusData.configured).toBe(false);
   });
 
   it('POST /api/gemini/chat should return 400 for empty message', async () => {

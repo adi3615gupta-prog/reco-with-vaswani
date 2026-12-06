@@ -1,6 +1,62 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
 import { doc, getDoc, setDoc, updateDoc, collection, getDocs, query, where } from "firebase/firestore";
 import { encryptSecret, decryptSecret } from './cryptoVault.js';
+
+// ---- Local AI only ----------------------------------------------------------
+// Client data (GSTIN, PAN, party names, amounts, notice text) must never leave this PC.
+// Every AI call goes to a loopback Ollama server. No cloud AI SDK is used here.
+const LOCAL_AI_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:3b';
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+/** Returns the Ollama origin, or throws if the URL is not a loopback address. */
+export function assertLocalAiUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('OLLAMA_URL is not a valid URL.');
+  }
+  if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
+    throw new Error(`Refusing non-local AI endpoint (${parsed.hostname}). Client data must stay on this PC.`);
+  }
+  return parsed.origin;
+}
+
+/** Chat with the local Ollama model. Network failures are tagged `unavailable`. */
+export async function localAiChat({ messages, json = false, temperature = 0.2, maxTokens = 512 }) {
+  const base = assertLocalAiUrl(process.env.OLLAMA_URL || 'http://127.0.0.1:11434');
+  let r;
+  try {
+    r = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: LOCAL_AI_MODEL,
+        stream: false,
+        ...(json ? { format: 'json' } : {}),
+        options: { temperature, num_predict: maxTokens },
+        messages,
+      }),
+      signal: AbortSignal.timeout(120000),
+    });
+  } catch {
+    const err = new Error(`Local AI is not running. Start Ollama (ollama serve) with model ${LOCAL_AI_MODEL}.`);
+    err.unavailable = true;
+    throw err;
+  }
+  if (!r.ok) throw new Error(`Local AI (${LOCAL_AI_MODEL}) returned ${r.status}. Check Ollama.`);
+  return (await r.json())?.message?.content || '';
+}
+
+/** True when the local Ollama server answers. */
+export async function localAiReachable() {
+  try {
+    const base = assertLocalAiUrl(process.env.OLLAMA_URL || 'http://127.0.0.1:11434');
+    const r = await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(2000) });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Search the SQLite clients table for clients matching keywords in the user query.
@@ -279,7 +335,7 @@ export function sanitizeGeminiHistory(rawHistory) {
  */
 export async function fetchCloudGeminiKey(firestore, officeId) {
   const licenseApiUrl = (process.env.LICENSE_API_URL || (process.env.NODE_ENV === 'test' ? '' : 'https://vaswani-license-gateway.vercel.app')).replace(/\/+$/, '');
-  const licenseGatewayToken = process.env.LICENSE_GATEWAY_TOKEN || (process.env.NODE_ENV === 'test' ? '' : '20ae6b484f23bc7f499760752c9171ff3661d8030138f255ad92a97346fd016e');
+  const licenseGatewayToken = process.env.LICENSE_GATEWAY_TOKEN || '';
   if (licenseApiUrl) {
     try {
       const headers = { 'Content-Type': 'application/json' };
@@ -465,10 +521,10 @@ export default function setupGeminiRoutes(app, db, firestore = null, authenticat
   // GET /api/gemini/status — Check if AI API key is configured & return origin
   app.get('/api/gemini/status', async (req, res) => {
     try {
-      const { apiKey, origin } = await getApiKeyAndOrigin();
+      const configured = await localAiReachable();
       res.json({
-        configured: !!apiKey,
-        origin: apiKey ? origin : null,
+        configured,
+        origin: configured ? 'local_ollama' : null,
       });
     } catch (err) {
       console.error('[AI /status Error]:', err);
@@ -540,7 +596,7 @@ export default function setupGeminiRoutes(app, db, firestore = null, authenticat
       }
 
       const licenseApiUrl = (process.env.LICENSE_API_URL || (process.env.NODE_ENV === 'test' ? '' : 'https://vaswani-license-gateway.vercel.app')).replace(/\/+$/, '');
-      const licenseGatewayToken = process.env.LICENSE_GATEWAY_TOKEN || (process.env.NODE_ENV === 'test' ? '' : '20ae6b484f23bc7f499760752c9171ff3661d8030138f255ad92a97346fd016e');
+      const licenseGatewayToken = process.env.LICENSE_GATEWAY_TOKEN || '';
       if (!firestore && !licenseApiUrl) {
         return res.status(503).json({ ok: false, error: 'Firebase Firestore is not initialized on this server' });
       }
@@ -645,28 +701,17 @@ export default function setupGeminiRoutes(app, db, firestore = null, authenticat
       return res.status(400).json({ error: 'sanitizedText string is required' });
     }
 
-    const { apiKey } = await getApiKeyAndOrigin();
-    if (!apiKey) {
-      return res.status(503).json({
-        error: 'AI activation key is not configured on this server.',
-        offline: true,
-      });
-    }
-
     try {
-      const genAI = new GoogleGenerativeAI(apiKey);
-      const model = genAI.getGenerativeModel({
-        model: 'gemini-2.0-flash',
-        systemInstruction: systemInstruction || undefined,
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json'
-        }
-      });
-
       const prompt = `Analyze this sanitized GST notice text and provide complete legal reasoning, issue breakdown, and courtroom written reply draft:\n\n${sanitizedText}`;
-      const result = await model.generateContent(prompt);
-      const text = result.response.text();
+      const text = await localAiChat({
+        messages: [
+          ...(systemInstruction ? [{ role: 'system', content: String(systemInstruction) }] : []),
+          { role: 'user', content: prompt },
+        ],
+        json: true,
+        temperature: 0.2,
+        maxTokens: 2048,
+      });
 
       try {
         const parsed = JSON.parse(text);
@@ -680,6 +725,7 @@ export default function setupGeminiRoutes(app, db, firestore = null, authenticat
       }
     } catch (err) {
       console.error('[AI /analyze-notice Error]:', err.message);
+      if (err.unavailable) return res.status(503).json({ error: err.message, offline: true, unconfigured: true });
       return res.status(500).json({ error: err.message, offline: true });
     }
   });
@@ -689,14 +735,6 @@ export default function setupGeminiRoutes(app, db, firestore = null, authenticat
     const { message, context = {}, history = [] } = req.body;
     if (!message || typeof message !== 'string' || message.trim().length === 0) {
       return res.status(400).json({ error: 'message string is required' });
-    }
-
-    const { apiKey } = await getApiKeyAndOrigin();
-    if (!apiKey) {
-      return res.status(403).json({
-        error: 'AI activation key is not configured. Please enter your API key in Settings → AI Assistant or sync from Office Cloud License.',
-        unconfigured: true,
-      });
     }
 
     try {
@@ -717,7 +755,6 @@ export default function setupGeminiRoutes(app, db, firestore = null, authenticat
         });
       }
 
-      const genAI = new GoogleGenerativeAI(apiKey);
       // Query live practice stats for context awareness
       const practiceStats = await new Promise((resolve) => {
         db.get(
@@ -732,77 +769,26 @@ export default function setupGeminiRoutes(app, db, firestore = null, authenticat
 
       const systemInstruction = buildSystemPrompt(context, matchedClients, practiceStats);
 
-      // Sanitize multi-turn history to guarantee strict user-model alternation and leading user turn
+      // Sanitize multi-turn history (Gemini-shaped) and map it to Ollama chat messages
       const formattedHistory = sanitizeGeminiHistory(history);
+      const reply = await localAiChat({
+        messages: [
+          { role: 'system', content: systemInstruction },
+          ...formattedHistory.map((t) => ({
+            role: t.role === 'model' ? 'assistant' : 'user',
+            content: t.parts[0].text,
+          })),
+          { role: 'user', content: message },
+        ],
+        temperature: 0.25,
+        maxTokens: 512,
+      });
 
-      // Ultra-fast sub-second model cascade:
-      // Priority 1: gemini-3.1-flash-lite (benchmarked <980ms, dedicated ultra-low latency)
-      // Priority 2: gemini-3.1-flash-lite-preview
-      // Priority 3: gemini-3.5-flash-lite
-      // Priority 4: gemini-flash-latest (<1.1s)
-      // Priority 5: gemini-3.7-flash (<1.3s)
-      // Priority 6: gemini-3.5-flash
-      // Priority 7: gemini-3.8-flash (fallback)
-      const modelCandidates = [
-        'gemini-3.1-flash-lite',
-        'gemini-3.1-flash-lite-preview',
-        'gemini-3.5-flash-lite',
-        'gemini-flash-latest',
-        'gemini-3.7-flash',
-        'gemini-3.5-flash',
-        'gemini-3.8-flash',
-      ];
-      let lastError = null;
-      let responseText = null;
-
-      for (const candidateModel of modelCandidates) {
-        try {
-          const model = genAI.getGenerativeModel({
-            model: candidateModel,
-            systemInstruction,
-          });
-
-          const chat = model.startChat({
-            history: formattedHistory,
-            generationConfig: {
-              temperature: 0.25,
-              maxOutputTokens: 512, // Tight token budget guarantees snappy sub-second responses
-            },
-          });
-
-          const result = await chat.sendMessage(message);
-          responseText = result.response.text();
-          if (responseText) break;
-        } catch (modelErr) {
-          lastError = modelErr;
-          console.warn(`[AI Engine] Candidate ${candidateModel} failed:`, modelErr.message);
-          // If invalid key, fail fast because all models will fail
-          if (modelErr.message?.includes('API_KEY_INVALID') || modelErr.message?.includes('API key not valid')) {
-            throw modelErr;
-          }
-          // If 429 quota reached on this specific model, cascade to next available model instead of aborting
-          if (modelErr.message?.includes('429') || modelErr.message?.includes('RESOURCE_EXHAUSTED')) {
-            console.warn(`[AI Engine] Candidate ${candidateModel} quota reached (429). Cascading to next candidate in pool...`);
-            continue;
-          }
-        }
-      }
-
-      if (!responseText) {
-        throw lastError || new Error('No response from AI Assistant models');
-      }
-
-      res.json({ reply: responseText, matchedClients });
+      res.json({ reply, matchedClients });
     } catch (err) {
       console.error('[AI Route Error]:', err);
-      const msg = err.message || '';
-      if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
-        return res.status(403).json({ error: 'Invalid AI activation key. Please check and re-enter in Settings → AI Assistant or re-sync from Cloud.' });
-      }
-      if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
-        return res.status(429).json({ error: 'Cloud AI service rate limit reached. Please wait a moment or try again later.' });
-      }
-      res.status(500).json({ error: 'AI service error: ' + msg });
+      if (err.unavailable) return res.status(503).json({ error: err.message, unconfigured: true });
+      res.status(500).json({ error: 'AI service error: ' + (err.message || '') });
     }
   });
 
@@ -813,9 +799,6 @@ export default function setupGeminiRoutes(app, db, firestore = null, authenticat
     if (!Array.isArray(bills) || !Array.isArray(payments) || bills.length === 0 || payments.length === 0) {
       return res.json({ matches: [] });
     }
-
-    const OLLAMA = process.env.OLLAMA_URL || 'http://localhost:11434';
-    const MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:3b';
 
     const billList = bills.slice(0, 150).map((b) => ({
       i: Number(b.i),
@@ -841,30 +824,16 @@ Rules:
 
     let content = '';
     try {
-      const r = await fetch(`${OLLAMA}/api/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: MODEL,
-          stream: false,
-          format: 'json',
-          options: { temperature: 0.1 },
-          messages: [
-            { role: 'system', content: system },
-            { role: 'user', content: user },
-          ],
-        }),
-        signal: AbortSignal.timeout(120000),
+      content = await localAiChat({
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+        json: true,
+        temperature: 0.1,
       });
-      if (!r.ok) {
-        return res.status(502).json({ error: `Local AI (${MODEL}) returned ${r.status}. Check Ollama.` });
-      }
-      content = (await r.json())?.message?.content || '';
     } catch (err) {
-      return res.status(503).json({
-        error: `Local AI is not running. Start Ollama (ollama serve) with model ${MODEL}, or match manually.`,
-        unconfigured: true,
-      });
+      return res.status(err.unavailable ? 503 : 502).json({ error: err.message, unconfigured: !!err.unavailable });
     }
 
     let raw = [];
@@ -900,14 +869,6 @@ Rules:
       return res.json({ groups: [] });
     }
 
-    const { apiKey } = await getApiKeyAndOrigin();
-    if (!apiKey) {
-      return res.status(403).json({
-        error: 'AI activation key is not configured. Local fuzzy + PAN scan results are still available.',
-        unconfigured: true,
-      });
-    }
-
     try {
       // Cap payload to keep prompt fast and token-safe (prioritize unmatched / missing-GSTIN counterparties)
       const compactList = parties.slice(0, 220).map((p) => ({
@@ -919,7 +880,6 @@ Rules:
         diff: Number(p.totalDiff || 0),
       }));
 
-      const genAI = new GoogleGenerativeAI(apiKey);
       const systemInstruction = `You are a senior Indian Chartered Accountant (CA) GST Reconciliation Expert.
 Your job is to inspect a list of counterparty ledgers from Purchase Register (Books, pr count) and GSTR-2B (Portal, tb count) and identify duplicate entries that represent the SAME business entity.
 Look for:
@@ -932,41 +892,16 @@ STRICT RULES:
 - Prefer the key with a valid 15-char GSTIN and Portal (tb > 0) name as primaryKey.
 - Return ONLY valid JSON matching: { "groups": [ { "keys": ["...","..."], "primaryKey": "...", "confidence": 90, "reason": "short explanation" } ] }`;
 
-      const modelCandidates = [
-        'gemini-2.0-flash',
-        'gemini-3.1-flash-lite',
-        'gemini-flash-latest',
-      ];
-
-      let responseText = null;
-      let lastError = null;
       const prompt = `Identify duplicate counterparty groups from this JSON list:\n${JSON.stringify(compactList)}`;
-
-      for (const candidateModel of modelCandidates) {
-        try {
-          const model = genAI.getGenerativeModel({
-            model: candidateModel,
-            systemInstruction,
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: 'application/json',
-            },
-          });
-          const result = await model.generateContent(prompt);
-          responseText = result.response.text();
-          if (responseText) break;
-        } catch (modelErr) {
-          lastError = modelErr;
-          if (modelErr.message?.includes('API_KEY_INVALID') || modelErr.message?.includes('API key not valid')) {
-            throw modelErr;
-          }
-          continue;
-        }
-      }
-
-      if (!responseText) {
-        throw lastError || new Error('No response from Gemini duplicate party detector');
-      }
+      const responseText = await localAiChat({
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: prompt },
+        ],
+        json: true,
+        temperature: 0.1,
+        maxTokens: 1024,
+      });
 
       let parsed;
       try {
@@ -980,14 +915,8 @@ STRICT RULES:
       return res.json({ groups });
     } catch (err) {
       console.error('[AI /find-duplicate-parties Error]:', err.message);
-      const msg = err.message || '';
-      if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
-        return res.status(403).json({ error: 'Invalid AI activation key.', unconfigured: true });
-      }
-      if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
-        return res.status(429).json({ error: 'Cloud AI rate limit reached. Try again shortly.' });
-      }
-      return res.status(500).json({ error: 'AI duplicate scan failed: ' + msg });
+      if (err.unavailable) return res.status(503).json({ error: err.message, unconfigured: true });
+      return res.status(500).json({ error: 'AI duplicate scan failed: ' + (err.message || '') });
     }
   });
 }

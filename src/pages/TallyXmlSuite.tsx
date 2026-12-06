@@ -81,17 +81,19 @@ import {
 } from '@/lib/tallyXmlEngine';
 import { pingTally, fetchCompanyInfo, sendTallyRequest, fetchAllLedgerNames, TallyCompanyInfo, clearTallyMetadataCache } from '@/lib/tallyApi';
 import { Gstr2bDirectEntryTab } from '@/components/Gstr2bDirectEntryTab';
+import { Gstr1DirectEntryTab } from '@/components/Gstr1DirectEntryTab';
 import { BankStatementImport } from '@/components/BankStatementImport';
 
 interface TallyXmlSuiteProps {
   onBack?: () => void;
 }
 
-type ActiveTab = 'home' | 'vouchers' | 'gstr2b' | 'masters' | 'impact' | 'bank';
+type ActiveTab = 'home' | 'vouchers' | 'gstr2b' | 'gstr1' | 'masters' | 'impact' | 'bank';
 
 const MODULE_TITLES: Record<string, string> = {
   vouchers: 'Universal Vouchers (Multi-Entry)',
   gstr2b: 'GSTR-2B Direct Entry',
+  gstr1: 'GSTR-1 Direct Entry',
   bank: 'Bank Statement Import',
   masters: 'Masters (Ledgers)',
   impact: 'Impact Report',
@@ -1510,6 +1512,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
                   {[
                     { key: 'vouchers', title: 'Universal Vouchers', desc: 'Multi-entry vouchers from Excel, clipboard or manual entry', badge: String(multiVouchers.length), Icon: FileSpreadsheet, iconTone: 'text-rose-600' },
                     { key: 'gstr2b', title: 'GSTR-2B Direct Entry', desc: 'Inward supplies from GSTR-2B straight into Tally', badge: '2B', Icon: CheckCircle2, iconTone: 'text-emerald-600' },
+                    { key: 'gstr1', title: 'GSTR-1 Direct Entry', desc: 'B2B sales and CDNR credit notes from GSTR-1 into Tally', badge: '1', Icon: CheckCircle2, iconTone: 'text-sky-600' },
                     { key: 'bank', title: 'Bank Statement Import', desc: 'Excel or PDF statements, verified and loaded as vouchers', badge: null, Icon: FileUp, iconTone: 'text-blue-600' },
                   ].map((c) => (
                     <button
@@ -2388,6 +2391,16 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
               setActiveTab('vouchers');
               setSubPanel('entry');
             }}
+          />
+        )}
+
+        {/* GSTR-1 DIRECT SALES ENTRY */}
+        {activeTab === 'gstr1' && subPanel === 'entry' && (
+          <Gstr1DirectEntryTab
+            tallyHost={tallyHost}
+            tallyPort={tallyPort}
+            isTallyConnected={isTallyConnected}
+            tallyCompany={tallyCompany}
           />
         )}
 

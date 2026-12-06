@@ -29,7 +29,7 @@ import {
     calculateTdsMatrixTotals
 } from './monthlyAuditEngine';
 import { CHECK_DEFS, type CheckId } from '../components/monthly-audit/checkDefs';
-import { buildGlanceCards, cruxLine, openHighQueryCount, REPORT_STATUS_LABEL, type CheckStatusExtras } from './monthlyAuditCrux';
+import { buildGlanceCards, cruxLine, formatAsOnDate, openHighQueryCount, REPORT_STATUS_LABEL, type CheckStatusExtras } from './monthlyAuditCrux';
 import { expenseQueryKey, type ExpenseIssue } from './expenseAnalysis';
 
 export interface MonthlyAuditPdfOptions {
@@ -1751,7 +1751,8 @@ function buildMonthlyAuditPdf(
             bx += bHeaders[0].w;
 
             doc.setFont('helvetica', 'normal');
-            doc.text(truncateStr(f.name, 32), bx + 4, curY + 9.5);
+            const asOn = formatAsOnDate(f.balanceAsOn);
+            doc.text(asOn ? `${truncateStr(f.name, 24)} (as on ${asOn})` : truncateStr(f.name, 32), bx + 4, curY + 9.5);
             bx += bHeaders[1].w;
 
             doc.setFont('helvetica', 'bold');

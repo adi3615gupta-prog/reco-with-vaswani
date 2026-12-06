@@ -44,13 +44,8 @@ export const BOOKS_FOLDER = 'Books Data';
  * The reco history folder is the Settings value if set, otherwise <userData>/reco_history.
  */
 export function resolveRecoHistory(db, defaultUserDataPath) {
-  const fallback = path.resolve(defaultUserDataPath, 'reco_history');
-  return new Promise((resolve) => {
-    db.get("SELECT value FROM app_config WHERE key = 'reco_history_path'", [], (err, row) => {
-      const raw = !err && row && row.value ? String(row.value).trim().replace(/^["']|["']$/g, '') : '';
-      resolve(raw ? path.resolve(raw) : fallback);
-    });
-  });
+  // Single data root: reco history is always <root>/reco_history (no per-module override).
+  return Promise.resolve(path.resolve(defaultUserDataPath, 'reco_history'));
 }
 
 export async function resolveRecoHistoryRoot(db, defaultUserDataPath) {

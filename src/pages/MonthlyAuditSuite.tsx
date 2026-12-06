@@ -251,9 +251,9 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
     const [registers, setRegisters] = useState<VouchingScopeRegister[]>([
         { key: 'sales', registerName: 'Sales Register', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' },
         { key: 'purchase', registerName: 'Purchase Register', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' },
-        { key: 'journal', registerName: 'Journal Register', samplingTechnique: '100% Comprehensive Examination', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' },
-        { key: 'debit_credit_notes', registerName: 'Debit & Credit Notes', samplingTechnique: '100% Comprehensive Examination', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' },
-        { key: 'bank_loans', registerName: 'Bank & Loan Statements', samplingTechnique: 'Systematic Selection (Interval Sampling)', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' }
+        { key: 'journal', registerName: 'Journal Register', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' },
+        { key: 'debit_credit_notes', registerName: 'Debit & Credit Notes', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' },
+        { key: 'bank_loans', registerName: 'Bank & Loan Statements', samplingTechnique: 'Stratified Sampling', vouched: '', sampleChecked: '', totalVouchers: 0, auditedAmount: 0, remarks: '' }
     ]);
     const [voucherSamples, setVoucherSamples] = useState<AuditVoucherSample[]>([]);
     const [isSamplingTally, setIsSamplingTally] = useState<boolean>(false);
@@ -1495,14 +1495,32 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             const ledgers = await fetchAllLedgerNames({ host: 'localhost', port: tallyPort || 9000 });
             const banks = ledgers.filter(l => String(l.parent || '').trim().toUpperCase() === 'BANK ACCOUNTS');
             if (banks.length === 0) { toast.warning('No ledgers under Bank Accounts in Tally', { id: toastId }); return; }
+            // Tally returns the closing balance as of today, so the balance is correct up to the last entry on each account.
+            // With no entry in the FY the balance is the opening balance, which is as on the FY start.
+            const fyStart = `${String(selectedFy).slice(0, 4)}-04-01`;
+            const today = new Date().toISOString().slice(0, 10);
+            const lastEntryByLedger = new Map<string, string>();
+            let entryDatesLoaded = false;
+            try {
+                const entries = await fetchLedgerVouchers(banks.map(b => b.name), fyStart, today, { host: 'localhost', port: tallyPort || 9000 });
+                entries.forEach(e => {
+                    const key = e.ledgerName.trim().toUpperCase();
+                    if (e.date && e.date > (lastEntryByLedger.get(key) || '')) lastEntryByLedger.set(key, e.date);
+                });
+                entryDatesLoaded = true;
+            } catch (err) {
+                console.warn('[Monthly audit] bank entry dates unavailable', err);
+            }
+            const asOnFor = (name: string): string | undefined => (entryDatesLoaded ? (lastEntryByLedger.get(name.trim().toUpperCase()) || fyStart) : undefined);
             const current = [...(verification?.bankLoans?.facilities || [])];
             let added = 0;
             let updated = 0;
             banks.forEach(b => {
                 const balance = Number(b.signedClosingBalance ?? b.closingBalance) || 0;
+                const balanceAsOn = asOnFor(b.name);
                 const idx = current.findIndex(f => f.facilityType === 'Bank Account' && f.name.trim().toLowerCase() === b.name.trim().toLowerCase());
-                if (idx >= 0) { current[idx] = { ...current[idx], balance, group: b.parent }; updated++; }
-                else { current.push({ id: `bf_tally_${Date.now()}_${added}`, facilityType: 'Bank Account', name: b.name, balance, status: 'Not Matched', comment: 'From Tally: match with bank statement', group: b.parent }); added++; }
+                if (idx >= 0) { current[idx] = { ...current[idx], balance, group: b.parent, balanceAsOn: balanceAsOn ?? current[idx].balanceAsOn }; updated++; }
+                else { current.push({ id: `bf_tally_${Date.now()}_${added}`, facilityType: 'Bank Account', name: b.name, balance, balanceAsOn, status: 'Not Matched', comment: 'From Tally: match with bank statement', group: b.parent }); added++; }
             });
             const bankCount = current.filter(f => f.facilityType === 'Bank Account').length;
             const loanCount = current.filter(f => f.facilityType !== 'Bank Account' && f.facilityType !== 'Fixed Deposit (FD)').length;
@@ -2251,6 +2269,8 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             console.error('[MonthlyAuditSuite] Error loading audit data:', err);
         } finally {
             setIsLoadingAudit(false);
+            // Next commit (with the loaded state) becomes the unsaved-changes baseline
+            captureBaselineRef.current = true;
         }
     }, [selectedClientGstin, selectedFy, selectedMonth, activeClient.legalName]);
 
@@ -2269,8 +2289,6 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             selectedMonth,
             (cloudData) => {
                 if (cloudData) {
-            // Next commit (with the loaded state) becomes the unsaved-changes baseline
-            captureBaselineRef.current = true;
                     setCloudAuditRecord(cloudData);
                     setAuditHeader(prev => {
                         let hasChange = false;
@@ -4135,6 +4153,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                 ...prev,
                 [selectedMonth]: targetStatus
             }));
+            savedWorkingPaperRef.current = serializeWorkingPaperRef.current();
             return true;
         } catch (err: any) {
             if (showNotification) {
@@ -4145,25 +4164,6 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
             setIsSaving(false);
         }
     };
-
-    // Saves the audit after a remark change; runs after the render that holds the new remark
-    useEffect(() => {
-        if (remarkSaveTick > 0) handleSaveAudit(true);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [remarkSaveTick]);
-
-    // ─── Global Ctrl+S Hotkey Handler ──────────────────────────────────────────
-            savedWorkingPaperRef.current = serializeWorkingPaperRef.current();
-    useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-                e.preventDefault();
-                handleSaveAudit();
-            }
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [auditHeader, checklists, registers, verification, observations, pendingPoints]);
 
     // Signature leaves out reviewedBy/preparedBy, which are filled in automatically on load
     serializeWorkingPaperRef.current = () => JSON.stringify({
@@ -4184,6 +4184,24 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         save: () => handleSaveAudit(true),
         discard: () => { savedWorkingPaperRef.current = serializeWorkingPaperRef.current(); },
     }), [cashScanUnsaved, selectedMonth, selectedFy, handleSaveAudit]);
+
+    // Saves the audit after a remark change; runs after the render that holds the new remark
+    useEffect(() => {
+        if (remarkSaveTick > 0) handleSaveAudit(true);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [remarkSaveTick]);
+
+    // ─── Global Ctrl+S Hotkey Handler ──────────────────────────────────────────
+    useEffect(() => {
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                e.preventDefault();
+                handleSaveAudit();
+            }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [auditHeader, checklists, registers, verification, observations, pendingPoints]);
 
     // ─── Maker-Checker Review Transitions (with Firebase Cloud Remote Sync) ───
     const handleOpenSubmitReviewModal = () => {
@@ -5128,7 +5146,7 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
                                             <td className="py-3 px-4">
                                                 <select
                                                     disabled={!isJuniorAllowedToEdit}
-                                                    value={r.samplingTechnique || (r.vouched === 'Yes' ? '100% Comprehensive Examination' : 'Stratified Sampling')}
+                                                    value={r.samplingTechnique || 'Stratified Sampling'}
                                                     onChange={(e) => {
                                                         const updated = [...shownRegisters];
                                                         updated[idx].samplingTechnique = e.target.value;
