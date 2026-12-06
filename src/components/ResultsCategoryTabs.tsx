@@ -2,6 +2,8 @@ import { useState, useMemo } from 'react';
 import { toast } from 'sonner';
 import {
   Download,
+  ClipboardList,
+  Copy,
   CheckCircle2,
   AlertTriangle,
   XCircle,
@@ -33,6 +35,8 @@ export type CategoryKey =
   | 'debitNotes'
   | 'taxTypeError'
   | 'wrongGstin'
+  | 'review'
+  | 'duplicates'
   | 'booksInput'
   | 'portalInput';
 
@@ -42,6 +46,8 @@ interface ResultsCategoryTabsProps {
   companyName: string;
   mode?: 'input' | 'output';
   debitNotes?: { pr?: any[]; twoB?: any[] };
+  /** Journal/register bills removed before matching; shown in the "Duplicate Removed" tab only. */
+  duplicateResults?: ReconciliationResult[];
   activeCategory?: CategoryKey;
   onCategoryChange?: (category: CategoryKey) => void;
   onResultsChange?: (newResults: ReconciliationResult[]) => void;
@@ -105,6 +111,7 @@ export function ResultsCategoryTabs({
   companyName,
   mode = 'input',
   debitNotes,
+  duplicateResults = [],
   activeCategory,
   onCategoryChange,
   onResultsChange,
@@ -227,9 +234,11 @@ export function ResultsCategoryTabs({
     { key: 'invoiceMissing', label: 'Not in 2B', icon: XCircle, statuses: ['Not in 2B'], count: summary.invoiceMissing, iconColor: 'text-rose-600', alwaysVisible: true },
     { key: 'missingPR', label: 'Not in Books', icon: FileText, statuses: ['Not in Books', 'Missing in PR'], count: summary.missingInPR, iconColor: 'text-purple-600', alwaysVisible: true },
     { key: 'unmatchedVendor', label: 'Party Not in 2B', icon: UserX, statuses: ['Unmatched Vendor'], count: summary.unmatchedVendor, iconColor: 'text-pink-600' },
+    { key: 'review', label: 'Review', icon: ClipboardList, statuses: ['Review Needed'], count: summary.reviewNeeded ?? 0, iconColor: 'text-amber-600', alwaysVisible: true },
     { key: 'debitNotes', label: 'Debit Notes', icon: Receipt, statuses: [], count: allDebitNotes.length, iconColor: 'text-amber-600' },
     { key: 'taxTypeError', label: 'Tax Type Error', icon: AlertTriangle, statuses: ['Tax Type Error'], count: summary.taxTypeError || 0, iconColor: 'text-orange-600' },
     { key: 'wrongGstin', label: 'Wrong GSTIN', icon: ShieldAlert, statuses: ['Wrong GSTIN'], count: summary.wrongGstin || 0, iconColor: 'text-red-600' },
+    { key: 'duplicates', label: 'Duplicate Removed', icon: Copy, statuses: [], count: duplicateResults.length, iconColor: 'text-slate-600' },
   ];
 
   // Show core categories always, plus any secondary category that has records or is currently active
@@ -238,6 +247,7 @@ export function ResultsCategoryTabs({
   const filteredResults = useMemo(() => {
     if (active === 'all') return results;
     if (active === 'debitNotes') return allDebitNotes;
+    if (active === 'duplicates') return duplicateResults;
     if (active === 'booksInput') return results.filter((r) => r.prRecord !== undefined);
     if (active === 'portalInput') return results.filter((r) => r.twoBRecord !== undefined);
     if (active === 'wrongGstin') {
@@ -245,7 +255,7 @@ export function ResultsCategoryTabs({
     }
     const targetStatuses = primaryCategories.find((c) => c.key === active)?.statuses || [];
     return results.filter((r) => targetStatuses.includes(r.status));
-  }, [active, results, allDebitNotes]);
+  }, [active, results, allDebitNotes, duplicateResults]);
 
   const handleExportCategory = () => {
     try {

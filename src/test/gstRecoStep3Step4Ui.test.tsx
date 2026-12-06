@@ -3,6 +3,7 @@ import { render, screen, fireEvent, within } from '@testing-library/react';
 import React from 'react';
 import { GSTVerification } from '@/components/GSTVerification';
 import { SummaryCards } from '@/components/SummaryCards';
+import { ResultsCategoryTabs } from '@/components/ResultsCategoryTabs';
 import { OutputDashboard } from '@/components/OutputDashboard';
 import { PartyWiseReport } from '@/components/PartyWiseReport';
 import Reconciliation from '@/pages/Reconciliation';
@@ -406,5 +407,40 @@ describe('Task 10: review, wrong-GSTIN and prior-FY ITC cards', () => {
     expect(within(cardOf('Under Review ITC')).getByText('₹1,000')).toBeInTheDocument();
     expect(within(cardOf('Wrong GSTIN ITC (at risk)')).getByText('₹600')).toBeInTheDocument();
     expect(within(cardOf('Prior-FY ITC')).getByText('₹400')).toBeInTheDocument();
+  });
+});
+
+describe('Task 11: Review and Duplicate Removed tabs', () => {
+  const row = (inv: string, tax: number): any => ({
+    source: 'PR', supplierName: 'Sharma Enterprises', gstin: '', invoiceNo: inv,
+    invoiceDate: '2026-04-05', igst: 0, cgst: tax / 2, sgst: tax / 2,
+  });
+  const reviewRows: ReconciliationResult[] = [
+    { status: 'Review Needed', prRecord: row('INV/1', 900), remark: 'Name-only match: books GSTIN blank.' } as ReconciliationResult,
+  ];
+  const dupRows: ReconciliationResult[] = [
+    { status: 'Duplicate Removed', prRecord: row('INV/2', 800), remark: 'Same bill in Journal and Register. Kept: Purchase Register INV/2' } as ReconciliationResult,
+    { status: 'Duplicate Removed', prRecord: row('INV/3', 700), remark: 'Same bill repeated in Register. Kept: Purchase Register INV/3' } as ReconciliationResult,
+  ];
+
+  it('shows Review and Duplicate Removed tabs with counts and filters to each list', () => {
+    render(
+      <ResultsCategoryTabs
+        results={reviewRows}
+        summary={getSummary(reviewRows)}
+        companyName="Test Co"
+        duplicateResults={dupRows}
+      />
+    );
+    const reviewTab = screen.getAllByRole('button', { name: /Review/ })[0];
+    const dupTab = screen.getAllByRole('button', { name: /Duplicate Removed/ })[0];
+    expect(reviewTab).toBeInTheDocument();
+    expect(within(dupTab).getByText('2')).toBeInTheDocument();
+
+    fireEvent.click(dupTab);
+    expect(screen.getAllByRole('button', { name: /Duplicate Removed/ })[0].className).toContain('bg-indigo-600');
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Review/ })[0]);
+    expect(screen.getAllByRole('button', { name: /Review/ })[0].className).toContain('bg-indigo-600');
   });
 });

@@ -23,7 +23,7 @@ import { GDriveConnectModal } from '../components/GDriveConnectModal';
 import { RecoHistoryModal } from '../components/RecoHistoryModal';
 import { uploadRecoSnapshotToDrive, checkGDriveStatus, saveLocalRecoSnapshot, type RecoSnapshotPayload } from '../lib/gdrive';
 import { idbSet, idbGet, idbRemove } from '../lib/idbStorage';
-import { getSummary } from '../lib/reconciliation';
+import { getSummary, type ReconciliationResult } from '../lib/reconciliation';
 import { cn, safeSetItem, safeRemoveItem } from '../lib/utils';
 import { safeApiFetch } from '../lib/api';
 import { registerUnsavedSource } from '../lib/unsavedChanges';
@@ -105,6 +105,16 @@ export default function Reconciliation(props: any) {
   } = props;
 
   const modeTerms = getTerms(mode);
+
+  // Duplicate-removed bills, shown in their own tab. Display only: never part of results or totals.
+  const duplicateResults = React.useMemo<ReconciliationResult[]>(
+    () => (duplicatesRemoved || []).map((d: { rec: ReconciliationResult['prRecord']; keptFrom: string; keptInvoiceNo: string; reason: string }) => ({
+      prRecord: d.rec,
+      status: 'Duplicate Removed' as const,
+      remark: `${d.reason}. Kept: ${d.keptFrom} ${d.keptInvoiceNo}`,
+    })),
+    [duplicatesRemoved],
+  );
 
   const handleSaveToDrive = async () => {
     if (!results || !summary) return;
@@ -1410,6 +1420,7 @@ export default function Reconciliation(props: any) {
                     companyName={companyName}
                     mode={mode}
                     debitNotes={parsedDebitNotes}
+                    duplicateResults={duplicateResults}
                     activeCategory={ledgerCategory}
                     onCategoryChange={setLedgerCategory}
                     onResultsChange={(newRes) => {
