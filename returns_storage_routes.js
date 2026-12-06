@@ -13,6 +13,7 @@ import { runGstr1UploadAutopilot } from './gstr1/autopilot.js';
 import multer from 'multer';
 import { parseGstr1PdfBuffer } from './gstr1PdfParser.js';
 import { verifyGstr3bUnlockPassword } from './returnsUnlockAuth.js';
+import { DATA_ROOT, DATA_BASE, DB_PATH } from './dataRoot.js';
 
 const uploadMemory = multer({
   storage: multer.memoryStorage(),
@@ -150,105 +151,48 @@ export default function setupReturnsStorageRoutes(app, db, defaultUserDataPath =
   }
 
   // Helper to retrieve active returns data path from app_config or fallback
+  // Single data root: returns always live in <root>/gst_returns_data (no per-module override)
   function getActiveDataPath() {
     const defaultPath = path.resolve(defaultUserDataPath, 'gst_returns_data');
-    if (_cachedActiveDataPath && (Date.now() - _lastPathCheckTime < PATH_CACHE_TTL)) {
-      return Promise.resolve(_cachedActiveDataPath);
-    }
-
-    return new Promise((resolve) => {
-      if (!fs.existsSync(defaultPath)) {
-        try {
-          fs.mkdirSync(defaultPath, { recursive: true });
-        } catch (e) {
-          console.warn('[Returns Storage] Could not create default path:', e.message);
-        }
+    if (!fs.existsSync(defaultPath)) {
+      try {
+        fs.mkdirSync(defaultPath, { recursive: true });
+      } catch (e) {
+        console.warn('[Returns Storage] Could not create default path:', e.message);
       }
-
-      db.get("SELECT value FROM app_config WHERE key = 'returns_data_path'", [], (err, row) => {
-        if (!err && row && row.value) {
-          const raw = String(row.value).trim().replace(/^["']|["']$/g, '');
-          const candidatePath = path.resolve(raw);
-          try {
-            if (fs.existsSync(candidatePath)) {
-              _cachedActiveDataPath = candidatePath;
-              _lastPathCheckTime = Date.now();
-              return resolve(candidatePath);
-            }
-          } catch (e) {
-            console.warn('[Returns Storage] Configured network path inaccessible, falling back to local storage:', e.message);
-          }
-        }
-        _cachedActiveDataPath = defaultPath;
-        _lastPathCheckTime = Date.now();
-        resolve(defaultPath);
-      });
-    });
+    }
+    _cachedActiveDataPath = defaultPath;
+    _lastPathCheckTime = Date.now();
+    return Promise.resolve(defaultPath);
   }
 
   // Helper to retrieve active Reco History data path from app_config or fallback
   function getActiveRecoHistoryPath() {
     const defaultPath = path.resolve(defaultUserDataPath, 'reco_history');
-    return new Promise((resolve) => {
-      if (!fs.existsSync(defaultPath)) {
-        try { fs.mkdirSync(defaultPath, { recursive: true }); } catch (e) {}
-      }
-      db.get("SELECT value FROM app_config WHERE key = 'reco_history_path'", [], (err, row) => {
-        if (!err && row && row.value) {
-          const raw = String(row.value).trim().replace(/^["']|["']$/g, '');
-          const candidate = path.resolve(raw);
-          try {
-            if (fs.existsSync(candidate)) return resolve(candidate);
-          } catch (e) {}
-        }
-        resolve(defaultPath);
-      });
-    });
+    if (!fs.existsSync(defaultPath)) {
+      try { fs.mkdirSync(defaultPath, { recursive: true }); } catch (e) {}
+    }
+    return Promise.resolve(defaultPath); // single data root, no per-module override
   }
 
   // Helper to retrieve active Monthly Audit working paper path from app_config or fallback
   function getActiveMonthlyAuditPath() {
     const defaultPath = path.resolve(defaultUserDataPath, 'monthly_audits');
-    return new Promise((resolve) => {
-      if (!fs.existsSync(defaultPath)) {
-        try { fs.mkdirSync(defaultPath, { recursive: true }); } catch (e) {}
-      }
-      db.get("SELECT value FROM app_config WHERE key = 'monthly_audit_path'", [], (err, row) => {
-        if (!err && row && row.value) {
-          const raw = String(row.value).trim().replace(/^["']|["']$/g, '');
-          const candidate = path.resolve(raw);
-          try {
-            if (fs.existsSync(candidate)) return resolve(candidate);
-          } catch (e) {}
-        }
-        resolve(defaultPath);
-      });
-    });
+    if (!fs.existsSync(defaultPath)) {
+      try { fs.mkdirSync(defaultPath, { recursive: true }); } catch (e) {}
+    }
+    return Promise.resolve(defaultPath); // single data root, no per-module override
   }
 
   // Helper to retrieve active unified Master Data Path from app_config or fallback
   function getActiveMasterDataPath() {
-    return new Promise((resolve) => {
-      db.get("SELECT value FROM app_config WHERE key = 'master_data_path'", [], async (err, row) => {
-        if (!err && row && row.value) {
-          const raw = String(row.value).trim().replace(/^["']|["']$/g, '');
-          const candidate = path.resolve(raw);
-          try {
-            if (fs.existsSync(candidate)) return resolve(candidate);
-          } catch (e) {}
-        }
-        const retPath = await getActiveDataPath();
-        if (path.basename(retPath).toLowerCase() === 'gst_returns_data') {
-          return resolve(path.dirname(retPath));
-        }
-        return resolve(retPath);
-      });
-    });
+    // The master path is the data root itself
+    return Promise.resolve(path.resolve(defaultUserDataPath));
   }
 
   // Helper to inspect SQLite master database health and WAL status
   function inspectDatabaseHealth() {
-    const dbPath = path.resolve(defaultUserDataPath, 'network_data.db');
+    const dbPath = DB_PATH;
     const exists = fs.existsSync(dbPath);
     let sizeBytes = 0;
     if (exists) {
@@ -605,85 +549,54 @@ export default function setupReturnsStorageRoutes(app, db, defaultUserDataPath =
     }
   });
 
-  // 1b. POST Master Storage Directory (Unified Root for All Modules)
+  // 1b. POST Master Storage Directory: the single data root. The DB and every module folder live under it.
+  // The DB file cannot move while the server is running, so the new root is saved to bootstrap.json and applied on next start.
   app.post('/api/returns/master-storage-config', async (req, res) => {
     try {
       const { masterPath } = req.body || {};
       if (!masterPath || typeof masterPath !== 'string' || !masterPath.trim()) {
         return res.status(400).json({ success: false, error: 'Valid master folder path is required' });
       }
-
-      const cleanMaster = masterPath.trim().replace(/^["']|["']$/g, '').trim();
-      const normalizedMaster = path.resolve(cleanMaster);
-
+      const normalizedMaster = path.resolve(masterPath.trim().replace(/^["']|["']$/g, '').trim());
       if (!fs.existsSync(normalizedMaster)) {
         fs.mkdirSync(normalizedMaster, { recursive: true });
       }
-
-      // Verify master folder is writable
       const testFile = path.join(normalizedMaster, `.write_test_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.tmp`);
       fs.writeFileSync(testFile, 'OK');
       if (fs.existsSync(testFile)) fs.unlinkSync(testFile);
 
-      // Automatically create subfolders for each module under master root
-      const subReturnsPath = path.join(normalizedMaster, 'gst_returns_data');
-      const subRecoPath = path.join(normalizedMaster, 'reco_history');
-      const subAuditPath = path.join(normalizedMaster, 'monthly_audits');
-
-      if (!fs.existsSync(subReturnsPath)) fs.mkdirSync(subReturnsPath, { recursive: true });
-      if (!fs.existsSync(subRecoPath)) fs.mkdirSync(subRecoPath, { recursive: true });
-      if (!fs.existsSync(subAuditPath)) fs.mkdirSync(subAuditPath, { recursive: true });
-
-      // Save master_data_path and synchronize all module paths in app_config
-      await new Promise((resolve, reject) => {
-        db.serialize(() => {
-          const stmt = db.prepare(`
-            INSERT INTO app_config (key, value) VALUES (?, ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-          `);
-          stmt.run(['master_data_path', normalizedMaster]);
-          stmt.run(['returns_data_path', normalizedMaster]);
-          stmt.run(['reco_history_path', subRecoPath]);
-          stmt.run(['monthly_audit_path', subAuditPath]);
-          stmt.finalize((err) => {
-            if (err) return reject(err);
-            resolve();
-          });
-        });
-      });
-
-      invalidateDataPathCache();
-
-      // Trigger immediate sync with central_clients_vault.json from master directory
-      try {
-        await syncCredentialsWithCentral(db, normalizedMaster);
-      } catch (syncErr) {
-        console.warn('[Master Storage] Central vault sync error:', syncErr.message);
+      const subfolders = {
+        database: path.join(normalizedMaster, 'database'),
+        returns: path.join(normalizedMaster, 'gst_returns_data'),
+        recoHistory: path.join(normalizedMaster, 'reco_history'),
+        monthlyAudit: path.join(normalizedMaster, 'monthly_audits'),
+        vaultFile: path.join(normalizedMaster, 'central_clients_vault.json'),
+      };
+      for (const dir of [subfolders.database, subfolders.returns, subfolders.recoHistory, subfolders.monthlyAudit]) {
+        fs.mkdirSync(dir, { recursive: true });
       }
 
-      // Count clients in database
-      const dbClientCount = await new Promise((r) => {
-        db.get("SELECT COUNT(*) as count FROM clients WHERE is_deleted = 0 OR is_deleted IS NULL", [], (e, row) => r(row?.count || 0));
-      });
-
-      const stats = inspectStorageDirectory(normalizedMaster, true);
-
-      console.log(`[Master Storage Config] Master data path updated to: ${normalizedMaster} (${dbClientCount} clients in database)`);
+      const alreadyInUse = path.resolve(DATA_BASE) === normalizedMaster;
+      if (!alreadyInUse) {
+        const bootstrapFile = path.join(process.env.USER_DATA_PATH || '.', 'bootstrap.json');
+        fs.mkdirSync(path.dirname(bootstrapFile), { recursive: true });
+        fs.writeFileSync(bootstrapFile, JSON.stringify({
+          dataRoot: normalizedMaster,
+          previousDataRoot: DATA_ROOT || null,
+          updatedAt: new Date().toISOString(),
+        }, null, 2));
+      }
+      console.log(`[Master Storage Config] Data root set to: ${normalizedMaster} (applies on next start)`);
 
       res.json({
         success: true,
         masterDataPath: normalizedMaster,
         dataPath: normalizedMaster,
-        subfolders: {
-          returns: subReturnsPath,
-          recoHistory: subRecoPath,
-          monthlyAudit: subAuditPath,
-          vaultFile: path.join(normalizedMaster, 'central_clients_vault.json')
-        },
-        totalVaultClients: dbClientCount,
-        totalClientsWithData: stats.totalClientsWithData,
-        isWritable: true,
-        message: `Master storage directory configured successfully with ${dbClientCount} clients and dedicated module folders.`
+        subfolders,
+        restartRequired: !alreadyInUse,
+        message: alreadyInUse
+          ? 'This folder is already the data folder.'
+          : 'Data folder saved. Restart the app to switch the database and module folders to it.',
       });
     } catch (err) {
       console.error('[Master Storage] Error:', err);
@@ -691,90 +604,16 @@ export default function setupReturnsStorageRoutes(app, db, defaultUserDataPath =
     }
   });
 
-  // 2. POST Update Storage Path (Supports returns, recoHistory, monthlyAudit)
+  // 2. Module folders are fixed under the master root. Only the master path can be changed.
   app.post('/api/returns/storage-config', async (req, res) => {
-    try {
-      const { dataPath, pathType, key } = req.body || {};
-      if (!dataPath || typeof dataPath !== 'string' || !dataPath.trim()) {
-        return res.status(400).json({ success: false, error: 'Valid folder path is required' });
-      }
-
-      if (pathType === 'master' || key === 'master_data_path') {
-        // Delegate to unified master storage configuration
-        req.body.masterPath = dataPath;
-        return app._router.handle({ ...req, url: '/api/returns/master-storage-config', method: 'POST' }, res);
-      }
-
-      let targetKey = 'returns_data_path';
-      let friendlyName = 'Returns Preparation Storage';
-      if (pathType === 'reco' || pathType === 'recoHistory' || key === 'reco_history_path') {
-        targetKey = 'reco_history_path';
-        friendlyName = 'GST Reco & TDS Runs History';
-      } else if (pathType === 'audit' || pathType === 'monthlyAudit' || key === 'monthly_audit_path') {
-        targetKey = 'monthly_audit_path';
-        friendlyName = 'Monthly Audit Working Papers';
-      }
-
-      const cleanPath = dataPath.trim().replace(/^["']|["']$/g, '').trim();
-      const normalized = path.resolve(cleanPath);
-
-      if (!fs.existsSync(normalized)) {
-        fs.mkdirSync(normalized, { recursive: true });
-      }
-
-      const testFile = path.join(normalized, `.write_test_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.tmp`);
-      let writeOk = false;
-      try {
-        fs.writeFileSync(testFile, 'OK');
-        writeOk = true;
-      } finally {
-        if (writeOk) {
-          try {
-            if (fs.existsSync(testFile)) fs.unlinkSync(testFile);
-          } catch (cleanErr) {
-            console.warn('[Returns Storage] Canary cleanup note (non-fatal):', cleanErr.message);
-          }
-        }
-      }
-
-      db.run(
-        `INSERT INTO app_config (key, value) VALUES (?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = ?`,
-        [targetKey, normalized, normalized],
-        async (dbErr) => {
-          if (dbErr) {
-            console.error('[Returns Storage] DB save error:', dbErr);
-            return res.status(500).json({ success: false, error: 'Failed saving data path to database: ' + dbErr.message });
-          }
-
-          invalidateDataPathCache();
-
-          // If returns path was updated, attempt central vault sync to keep clients current
-          if (targetKey === 'returns_data_path') {
-            try {
-              await syncCredentialsWithCentral(db, normalized);
-            } catch (syncErr) {
-              console.warn('[Storage Config] Sync note:', syncErr.message);
-            }
-          }
-
-          console.log(`[Storage Config] ${friendlyName} (${targetKey}) updated to: ${normalized}`);
-          res.json({
-            success: true,
-            key: targetKey,
-            pathType: pathType || (targetKey === 'returns_data_path' ? 'returns' : targetKey === 'reco_history_path' ? 'recoHistory' : 'monthlyAudit'),
-            dataPath: normalized,
-            message: `${friendlyName} successfully configured and verified.`
-          });
-        }
-      );
-    } catch (err) {
-      console.error('[Returns Storage] Config POST error:', err);
-      res.status(500).json({ success: false, error: `Cannot use path: ${err.message}` });
+    const { dataPath, pathType, key } = req.body || {};
+    if (pathType === 'master' || key === 'master_data_path') {
+      req.body.masterPath = dataPath;
+      return app._router.handle({ ...req, url: '/api/returns/master-storage-config', method: 'POST' }, res);
     }
+    return res.status(400).json({ success: false, error: 'Module folders follow the Master Data Path. Change the Master Data Path instead.' });
   });
 
-  // 2b. POST Reset Storage to Local Default (Supports returns, recoHistory, monthlyAudit)
   app.post('/api/returns/reset-default-storage', async (req, res) => {
     try {
       const { pathType, key } = req.body || {};
@@ -1400,7 +1239,8 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
       // 1. Update SQLite table immediately
       if (db && typeof db.run === 'function') {
-        await new Promise((resolve) => {
+        // A failed lock write must not be reported as a saved lock
+        await new Promise((resolve, reject) => {
           db.run(
             `INSERT INTO gstr3b_month_locks (gstin, fy, month, is_locked, updated_at)
              VALUES (?, ?, ?, ?, ?)
@@ -1408,7 +1248,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
                is_locked = excluded.is_locked,
                updated_at = excluded.updated_at`,
             [gstinClean, fyClean, monthClean, isLocked ? 1 : 0, now],
-            () => resolve()
+            (err) => (err ? reject(err) : resolve())
           );
         });
       }
@@ -2433,25 +2273,14 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
   });
 
   // ─── EMAIL CLIENT GSTR-3B SUMMARY & ATTACHMENTS ─────────────────────────────
+  // ims_email_settings is created by ims_routes.js at startup (one definition)
   app.get('/api/returns/email-settings', (req, res) => {
-    db.run(`CREATE TABLE IF NOT EXISTS ims_email_settings (
-        id TEXT PRIMARY KEY DEFAULT 'primary',
-        sender_name TEXT,
-        sender_email TEXT,
-        app_password TEXT,
-        subject_template TEXT,
-        firm_name TEXT,
-        ca_phone TEXT,
-        public_base_url TEXT,
-        updated_at INTEGER
-    )`, () => {
-      db.get("SELECT sender_name, sender_email, firm_name, ca_phone, updated_at FROM ims_email_settings WHERE id = 'primary'", (err, row) => {
-        if (err) return res.status(500).json({ success: false, error: err.message });
-        res.json({
-          success: true,
-          isConfigured: !!(row && row.sender_email && row.sender_email.trim()),
-          settings: row || null
-        });
+    db.get("SELECT sender_name, sender_email, firm_name, ca_phone, updated_at FROM ims_email_settings WHERE id = 'primary'", (err, row) => {
+      if (err) return res.status(500).json({ success: false, error: err.message });
+      res.json({
+        success: true,
+        isConfigured: !!(row && row.sender_email && row.sender_email.trim()),
+        settings: row || null
       });
     });
   });
@@ -2512,7 +2341,10 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
       // 3. Update client email in clients table if GSTIN exists
       if (gstin) {
-        db.run("UPDATE clients SET email = ? WHERE gstin = ?", [recipientEmail.trim(), gstin.trim().toUpperCase()], () => {});
+        db.run("UPDATE clients SET email = ? WHERE gstin = ?", [recipientEmail.trim(), gstin.trim().toUpperCase()], (err) => {
+          // The mail itself still goes out; a failed address save is logged, not silently dropped
+          if (err) console.error('[Returns Storage] could not save client email:', err.message);
+        });
       }
 
       const fmt = (n) => {

@@ -3,6 +3,7 @@ import path from 'path';
 import os from 'os';
 import { exec } from 'child_process';
 import { initGstr1Database, bulkSaveGstr1Invoices } from './gstr1/db.js';
+import { runInTx } from './dbTxQueue.js';
 import { parseGstr1Excel, parseGstr1Json, parseGstr1Zip } from './gstr1/parsers.js';
 import { runGstr1Autopilot } from './gstr1/autopilot.js';
 import { buildGstr1FullYearWorkbookFromDb } from './gstr1/fullYearExcel.js';
@@ -462,14 +463,25 @@ export default function setupGstr1Routes(app, db, authenticateToken = (req, res,
                 params: unique
             };
         }
-        db.serialize(() => {
-            db.run(`DELETE FROM gstr1_invoices WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
-            db.run(`DELETE FROM gstr1_summaries WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
-            db.run(`DELETE FROM gstr1_batches WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params], function (err) {
-                if (err) return res.status(500).json({ success: false, error: err.message });
-                res.json({ success: true, cleared: true, gstin: gstinUpper, period: period || month });
-            });
+        // All three deletes commit together, or none does, and a failed delete is reported as a failure
+        const runStmt = (sql, params) => new Promise((resolve, reject) => {
+            db.run(sql, params, (err) => (err ? reject(err) : resolve()));
         });
+        runInTx(db, async () => {
+            await runStmt('BEGIN IMMEDIATE');
+            try {
+                await runStmt(`DELETE FROM gstr1_invoices WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
+                await runStmt(`DELETE FROM gstr1_summaries WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
+                await runStmt(`DELETE FROM gstr1_batches WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
+                await runStmt('COMMIT');
+            } catch (txErr) {
+                await runStmt('ROLLBACK').catch(() => {});
+                throw txErr;
+            }
+        }).then(
+            () => res.json({ success: true, cleared: true, gstin: gstinUpper, period: period || month }),
+            (err) => res.status(500).json({ success: false, error: err.message })
+        );
     });
 
         // ─── 4. PLAYWRIGHT AUTOPILOT GSTR-1 DOWNLOADER (OFFLINE JSON/EXCEL) ────

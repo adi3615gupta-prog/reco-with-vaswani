@@ -1,3 +1,4 @@
+import { txSerialize, runInTx, addColumnDone } from '../dbTxQueue.js';
 import { randomUUID, createHash } from 'crypto';
 import { periodKeyOf, roundPaise } from './storage.js';
 
@@ -147,8 +148,15 @@ export function buildStrictPeriodFilter(period) {
  * One GSTR-2B invoice can carry several rate lines (items). Each line is stored as its own row:
  * item_no tells them apart, tax_rate is the line's GST rate. Rebuilds the table once to change the unique key.
  */
+// Lookup indexes on the expression the queries actually filter by (see initGstr2bDatabase)
+const GSTR2B_GSTIN_INDEXES = [
+    `CREATE INDEX IF NOT EXISTS idx_gstr2b_invoices_gstin_expr ON gstr2b_invoices(UPPER(TRIM(client_gstin)), return_period)`,
+    `CREATE INDEX IF NOT EXISTS idx_gstr2b_batches_gstin_expr ON gstr2b_batches(UPPER(TRIM(client_gstin)), return_period)`,
+];
+
 export function ensureGstr2bItemColumns(db) {
-    return new Promise((resolve) => {
+    // One transaction turn: other writes wait until the rebuild is committed or rolled back
+    return runInTx(db, () => new Promise((resolve) => {
         db.all(`PRAGMA table_info(gstr2b_invoices)`, [], (err, cols) => {
             if (err || !cols || cols.length === 0 || cols.some(c => c.name === 'item_no')) return resolve();
             const names = cols.map(c => c.name);
@@ -161,7 +169,7 @@ export function ensureGstr2bItemColumns(db) {
             });
             colDefs.push('"item_no" INTEGER DEFAULT 0', '"tax_rate" REAL');
             const colList = names.map(n => `"${n}"`).join(', ');
-            // SAVEPOINT (not BEGIN) so it can run safely inside another transaction
+            // SAVEPOINT runs inside the transaction turn above, so a failed rebuild rolls back cleanly
             const steps = [
                 'SAVEPOINT gstr2b_item_cols',
                 `CREATE TABLE gstr2b_invoices_new (${colDefs.join(', ')}, UNIQUE(client_gstin, return_period, section, ctin, inum, idt, item_no))`,
@@ -169,7 +177,8 @@ export function ensureGstr2bItemColumns(db) {
                 `DROP TABLE gstr2b_invoices`,
                 `ALTER TABLE gstr2b_invoices_new RENAME TO gstr2b_invoices`,
                 `CREATE INDEX IF NOT EXISTS idx_gstr2b_invoices_batch ON gstr2b_invoices(batch_id)`,
-                `CREATE INDEX IF NOT EXISTS idx_gstr2b_invoices_client ON gstr2b_invoices(client_gstin, return_period)`
+                `CREATE INDEX IF NOT EXISTS idx_gstr2b_invoices_client ON gstr2b_invoices(client_gstin, return_period)`,
+                ...GSTR2B_GSTIN_INDEXES
             ];
             // Run the steps one after another; on the first error stop and roll back to the savepoint
             const finish = (failed) => {
@@ -189,7 +198,7 @@ export function ensureGstr2bItemColumns(db) {
             };
             runFrom(0);
         });
-    });
+    }));
 }
 
 export function initGstr2bDatabase(db) {
@@ -251,22 +260,14 @@ export function initGstr2bDatabase(db) {
             UNIQUE(client_gstin, return_period, section, ctin, inum, idt)
         )`);
 
-        // Table 3: GSTR-1 Summaries per client & return period
-        db.run(`CREATE TABLE IF NOT EXISTS gstr1_summaries (
-            client_gstin TEXT NOT NULL,
-            return_period TEXT NOT NULL,
-            raw_summary TEXT NOT NULL,
-            total_taxable REAL DEFAULT 0,
-            total_tax REAL DEFAULT 0,
-            updated_at INTEGER,
-            PRIMARY KEY(client_gstin, return_period)
-        )`);
+        // gstr1_summaries is created and indexed by gstr1/db.js (one definition, owned there)
 
         // Performance Indexes
         db.run(`CREATE INDEX IF NOT EXISTS idx_gstr2b_batches_period ON gstr2b_batches(return_period)`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_gstr2b_invoices_batch ON gstr2b_invoices(batch_id)`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_gstr2b_invoices_client ON gstr2b_invoices(client_gstin, return_period)`);
-        db.run(`CREATE INDEX IF NOT EXISTS idx_gstr1_summaries_client ON gstr1_summaries(client_gstin, return_period)`);
+        // Queries filter on UPPER(TRIM(client_gstin)); only an index on that exact expression can serve them
+        for (const sql of GSTR2B_GSTIN_INDEXES) db.run(sql);
 
         // Table 4: GSTR-3B Inward ITC Allocations & Audit Trail
         db.run(`CREATE TABLE IF NOT EXISTS gstr3b_itc_allocations (
@@ -308,6 +309,7 @@ export function initGstr2bDatabase(db) {
             UNIQUE(client_gstin, supplier_gstin, invoice_number, invoice_date)
         )`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_tally_2b_posted_client ON tally_2b_posted_entries(client_gstin, return_period)`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_tally_2b_posted_gstin_expr ON tally_2b_posted_entries(UPPER(TRIM(client_gstin)), return_period)`);
 
         // Table 6: Tally 2B Rejections & Failure Audit Log
         db.run(`CREATE TABLE IF NOT EXISTS tally_2b_rejections (
@@ -328,20 +330,21 @@ export function initGstr2bDatabase(db) {
             rejected_at INTEGER NOT NULL
         )`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_tally_2b_rejections_client ON tally_2b_rejections(client_gstin, financial_year)`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_tally_2b_rejections_gstin_expr ON tally_2b_rejections(UPPER(TRIM(client_gstin)), financial_year)`);
 
         // Migration: add separated RCM, CDNR, IMPG, ISD columns if not present
         const addCol = (colDef) => {
-            db.run(`ALTER TABLE gstr2b_batches ADD COLUMN ${colDef}`, () => {});
+            db.run(`ALTER TABLE gstr2b_batches ADD COLUMN ${colDef}`, addColumnDone);
         };
         // Original invoice/note number and date for amended rows (B2BA, CDNRA)
-        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN orig_inum TEXT`, () => {});
-        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN orig_idt TEXT`, () => {});
+        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN orig_inum TEXT`, addColumnDone);
+        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN orig_idt TEXT`, addColumnDone);
         // Canonical period key (YYYYMM) on every invoice row
-        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN period_key TEXT`, () => {});
+        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN period_key TEXT`, addColumnDone);
         // IRN, IRN date and source type of e-invoiced rows
-        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN irn TEXT`, () => {});
-        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN irn_date TEXT`, () => {});
-        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN source_type TEXT`, () => {});
+        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN irn TEXT`, addColumnDone);
+        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN irn_date TEXT`, addColumnDone);
+        db.run(`ALTER TABLE gstr2b_invoices ADD COLUMN source_type TEXT`, addColumnDone);
         addCol('rcm_igst REAL DEFAULT 0');
         addCol('rcm_cgst REAL DEFAULT 0');
         addCol('rcm_sgst REAL DEFAULT 0');
@@ -647,7 +650,7 @@ export function bulkSaveGstr2bInvoices(db, clientGstin, returnPeriod, invoices, 
         const normGstin = String(clientGstin || '').trim().toUpperCase();
         const normPeriod = normalizeReturnPeriod(returnPeriod) || String(returnPeriod || '').trim();
 
-        db.serialize(() => {
+        txSerialize(db, () => {
             db.run('BEGIN TRANSACTION');
 
             const now = Date.now();
@@ -805,7 +808,7 @@ export function bulkSaveGstr2bInvoices(db, clientGstin, returnPeriod, invoices, 
                     resolve({ count: invoices.length });
                 }
             });
-        });
+        }, reject);
     });
 });
 }
@@ -946,19 +949,8 @@ export function getInvoicesWithAllocations(db, clientGstin, returnPeriod) {
         const normGstin = String(clientGstin).trim().toUpperCase();
         const normPeriod = normalizeReturnPeriod(returnPeriod) || String(returnPeriod).trim();
 
-        // Self-healing: Ensure allocations table exists
-        db.run(`CREATE TABLE IF NOT EXISTS gstr3b_itc_allocations (
-            id TEXT PRIMARY KEY,
-            client_gstin TEXT NOT NULL,
-            return_period TEXT NOT NULL,
-            invoice_id TEXT NOT NULL,
-            target_table TEXT NOT NULL,
-            notes TEXT,
-            allocated_by TEXT DEFAULT 'User',
-            created_at INTEGER,
-            updated_at INTEGER,
-            UNIQUE(client_gstin, return_period, invoice_id)
-        )`, () => {
+        // gstr3b_itc_allocations is created by initGstr2bDatabase; no per-call CREATE needed
+        db.serialize(() => {
             const pf = buildStrictPeriodFilter(normPeriod);
             const wherePeriod = pf.clause.replace(/return_period/g, 'i.return_period');
             const params = [normGstin, ...pf.params];
@@ -1129,7 +1121,7 @@ export function bulkSaveItcAllocations(db, clientGstin, returnPeriod, allocation
         const normGstin = String(clientGstin).trim().toUpperCase();
         const defaultPeriod = normalizeReturnPeriod(returnPeriod) || String(returnPeriod).trim();
         const now = Date.now();
-        db.serialize(() => {
+        txSerialize(db, () => {
             db.run('BEGIN TRANSACTION');
 
             const stmt = db.prepare(`
@@ -1184,7 +1176,7 @@ export function bulkSaveItcAllocations(db, clientGstin, returnPeriod, allocation
                     resolve({ success: true, updatedCount: allocations.length });
                 });
             });
-        });
+        }, reject);
     });
 }
 

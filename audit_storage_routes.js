@@ -1,6 +1,5 @@
 import fs from 'fs';
 import path from 'path';
-import sqlite3 from 'sqlite3';
 
 /**
  * Initialize SQLite database tables and indices for the Enterprise Unified Database Persistence Suite (Phase 31)
@@ -124,11 +123,7 @@ export function initAuditStorageDatabase(db) {
 export function setupAuditStorageRoutes(app, db, defaultUserDataPath = '.', authenticateToken = null) {
     const authMiddleware = typeof authenticateToken === 'function' ? authenticateToken : ((req, res, next) => next());
     app.use('/api/audit-storage', authMiddleware);
-    let activeDb = db;
-    if (!activeDb) {
-        const dbPath = path.join(defaultUserDataPath || process.cwd(), 'network_data.db');
-        activeDb = new sqlite3.Database(dbPath);
-    }
+    const activeDb = db;
 
     // Initialize tables
     initAuditStorageDatabase(activeDb);
@@ -285,15 +280,8 @@ export function setupAuditStorageRoutes(app, db, defaultUserDataPath = '.', auth
     // ─── 2b. SUITE 05: DEBTORS & CREDITORS SNAPSHOT (saved on Save click) ────
     // Master data folder for debtors & creditors, same root as returns and 2B:
     // <master>/Debtors and Creditors/<Company - GSTIN>/<FY>/ (latest files + history copy)
-    const resolveMasterRoot = () => new Promise((resolve) => {
-        activeDb.get("SELECT value FROM app_config WHERE key = 'master_data_path'", [], (err, row) => {
-            if (!err && row && row.value) {
-                const candidate = path.resolve(String(row.value).trim().replace(/^["']|["']$/g, ''));
-                if (fs.existsSync(candidate)) return resolve(candidate);
-            }
-            resolve(path.resolve(defaultUserDataPath));
-        });
-    });
+    // Single data root (no per-module override)
+    const resolveMasterRoot = () => Promise.resolve(path.resolve(defaultUserDataPath));
 
     app.post('/api/audit-storage/debtors/save', (req, res) => {
         const b = req.body || {};
@@ -337,17 +325,21 @@ export function setupAuditStorageRoutes(app, db, defaultUserDataPath = '.', auth
         const fy = String(req.params.fy || '').trim();
         activeDb.all(`SELECT * FROM audit_debtors_snapshots WHERE client_gstin = ? AND fy = ? ORDER BY id DESC`, [client_gstin, fy], (err, rows) => {
             if (err) return res.status(500).json({ success: false, error: err.message });
-            res.json({
-                success: true,
-                snapshots: (rows || []).map(r => ({
-                    id: r.id,
-                    company_name: r.company_name,
-                    debtors: JSON.parse(r.debtors_json || '[]'),
-                    creditors: JSON.parse(r.creditors_json || '[]'),
-                    metadata: JSON.parse(r.metadata || '{}'),
-                    updated_at: r.updated_at
-                }))
-            });
+            try {
+                res.json({
+                    success: true,
+                    snapshots: (rows || []).map(r => ({
+                        id: r.id,
+                        company_name: r.company_name,
+                        debtors: JSON.parse(r.debtors_json || '[]'),
+                        creditors: JSON.parse(r.creditors_json || '[]'),
+                        metadata: JSON.parse(r.metadata || '{}'),
+                        updated_at: r.updated_at
+                    }))
+                });
+            } catch (parseErr) {
+                res.status(500).json({ success: false, error: 'Stored debtors snapshot is damaged', detail: parseErr.message });
+            }
         });
     });
 

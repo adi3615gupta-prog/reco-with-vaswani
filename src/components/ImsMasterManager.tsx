@@ -2077,6 +2077,8 @@ export default function ImsMasterManager({
           toast.info('No matching IMS ZIP or JSON files found in Downloads folder.', { id: toastId });
         }
       } else {
+        // Some files may have been saved before the failure; refresh so the list shows them.
+        if (data.results && data.results.length > 0) await fetchSummary();
         toast.error(data.error || 'Failed scanning downloads folder', { id: toastId });
       }
     } catch (err: any) {

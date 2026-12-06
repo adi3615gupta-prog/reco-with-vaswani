@@ -3,7 +3,8 @@ import path from 'path';
 import os from 'os';
 import { fileURLToPath } from 'url';
 
-const REPORT_SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+// __dirname exists in the CommonJS bundle (Electron); import.meta.url is used in plain ESM (node server.js)
+const REPORT_SCRIPT_DIR = typeof __dirname !== 'undefined' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
 import { randomUUID } from 'crypto';
 import { exec } from 'child_process';
 import {
@@ -35,6 +36,7 @@ import { generateGstr2bFullYearWorkbook } from './gstr2b/fullYearExcel.js';
 import { sheetJsWorkbookToStyledBuffer } from './gstr2b/styledExcel.js';
 import { generateAmendmentSectionWorkbook, filterToFy } from './gstr2b/amendmentExcel.js';
 import { ensureStorageTables, logPortalDownload, saveRawPayload } from './gstr2b/storage.js';
+import { withTxLock, txSerialize } from './dbTxQueue.js';
 import { runGstr3bDownload, pickPortalPage } from './gstr3b/downloader.js';
 import { generateItcAllocationWorkbook } from './gstr2b/itcAuditExcel.js';
 import * as xlsxModule from 'xlsx';
@@ -762,15 +764,17 @@ export function setupGstr2bRoutes(app, db, authenticateToken = (req, res, next) 
         (async () => {
             try {
                 await ensureStorageTables(db);
-                await runAsync('BEGIN IMMEDIATE');
-                try {
-                    await runAsync(`DELETE FROM gstr2b_invoices WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
-                    await runAsync(`DELETE FROM gstr2b_batches WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
-                    await runAsync('COMMIT');
-                } catch (txErr) {
-                    await runAsync('ROLLBACK').catch(() => {});
-                    throw txErr;
-                }
+                await withTxLock(db, async () => {
+                    await runAsync('BEGIN IMMEDIATE');
+                    try {
+                        await runAsync(`DELETE FROM gstr2b_invoices WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
+                        await runAsync(`DELETE FROM gstr2b_batches WHERE UPPER(TRIM(client_gstin)) = ? AND (${pf.clause})`, [gstinUpper, ...pf.params]);
+                        await runAsync('COMMIT');
+                    } catch (txErr) {
+                        await runAsync('ROLLBACK').catch(() => {});
+                        throw txErr;
+                    }
+                });
                 await logPortalDownload(db, { gstin: gstinUpper, formType: 'GSTR2B', period: rawPeriod || month, action: 'CLEAR', status: 'OK' }).catch(() => {});
                 res.json({ success: true, cleared: true, gstin: gstinUpper, period: rawPeriod || month });
             } catch (err) {
@@ -1602,7 +1606,7 @@ export function setupGstr2bRoutes(app, db, authenticateToken = (req, res, next) 
         const period = return_period || 'FULL_YEAR';
         const company = tally_company || '';
 
-        db.serialize(() => {
+        txSerialize(db, () => {
             db.run('BEGIN TRANSACTION');
 
             try {
@@ -1668,7 +1672,7 @@ export function setupGstr2bRoutes(app, db, authenticateToken = (req, res, next) 
                 db.run('ROLLBACK', () => {});
                 return res.status(500).json({ success: false, error: err.message });
             }
-        });
+        }, (e) => { if (!res.headersSent) res.status(500).json({ success: false, error: e.message }); });
     });
 
     // 3. Get chronological posting history / audit trail

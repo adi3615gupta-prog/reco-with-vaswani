@@ -91,11 +91,14 @@ import setupAuditStorageRoutes from './audit_storage_routes.js';
 import setupGeminiRoutes, { syncCloudGeminiKey } from './gemini_routes.js';
 import { launchAutopilotBrowser } from './gstr2b/browserLauncher.js';
 import { encryptSecret, decryptSecret, isEncryptedSecret } from './cryptoVault.js';
-import { syncCredentialsWithCentral, getActiveDataPathFromDb } from './credentialsVaultSync.js';
+import { syncCredentialsWithCentral, getActiveDataPathFromDb, pushSingleClientToVault } from './credentialsVaultSync.js';
+import { acquireDbLock } from './dbLock.js';
+import { guardConnection, addColumnDone, runInTx } from './dbTxQueue.js';
 
 import helmet from 'helmet';
 import { initializeApp } from "firebase/app";
 import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, getDocs, query, where, addDoc, serverTimestamp, onSnapshot, setLogLevel } from "firebase/firestore";
+import { DATA_BASE, DB_PATH as APP_DB_PATH } from './dataRoot.js';
 
 const firebaseConfig = {
   apiKey: process.env.FIREBASE_API_KEY || "AIzaSyDfE2DBpfE5Oj5nwtErub8X0tvBfMsi9QA",
@@ -140,7 +143,7 @@ app.use(helmet({
         }
     }
 }));
-const PORT = 3001;
+const PORT = Number(process.env.SERVER_PORT) || 3001;
 
 const userDataPath = process.env.USER_DATA_PATH || '.';
 
@@ -365,7 +368,7 @@ app.get('/api/health', (req, res) => res.json({ status: 'ok', timestamp: Date.no
 // userDataPath defined above
 const BANNED_PATH = path.join(userDataPath, 'banned_users.json');
 const AUDIT_PATH = path.join(userDataPath, 'audit_logs.json');
-const DB_PATH = path.join(userDataPath, 'network_data.db');
+const DB_PATH = APP_DB_PATH; // <data root>/database/network_data.db (see dataRoot.js)
 
 const activeSessions = {};
 const screenFrames = {};
@@ -376,6 +379,14 @@ const loadJson = (p) => fs.existsSync(p) ? JSON.parse(fs.readFileSync(p)) : {};
 const saveJson = (p, data) => fs.writeFileSync(p, JSON.stringify(data, null, 2));
 const getAuditLogs = () => { try { const data = JSON.parse(fs.readFileSync(AUDIT_PATH)); return Array.isArray(data) ? data : []; } catch { return []; } };
 
+// Only one server may use this database folder at a time (refuses a live lock held elsewhere)
+try {
+    acquireDbLock(DB_PATH);
+} catch (lockErr) {
+    console.error('[DB Lock]', lockErr.message);
+    process.exit(1);
+}
+
 // Ensure master database is seeded into production userDataPath if missing or empty
 function ensureProductionDatabase(targetDbPath, userDataDir) {
     try {
@@ -383,13 +394,11 @@ function ensureProductionDatabase(targetDbPath, userDataDir) {
             fs.mkdirSync(userDataDir, { recursive: true });
         }
 
+        // Only the packaged master in resources/; repo-root copies are never used as a seed
         const candidateMasters = [
             path.join(path.dirname(process.execPath), 'resources', 'network_data.db'),
-            path.join(process.cwd(), 'resources', 'network_data.db'),
-            typeof __dirname !== 'undefined' ? path.join(__dirname, 'network_data.db') : null,
-            path.join(process.cwd(), 'network_data.db'),
-            path.join(path.dirname(process.execPath), 'network_data.db')
-        ].filter(Boolean);
+            path.join(process.cwd(), 'resources', 'network_data.db')
+        ];
 
         let masterSeedPath = null;
         for (const candidate of candidateMasters) {
@@ -424,7 +433,7 @@ function ensureProductionDatabase(targetDbPath, userDataDir) {
     }
 }
 
-ensureProductionDatabase(DB_PATH, userDataPath);
+ensureProductionDatabase(DB_PATH, path.dirname(DB_PATH));
 
 // 1. Initialize SQLite Database
 const db = new sqlite3.Database(DB_PATH, (err) => {
@@ -438,6 +447,9 @@ const db = new sqlite3.Database(DB_PATH, (err) => {
     }
 });
 
+// Plain writes wait while a transaction runs on this shared connection (see dbTxQueue.js)
+guardConnection(db);
+
 // 2. Create Tables & Seed Admin
 db.serialize(() => {
   // Admin user must be explicitly created via First-Run Setup
@@ -448,6 +460,7 @@ db.serialize(() => {
     db.run(`CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY, username TEXT, company_name TEXT, mode TEXT, timestamp INTEGER, session_data TEXT
     )`);
+    db.run(`CREATE INDEX IF NOT EXISTS idx_sessions_timestamp ON sessions(timestamp)`);
     db.run(`CREATE TABLE IF NOT EXISTS consolidations (
         id TEXT PRIMARY KEY, username TEXT, company_name TEXT, timestamp INTEGER, consolidation_data TEXT
     )`);
@@ -470,32 +483,41 @@ db.serialize(() => {
         status TEXT
     )`);
     // Safe migration for existing DBs
-    db.run(`ALTER TABLE network_users ADD COLUMN last_active_at INTEGER`, (err) => { /* ignore if exists */ });
-    db.run(`ALTER TABLE network_users ADD COLUMN status TEXT`, (err) => { /* ignore if exists */ });
-    db.run(`ALTER TABLE network_users ADD COLUMN name TEXT`, (err) => { /* ignore if exists */ });
-    db.run(`ALTER TABLE network_users ADD COLUMN designation TEXT`, (err) => { /* ignore if exists */ });
-    db.run(`ALTER TABLE network_users ADD COLUMN department TEXT`, (err) => { /* ignore if exists */ });
-    db.run(`ALTER TABLE network_users ADD COLUMN current_device_id TEXT`, (err) => { /* ignore if exists */ });
-    db.run(`ALTER TABLE clients ADD COLUMN portal_username TEXT`, (err) => { /* ignore if exists */ });
-    db.run(`ALTER TABLE clients ADD COLUMN portal_password TEXT`, (err) => { /* ignore if exists */ });
-    db.run(`ALTER TABLE clients ADD COLUMN address TEXT`, (err) => { /* ignore if exists */ });
-    db.run(`ALTER TABLE clients ADD COLUMN last_updated INTEGER DEFAULT 0`, (err) => { /* ignore if exists */ });
-    db.run(`ALTER TABLE clients ADD COLUMN is_deleted INTEGER DEFAULT 0`, (err) => { /* ignore if exists */ });
-    db.run(`ALTER TABLE clients ADD COLUMN created_at INTEGER DEFAULT 0`, (err) => { /* ignore if exists */ });
+    db.run(`ALTER TABLE network_users ADD COLUMN last_active_at INTEGER`, addColumnDone);
+    db.run(`ALTER TABLE network_users ADD COLUMN status TEXT`, addColumnDone);
+    db.run(`ALTER TABLE network_users ADD COLUMN name TEXT`, addColumnDone);
+    db.run(`ALTER TABLE network_users ADD COLUMN designation TEXT`, addColumnDone);
+    db.run(`ALTER TABLE network_users ADD COLUMN department TEXT`, addColumnDone);
+    db.run(`ALTER TABLE network_users ADD COLUMN current_device_id TEXT`, addColumnDone);
+    db.run(`ALTER TABLE clients ADD COLUMN portal_username TEXT`, addColumnDone);
+    db.run(`ALTER TABLE clients ADD COLUMN portal_password TEXT`, addColumnDone);
+    db.run(`ALTER TABLE clients ADD COLUMN address TEXT`, addColumnDone);
+    db.run(`ALTER TABLE clients ADD COLUMN last_updated INTEGER DEFAULT 0`, addColumnDone);
+    db.run(`ALTER TABLE clients ADD COLUMN is_deleted INTEGER DEFAULT 0`, addColumnDone);
+    db.run(`ALTER TABLE clients ADD COLUMN created_at INTEGER DEFAULT 0`, addColumnDone);
     db.run(`CREATE INDEX IF NOT EXISTS idx_clients_gstin_deleted ON clients (gstin, is_deleted)`, (err) => { /* ignore */ });
 
     // Run startup security migrations: hash legacy user passwords and encrypt stored secrets
+    // Each write is awaited and a failure is logged, so a migration never reports success it did not save.
+    const migrationRun = (sql, params) => new Promise((resolve) => {
+        db.run(sql, params, (err) => {
+            if (err) console.error(`[Security] Startup migration write failed: ${err.message}`);
+            resolve(!err);
+        });
+    });
     db.serialize(() => {
         // Upgrade legacy plaintext passwords in network_users to bcrypt
         db.all(`SELECT username, password_hash FROM network_users`, [], async (err, rows) => {
+            if (err) console.error('[Security] Could not read users for password upgrade:', err.message);
             if (!err && rows && rows.length > 0) {
                 for (const row of rows) {
                     const current = row.password_hash || '';
                     if (current && !current.startsWith('$2')) {
                         try {
                             const hashed = await bcrypt.hash(current, 10);
-                            db.run(`UPDATE network_users SET password_hash = ? WHERE username = ?`, [hashed, row.username]);
-                            console.log(`[Security] Upgraded plaintext password for user '${row.username}' to bcrypt`);
+                            if (await migrationRun(`UPDATE network_users SET password_hash = ? WHERE username = ?`, [hashed, row.username])) {
+                                console.log(`[Security] Upgraded plaintext password for user '${row.username}' to bcrypt`);
+                            }
                         } catch (hashErr) {
                             console.error(`[Security] Failed to hash password for '${row.username}':`, hashErr.message);
                         }
@@ -505,24 +527,38 @@ db.serialize(() => {
         });
 
         // Encrypt legacy plaintext clients.portal_password
-        db.all(`SELECT id, gstin, portal_password FROM clients WHERE portal_password IS NOT NULL AND portal_password != ''`, [], (err, rows) => {
+        db.all(`SELECT id, gstin, portal_password FROM clients WHERE portal_password IS NOT NULL AND portal_password != ''`, [], async (err, rows) => {
+            if (err) console.error('[Security] Could not read client passwords for encryption:', err.message);
             if (!err && rows && rows.length > 0) {
                 for (const row of rows) {
                     if (row.portal_password && !isEncryptedSecret(row.portal_password)) {
-                        const enc = encryptSecret(row.portal_password);
-                        db.run(`UPDATE clients SET portal_password = ? WHERE id = ?`, [enc, row.id]);
+                        let enc;
+                        try {
+                            enc = encryptSecret(row.portal_password);
+                        } catch (encErr) {
+                            console.error(`[Security] Could not encrypt portal password for client ${row.id}: ${encErr.message}`);
+                            continue;
+                        }
+                        await migrationRun(`UPDATE clients SET portal_password = ? WHERE id = ?`, [enc, row.id]);
                     }
                 }
             }
         });
 
         // Encrypt legacy plaintext ims_email_settings.app_password
-        db.all(`SELECT id, app_password FROM ims_email_settings WHERE app_password IS NOT NULL AND app_password != ''`, [], (err, rows) => {
+        db.all(`SELECT id, app_password FROM ims_email_settings WHERE app_password IS NOT NULL AND app_password != ''`, [], async (err, rows) => {
+            if (err) console.error('[Security] Could not read IMS email passwords for encryption:', err.message);
             if (!err && rows && rows.length > 0) {
                 for (const row of rows) {
                     if (row.app_password && !isEncryptedSecret(row.app_password)) {
-                        const enc = encryptSecret(row.app_password);
-                        db.run(`UPDATE ims_email_settings SET app_password = ? WHERE id = ?`, [enc, row.id]);
+                        let enc;
+                        try {
+                            enc = encryptSecret(row.app_password);
+                        } catch (encErr) {
+                            console.error(`[Security] Could not encrypt IMS email password for row ${row.id}: ${encErr.message}`);
+                            continue;
+                        }
+                        await migrationRun(`UPDATE ims_email_settings SET app_password = ? WHERE id = ?`, [enc, row.id]);
                     }
                 }
             }
@@ -555,7 +591,7 @@ app.use('/api/ims', (req, res, next) => {
     });
 });
 app.post('/api/ims/broadcast-email', authenticateToken, mailRateLimiter);
-setupImsRoutes(app, db, userDataPath, authenticateToken);
+setupImsRoutes(app, db, DATA_BASE, authenticateToken);
 
 // 7. Initialize GSTR-2B Auto Downloader Routes
 setupGstr2bRoutes(app, db, authenticateToken);
@@ -565,17 +601,17 @@ setupGstr1Routes(app, db, authenticateToken);
 
 // 9. Initialize Returns Server Shared Storage Routes (Multi-PC LAN Access)
 app.post('/api/returns/send-client-mail', authenticateToken, mailRateLimiter);
-setupReturnsStorageRoutes(app, db, userDataPath, authenticateToken);
-setupTallySnapshotRoutes(app, db, userDataPath, authenticateToken);
-setupTallySnapshotReadRoutes(app, db, userDataPath, authenticateToken);
-setupRecoDataRoutes(app, db, userDataPath, authenticateToken);
-setupRecoDataReadRoutes(app, db, userDataPath, authenticateToken);
+setupReturnsStorageRoutes(app, db, DATA_BASE, authenticateToken);
+setupTallySnapshotRoutes(app, db, DATA_BASE, authenticateToken);
+setupTallySnapshotReadRoutes(app, db, DATA_BASE, authenticateToken);
+setupRecoDataRoutes(app, db, DATA_BASE, authenticateToken);
+setupRecoDataReadRoutes(app, db, DATA_BASE, authenticateToken);
 
 // 10. Initialize Reconciliation Override Audit Trail Routes (Statutory AUDIT-01)
 setupAuditTrailRoutes(app, db, userDataPath, authenticateToken);
 setupNoticesRoutes(app, db, authenticateToken);
-setupMonthlyAuditRoutes(app, db, userDataPath, authenticateToken);
-setupAuditStorageRoutes(app, db, userDataPath, authenticateToken);
+setupMonthlyAuditRoutes(app, db, DATA_BASE, authenticateToken);
+setupAuditStorageRoutes(app, db, DATA_BASE, authenticateToken);
 setupGeminiRoutes(app, db, firestore, authenticateToken);
 
 const saveUserToLocalDb = (user) => {
@@ -1113,6 +1149,11 @@ async function syncAndValidateDevice({ officeId, serialKey, deviceId, pcName, os
     }
 }
 
+// Activation writes must succeed before we answer success; a failed write rejects with a SQLITE_ code.
+const setAppConfig = (key, value) => new Promise((resolve, reject) => {
+    db.run(`INSERT INTO app_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [key, value], (err) => (err ? reject(err) : resolve()));
+});
+
 app.post('/api/activate', authRateLimiter, async (req, res) => {
     const { serialKey, deviceId, pcName, osUser } = req.body || {};
     if (!serialKey || typeof serialKey !== 'string') {
@@ -1136,21 +1177,19 @@ app.post('/api/activate', authRateLimiter, async (req, res) => {
                 return res.status(gw.status || 403).json({ error: gw.data?.error || 'Activation rejected by Cloud License Gateway' });
             }
             if (gw.data?.officeId) {
-                await new Promise((resolve, reject) => {
-                    db.run(`INSERT INTO app_config (key, value) VALUES ('office_id', ?) ON CONFLICT(key) DO UPDATE SET value = ?`, [gw.data.officeId, gw.data.officeId], (err) => (err ? reject(err) : resolve()));
-                });
+                await setAppConfig('office_id', gw.data.officeId);
                 setupLicenseMonitoring(gw.data.officeId);
             }
-            await new Promise((resolve) => {
-                db.run(`INSERT INTO app_config (key, value) VALUES ('active_serial_key', ?) ON CONFLICT(key) DO UPDATE SET value = ?`, [serialKey, serialKey], () => resolve());
-            });
+            await setAppConfig('active_serial_key', serialKey);
             if (gw.data?.geminiApiKey) {
-                const encAiKey = encryptSecret(String(gw.data.geminiApiKey).trim());
-                db.run(`INSERT INTO app_config (key, value) VALUES ('gemini_api_key', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [encAiKey]);
-                db.run(`INSERT INTO app_config (key, value) VALUES ('gemini_key_origin', 'cloud_office') ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
+                await setAppConfig('gemini_api_key', encryptSecret(String(gw.data.geminiApiKey).trim()));
+                await setAppConfig('gemini_key_origin', 'cloud_office');
             }
             return res.json(gw.data);
         } catch (gwErr) {
+            if (String(gwErr.code || '').startsWith('SQLITE_')) {
+                return res.status(500).json({ error: `Activation could not be saved on this PC: ${gwErr.message}` });
+            }
             return res.status(502).json({ error: `Cloud License Gateway unavailable: ${gwErr.message}` });
         }
     }
@@ -1170,9 +1209,7 @@ app.post('/api/activate', authRateLimiter, async (req, res) => {
                 });
             });
         }
-        await new Promise((resolve) => {
-            db.run(`INSERT INTO app_config (key, value) VALUES ('active_serial_key', ?) ON CONFLICT(key) DO UPDATE SET value = ?`, [serialKey, serialKey], () => resolve());
-        });
+        await setAppConfig('active_serial_key', serialKey);
 
         // Multi-PC Seat Capacity Policy
         const maxDevices = Number(row.max_devices) || 1;
@@ -1350,8 +1387,18 @@ app.post('/api/reset-license', authRateLimiter, async (req, res) => {
         LICENSE_DELETED = false;
 
         // 3. Clear local activation (office + serial key) and local users
-        await new Promise((resolve, reject) => db.run(`DELETE FROM app_config WHERE key IN ('office_id', 'active_serial_key')`, (err) => (err ? reject(err) : resolve())));
-        await new Promise((resolve, reject) => db.run(`DELETE FROM network_users`, (err) => (err ? reject(err) : resolve())));
+        // Both deletes commit together: a half-cleared activation is never left behind
+        await runInTx(db, async () => {
+            await new Promise((resolve, reject) => db.run('BEGIN IMMEDIATE', (e) => (e ? reject(e) : resolve())));
+            try {
+                await new Promise((resolve, reject) => db.run(`DELETE FROM app_config WHERE key IN ('office_id', 'active_serial_key')`, (err) => (err ? reject(err) : resolve())));
+                await new Promise((resolve, reject) => db.run(`DELETE FROM network_users`, (err) => (err ? reject(err) : resolve())));
+                await new Promise((resolve, reject) => db.run('COMMIT', (e) => (e ? reject(e) : resolve())));
+            } catch (txErr) {
+                await new Promise((resolve) => db.run('ROLLBACK', () => resolve()));
+                throw txErr;
+            }
+        });
 
         console.log('[License Reset] Local activation cleared. Cloud seat released:', cloudReleased);
         res.json({
@@ -2109,19 +2156,18 @@ app.delete('/api/users/:username', authenticateToken, async (req, res) => {
     try {
         const officeId = await getOfficeId();
         const targetUsernameNorm = String(req.params.username).toLowerCase().trim();
+        const deactivateLocal = () => new Promise((resolve, reject) => db.run("UPDATE network_users SET is_active = 0 WHERE username = ?", [targetUsernameNorm], (err) => (err ? reject(err) : resolve())));
         if (LICENSE_API_URL) {
             const gw = await callLicenseGateway('manageUsers', { action: 'deactivate', officeId, username: targetUsernameNorm });
-            if (targetUsernameNorm !== 'admin') {
-                db.run("UPDATE network_users SET is_active = 0 WHERE username = ?", [targetUsernameNorm]);
-            }
+            if (targetUsernameNorm !== 'admin') await deactivateLocal();
             return res.status(gw.ok ? 200 : gw.status).json(gw.data);
         }
         const snap = await getDocs(query(collection(firestore, 'network_users'), where('office_id', '==', officeId)));
         const userDoc = snap.docs.find(d => String(d.data().username).toLowerCase().trim() === targetUsernameNorm);
-        
+
         if (userDoc && targetUsernameNorm !== 'admin') {
             await updateDoc(userDoc.ref, { is_active: 0 });
-            db.run("UPDATE network_users SET is_active = 0 WHERE username = ?", [targetUsernameNorm]);
+            await deactivateLocal();
         }
         res.json({ success: true });
     } catch (e) { res.status(500).json({ error: "Server error" }); }
@@ -2129,31 +2175,55 @@ app.delete('/api/users/:username', authenticateToken, async (req, res) => {
 
 app.get('/api/memory/:companyName', authenticateToken, (req, res) => {
     db.get(`SELECT memory_data FROM gstin_memory WHERE company_name = ?`, [req.params.companyName], (err, row) => {
-        res.json(row && row.memory_data ? JSON.parse(row.memory_data) : {});
+        if (err) return res.status(500).json({ success: false, error: err.message });
+        try {
+            res.json(row && row.memory_data ? JSON.parse(row.memory_data) : {});
+        } catch (parseErr) {
+            console.error('[Memory GET] stored data is not valid JSON:', parseErr.message);
+            res.status(500).json({ success: false, error: 'Stored memory for this company is damaged' });
+        }
     });
 });
 app.post('/api/memory/:companyName', authenticateToken, (req, res) => {
     const memStr = JSON.stringify(req.body);
     db.run(`INSERT INTO gstin_memory (company_name, memory_data) VALUES (?, ?) ON CONFLICT(company_name) DO UPDATE SET memory_data = ?`, 
-        [req.params.companyName, memStr, memStr], () => res.json({ success: true }));
+        [req.params.companyName, memStr, memStr], (err) => {
+        if (err) return res.status(500).json({ success: false, error: err.message });
+        res.json({ success: true });
+    });
 });
 app.delete('/api/memory/:companyName', authenticateToken, (req, res) => {
-    db.run(`DELETE FROM gstin_memory WHERE company_name = ?`, [req.params.companyName], () => res.json({ success: true }));
+    db.run(`DELETE FROM gstin_memory WHERE company_name = ?`, [req.params.companyName], (err) => {
+        if (err) return res.status(500).json({ success: false, error: err.message });
+        res.json({ success: true });
+    });
 });
 
 app.get('/api/sessions', authenticateToken, (req, res) => {
     db.all(`SELECT session_data FROM sessions ORDER BY timestamp DESC`, [], (err, rows) => {
-        res.json((rows || []).map(r => JSON.parse(r.session_data)));
+        if (err) return res.status(500).json({ success: false, error: err.message });
+        try {
+            res.json((rows || []).map(r => JSON.parse(r.session_data)));
+        } catch (parseErr) {
+            console.error('[Sessions GET] stored data is not valid JSON:', parseErr.message);
+            res.status(500).json({ success: false, error: 'A saved session is damaged' });
+        }
     });
 });
 app.post('/api/sessions', authenticateToken, (req, res) => {
     const data = req.body;
     const str = JSON.stringify(data);
     db.run(`INSERT INTO sessions (id, username, company_name, mode, timestamp, session_data) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET session_data = ?, timestamp = ?`, 
-        [data.id, req.user.username, data.companyName, data.mode, data.timestamp, str, str, data.timestamp], () => res.json({ success: true }));
+        [data.id, req.user.username, data.companyName, data.mode, data.timestamp, str, str, data.timestamp], (err) => {
+        if (err) return res.status(500).json({ success: false, error: err.message });
+        res.json({ success: true });
+    });
 });
 app.delete('/api/sessions/:id', authenticateToken, (req, res) => {
-    db.run(`DELETE FROM sessions WHERE id = ?`, [req.params.id], () => res.json({ success: true }));
+    db.run(`DELETE FROM sessions WHERE id = ?`, [req.params.id], (err) => {
+        if (err) return res.status(500).json({ success: false, error: err.message });
+        res.json({ success: true });
+    });
 });
 
 // --- CONSOLIDATION ENDPOINTS ---
@@ -2163,7 +2233,13 @@ app.get('/api/consolidations', authenticateToken, (req, res) => {
 });
 app.get('/api/consolidations/:id', authenticateToken, (req, res) => {
     db.get(`SELECT consolidation_data FROM consolidations WHERE id = ?`, [req.params.id], (err, row) => {
-        res.json(row && row.consolidation_data ? JSON.parse(row.consolidation_data) : null);
+        if (err) return res.status(500).json({ success: false, error: err.message });
+        try {
+            res.json(row && row.consolidation_data ? JSON.parse(row.consolidation_data) : null);
+        } catch (parseErr) {
+            console.error('[Consolidation GET] stored data is not valid JSON:', parseErr.message);
+            res.status(500).json({ success: false, error: 'Stored workspace for this consolidation is damaged' });
+        }
     });
 });
 app.post('/api/consolidations', authenticateToken, async (req, res) => {
@@ -2195,18 +2271,31 @@ app.post('/api/consolidations', authenticateToken, async (req, res) => {
         });
 });
 app.delete('/api/consolidations/:id', authenticateToken, (req, res) => {
-    db.run(`DELETE FROM consolidations WHERE id = ?`, [req.params.id], () => res.json({ success: true }));
+    db.run(`DELETE FROM consolidations WHERE id = ?`, [req.params.id], (err) => {
+        if (err) return res.status(500).json({ success: false, error: err.message });
+        res.json({ success: true });
+    });
 });
 
 // --- MODULE 1: CLIENT MASTER & TASKS ---
-app.get('/api/clients', authenticateToken, async (req, res) => {
+// Central vault sync runs on a timer (not on every client-list GET, which re-read and re-wrote the whole vault)
+let vaultSyncing = false;
+const runVaultSync = async () => {
+    if (vaultSyncing) return;
+    vaultSyncing = true;
     try {
-        const dataPath = await getActiveDataPathFromDb(db, userDataPath);
+        const dataPath = await getActiveDataPathFromDb(db, DATA_BASE);
         await syncCredentialsWithCentral(db, dataPath);
     } catch (syncErr) {
-        console.warn('[Clients GET] Central vault sync note:', syncErr.message);
+        console.warn('[Vault Sync] note:', syncErr.message);
+    } finally {
+        vaultSyncing = false;
     }
+};
+setTimeout(runVaultSync, 5000).unref();
+setInterval(runVaultSync, 5 * 60_000).unref();
 
+app.get('/api/clients', authenticateToken, async (req, res) => {
     db.all(`
         SELECT id, username, gstin, trade_name, legal_name, email, phone, address,
                portal_username, last_updated, is_deleted,
@@ -2222,12 +2311,30 @@ app.get('/api/clients', authenticateToken, async (req, res) => {
 });
 app.post('/api/clients', authenticateToken, (req, res) => {
     const { id, gstin, trade_name, legal_name, email, phone } = req.body;
-    db.run(`INSERT INTO clients (id, username, gstin, trade_name, legal_name, email, phone) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(gstin) DO UPDATE SET trade_name = ?, legal_name = ?, email = ?, phone = ?`, 
-        [id, req.user.username, gstin, trade_name, legal_name, email, phone, trade_name, legal_name, email, phone], 
+    // A re-added client clears is_deleted, so a client deleted earlier shows again
+    const now = Date.now();
+    db.run(`INSERT INTO clients (id, username, gstin, trade_name, legal_name, email, phone, last_updated, is_deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT(gstin) DO UPDATE SET trade_name = ?, legal_name = ?, email = ?, phone = ?, last_updated = ?, is_deleted = 0`,
+        [id, req.user.username, gstin, trade_name, legal_name, email, phone, now, trade_name, legal_name, email, phone, now],
         function (err) { if (err) { console.error('[DB Mutation Error]:', err.message); return res.status(500).json({ success: false, error: err.message }); } res.json({ success: true }); });
 });
-app.delete('/api/clients/:id', authenticateToken, (req, res) => {
-    db.run(`DELETE FROM clients WHERE id = ?`, [req.params.id], function (err) { if (err) { console.error('[DB Error DELETE /api/clients]:', err.message); return res.status(500).json({ success: false, error: err.message }); } res.json({ success: true }); });
+// Soft delete: the central vault still holds the client, so a hard delete would be pulled back by the next sync
+app.delete('/api/clients/:id', authenticateToken, async (req, res) => {
+    const now = Date.now();
+    try {
+        const row = await new Promise((resolve, reject) => db.get(`SELECT gstin FROM clients WHERE id = ?`, [req.params.id], (err, r) => (err ? reject(err) : resolve(r))));
+        if (!row) return res.status(404).json({ success: false, error: 'Client not found' });
+        await new Promise((resolve, reject) => db.run(`UPDATE clients SET is_deleted = 1, last_updated = ? WHERE id = ?`, [now, req.params.id], (err) => (err ? reject(err) : resolve())));
+        try {
+            const dataPath = await getActiveDataPathFromDb(db, DATA_BASE);
+            pushSingleClientToVault(dataPath, { gstin: row.gstin, is_deleted: 1, last_updated: now });
+        } catch (vErr) {
+            console.warn('[DB Error DELETE /api/clients] vault push failed:', vErr.message);
+        }
+        res.json({ success: true });
+    } catch (err) {
+        console.error('[DB Error DELETE /api/clients]:', err.message);
+        res.status(500).json({ success: false, error: err.message });
+    }
 });
 app.get('/api/tasks', authenticateToken, (req, res) => {
     db.all(`SELECT * FROM tasks ORDER BY due_date ASC`, [], (err, rows) => { if (err) return res.status(500).json({ error: err.message }); res.json(rows || []); });
@@ -2244,8 +2351,8 @@ app.delete('/api/tasks/:id', authenticateToken, (req, res) => {
 
 // --- MODULE 1: EXTERNAL AUTOMATION PLACEHOLDERS ---
 app.post('/api/backup/drive', authenticateToken, (req, res) => {
-    // Placeholder: In production, this will use Google Drive API to upload network_data.db
-    setTimeout(() => res.json({ success: true, message: "Local database securely backed up to Google Drive." }), 1500);
+    // Google Drive upload is not built yet. Say so; never report a backup that did not happen.
+    res.status(501).json({ success: false, error: 'Google Drive backup is not set up in this version. Your data stays in the local database file.' });
 });
 app.post('/api/portal/import-client', authenticateToken, async (req, res) => {
     const targetGstin = req.body.gstin;

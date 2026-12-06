@@ -1,3 +1,10 @@
+import { addColumnDone } from './dbTxQueue.js';
+import { txSerialize, writeRowsAllOrNothing } from './dbTxQueue.js';
+// A failed transaction must still answer the request, or the client waits until it times out
+const txFailed = (res) => (e) => {
+    console.error('[IMS DB] transaction failed, nothing was saved:', e && e.message);
+    if (!res.headersSent) res.status(500).json({ success: false, error: `Database error, nothing was saved: ${e && e.message}` });
+};
 /*! javascript-obfuscator:disable */
 import { randomUUID } from 'crypto';
 import fs from 'fs';
@@ -117,10 +124,10 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
         db.run(`CREATE INDEX IF NOT EXISTS idx_ims_tokens_lookup ON ims_review_tokens(token, is_active)`);
 
         // Safe migrations for clients credentials & 2-Phase IMS Generation
-        db.run(`ALTER TABLE clients ADD COLUMN portal_username TEXT`, (err) => { /* ignore */ });
-        db.run(`ALTER TABLE clients ADD COLUMN portal_password TEXT`, (err) => { /* ignore */ });
-        db.run(`ALTER TABLE ims_batches ADD COLUMN generation_status TEXT DEFAULT 'NOT_REQUESTED'`, (err) => { /* ignore */ });
-        db.run(`ALTER TABLE ims_batches ADD COLUMN generation_requested_at INTEGER`, (err) => { /* ignore */ });
+        db.run(`ALTER TABLE clients ADD COLUMN portal_username TEXT`, addColumnDone);
+        db.run(`ALTER TABLE clients ADD COLUMN portal_password TEXT`, addColumnDone);
+        db.run(`ALTER TABLE ims_batches ADD COLUMN generation_status TEXT DEFAULT 'NOT_REQUESTED'`, addColumnDone);
+        db.run(`ALTER TABLE ims_batches ADD COLUMN generation_requested_at INTEGER`, addColumnDone);
 
         // Table 4: Gmail SMTP Settings for Broadcast & Client Emails
         db.run(`CREATE TABLE IF NOT EXISTS ims_email_settings (
@@ -398,7 +405,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                 const activeBatchId = row ? row.id : batchId;
 
                 // 3. Batch insert invoices
-                db.serialize(() => {
+                txSerialize(db, () => {
                     db.run('BEGIN TRANSACTION');
 
                     const insertStmt = db.prepare(`
@@ -420,6 +427,11 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                             source_period = excluded.source_period
                     `);
 
+                    let rowErr = null;
+                    const rollbackIngest = (e) => {
+                        console.error('[IMS Ingestion] Ingest failed, rolling back:', e && e.message);
+                        db.run('ROLLBACK', () => res.status(500).json({ success: false, error: `Ingest failed, nothing was saved: ${e && e.message}` }));
+                    };
                     for (const inv of invoices) {
                         const action = inv.action ? inv.action.toUpperCase() : 'NO_ACTION';
                         insertStmt.run([
@@ -434,41 +446,49 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                             action, inv.client_remarks || null,
                             inv.reviewed_at || null, inv.reviewed_by || null
                         ], (rErr) => {
-                            if (rErr) console.warn('[IMS Ingestion] Ingest row warning:', rErr.message);
+                            if (rErr && !rowErr) rowErr = rErr;
                         });
                     }
 
-                    insertStmt.finalize();
+                    insertStmt.finalize((finErr) => {
+                        // A failed row means nothing is saved: roll back and report it
+                        const failure = rowErr || finErr;
+                        if (failure) return rollbackIngest(failure);
 
-                    // Reconciliation Delete: Purge ghost invoices removed on portal
-                    const incomingKeys = new Set(invoices.map(inv => `${(inv.ctin || '').trim().toUpperCase()}_${(inv.inum || '').trim().toUpperCase()}_${(inv.idt || '').trim()}`));
-                    db.all('SELECT id, ctin, inum, idt FROM ims_invoices WHERE client_gstin = ? AND return_period = ?', [gstin, period], (gErr, rows) => {
-                        if (!gErr && Array.isArray(rows)) {
-                            const toDelete = rows.filter(r => !incomingKeys.has(`${(r.ctin || '').trim().toUpperCase()}_${(r.inum || '').trim().toUpperCase()}_${(r.idt || '').trim()}`));
-                            if (toDelete.length > 0) {
-                                const delStmt = db.prepare('DELETE FROM ims_invoices WHERE id = ?');
-                                toDelete.forEach(d => delStmt.run(d.id));
-                                delStmt.finalize();
-                                console.log(`[IMS Ingestion] Purged ${toDelete.length} ghost invoices removed on portal for ${gstin} (${period})`);
+                        const finish = () => db.run('COMMIT', async (commitErr) => {
+                            if (commitErr) {
+                                console.error('Commit error on IMS ingest:', commitErr);
+                                return res.status(500).json({ success: false, error: 'Database transaction commit failed' });
                             }
-                        }
-                    });
 
-                    db.run('COMMIT', async (commitErr) => {
-                        if (commitErr) {
-                            console.error('Commit error on IMS ingest:', commitErr);
-                            return res.status(500).json({ success: false, error: 'Database transaction commit failed' });
-                        }
+                            try {
+                                const updated = await recalculateBatchMetrics(gstin, period);
+                                res.json({ success: true, message: `Successfully ingested ${invoices.length} invoices`, metrics: updated });
+                            } catch (calcErr) {
+                                console.error('Error recalculating metrics:', calcErr);
+                                res.json({ success: true, message: `Ingested ${invoices.length} invoices, recalculation pending` });
+                            }
+                        });
 
-                        try {
-                            const updated = await recalculateBatchMetrics(gstin, period);
-                            res.json({ success: true, message: `Successfully ingested ${invoices.length} invoices`, metrics: updated });
-                        } catch (calcErr) {
-                            console.error('Error recalculating metrics:', calcErr);
-                            res.json({ success: true, message: `Ingested ${invoices.length} invoices, recalculation pending` });
-                        }
+                        // Reconciliation Delete: purge ghost invoices removed on portal. Runs before COMMIT, inside this transaction.
+                        // An empty upload must not purge the period: every stored invoice would look like a ghost
+                        if (invoices.length === 0) return finish();
+                        const incomingKeys = new Set(invoices.map(inv => `${(inv.ctin || '').trim().toUpperCase()}_${(inv.inum || '').trim().toUpperCase()}_${(inv.idt || '').trim()}`));
+                        db.all('SELECT id, ctin, inum, idt FROM ims_invoices WHERE client_gstin = ? AND return_period = ?', [gstin, period], (gErr, rows) => {
+                            if (gErr) return rollbackIngest(gErr);
+                            const toDelete = rows.filter(r => !incomingKeys.has(`${(r.ctin || '').trim().toUpperCase()}_${(r.inum || '').trim().toUpperCase()}_${(r.idt || '').trim()}`));
+                            if (toDelete.length === 0) return finish();
+                            let delErr = null;
+                            const delStmt = db.prepare('DELETE FROM ims_invoices WHERE id = ?');
+                            for (const d of toDelete) delStmt.run(d.id, (e) => { if (e && !delErr) delErr = e; });
+                            delStmt.finalize((dfErr) => {
+                                if (delErr || dfErr) return rollbackIngest(delErr || dfErr);
+                                console.log(`[IMS Ingestion] Purged ${toDelete.length} ghost invoices removed on portal for ${gstin} (${period})`);
+                                finish();
+                            });
+                        });
                     });
-                });
+                }, txFailed(res));
             });
         });
     });
@@ -510,7 +530,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                 const activeBatchId = batchRow ? batchRow.id : batchId;
 
                 await new Promise((resolve, reject) => {
-                    db.serialize(() => {
+                    txSerialize(db, () => {
                         db.run('BEGIN TRANSACTION');
                         const stmt = db.prepare(`
                             INSERT INTO ims_invoices (
@@ -551,7 +571,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                             if (cErr) return reject(cErr);
                             resolve(true);
                         });
-                    });
+                    }, reject);
                 });
 
                 await recalculateBatchMetrics(gstin, period);
@@ -603,7 +623,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                 if (deactErr) return res.status(500).json({ success: false, error: 'Failed deactivating old tokens' });
 
                 // Step 2: Insert new active tokens
-                db.serialize(() => {
+                txSerialize(db, () => {
                     db.run('BEGIN TRANSACTION');
 
                     const insertTokenStmt = db.prepare(`
@@ -640,7 +660,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                         if (commitErr) return res.status(500).json({ success: false, error: 'Failed saving review tokens' });
                         res.json({ success: true, count: results.length, tokens: results });
                     });
-                });
+                }, txFailed(res));
             });
         });
     });
@@ -718,7 +738,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
             const now = Date.now();
             if (tokenRow.expires_at < now) return res.status(410).json({ success: false, error: 'This review link has expired. Please request a new link from your CA.' });
 
-            db.serialize(() => {
+            txSerialize(db, () => {
                 db.run('BEGIN TRANSACTION');
 
                 const updateStmt = db.prepare(`
@@ -748,7 +768,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                         res.json({ success: true, message: 'Decisions recorded successfully' });
                     }
                 });
-            });
+            }, txFailed(res));
         });
     });
 
@@ -760,7 +780,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
         }
 
         const now = Date.now();
-        db.serialize(() => {
+        txSerialize(db, () => {
             db.run('BEGIN TRANSACTION');
             const stmt = db.prepare(`
                 UPDATE ims_invoices
@@ -779,7 +799,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                 const metrics = await recalculateBatchMetrics(gstin, period);
                 res.json({ success: true, message: 'Updated actions successfully', metrics });
             });
-        });
+        }, txFailed(res));
     });
 
     // ─── 10. PUSH APPROVED 2B ITC TO GSTR-3B TABLE 4 (DECOUPLED SAFE NO-OP) ─────────
@@ -1192,29 +1212,39 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
         const cleanGstin = String(gstin).trim().toUpperCase();
         const now = Date.now();
 
-        db.serialize(() => {
+        // One transaction: the soft delete and the cascade land together, or none of them do
+        const steps = [
             // Soft delete in clients table with timestamp so LAN peers don't resurrect it
-            db.run('UPDATE clients SET is_deleted = 1, last_updated = ? WHERE gstin = ?', [now, cleanGstin]);
-            db.run('DELETE FROM ims_batches WHERE client_gstin = ?', [cleanGstin]);
-            db.run('DELETE FROM ims_invoices WHERE client_gstin = ?', [cleanGstin]);
-            db.run('DELETE FROM ims_review_tokens WHERE client_gstin = ?', [cleanGstin], async function(err) {
-                if (err) return res.status(500).json({ success: false, error: 'Failed deleting client' });
-
-                // Propagate soft-delete to central vault
-                try {
-                    const dataPath = await resolveDataPath();
-                    pushSingleClientToVault(dataPath, {
-                        gstin: cleanGstin,
-                        is_deleted: 1,
-                        last_updated: now
-                    });
-                } catch (vErr) {
-                    console.warn('[IMS Credentials] Error pushing client deletion to central vault:', vErr.message);
-                }
-
-                res.json({ success: true, message: `Client ${cleanGstin} deleted successfully` });
-            });
-        });
+            ['UPDATE clients SET is_deleted = 1, last_updated = ? WHERE gstin = ?', [now, cleanGstin]],
+            ['DELETE FROM ims_batches WHERE client_gstin = ?', [cleanGstin]],
+            ['DELETE FROM ims_invoices WHERE client_gstin = ?', [cleanGstin]],
+            ['DELETE FROM ims_review_tokens WHERE client_gstin = ?', [cleanGstin]],
+        ];
+        const failDelete = (e) => {
+            console.error('[IMS Delete Client]', e && e.message);
+            db.run('ROLLBACK', () => res.status(500).json({ success: false, error: 'Failed deleting client' }));
+        };
+        const afterCommit = async () => {
+            // Propagate soft-delete to central vault
+            try {
+                const dataPath = await resolveDataPath();
+                pushSingleClientToVault(dataPath, {
+                    gstin: cleanGstin,
+                    is_deleted: 1,
+                    last_updated: now
+                });
+            } catch (vErr) {
+                console.warn('[IMS Credentials] Error pushing client deletion to central vault:', vErr.message);
+            }
+            res.json({ success: true, message: `Client ${cleanGstin} deleted successfully` });
+        };
+        const runStep = (i) => {
+            if (i === steps.length) return db.run('COMMIT', (cErr) => (cErr ? failDelete(cErr) : afterCommit()));
+            db.run(steps[i][0], steps[i][1], (e) => (e ? failDelete(e) : runStep(i + 1)));
+        };
+        txSerialize(db, () => {
+            db.run('BEGIN TRANSACTION', (e) => (e ? failDelete(e) : runStep(0)));
+        }, txFailed(res));
     });
 
     // ─── 14. BULK IMPORT CREDENTIALS FROM EXCEL/JSON (MULTI-PC SYNC) ──────────
@@ -1265,7 +1295,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                 }
             }
 
-            db.serialize(() => {
+            txSerialize(db, () => {
                 db.run('BEGIN TRANSACTION');
 
                 // 1. Soft delete clients missing from sheet (if deleteMissing enabled)
@@ -1352,7 +1382,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                         updatedCount
                     });
                 });
-            });
+            }, txFailed(res));
         });
     });
 
@@ -1435,7 +1465,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
         const now = Date.now();
 
         await new Promise((resolve, reject) => {
-            db.serialize(() => {
+            txSerialize(db, () => {
                 db.run('BEGIN TRANSACTION');
                 db.run(`
                     INSERT INTO ims_batches (id, client_gstin, return_period, status, created_at, updated_at)
@@ -1479,7 +1509,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                     if (err) return reject(err);
                     resolve(true);
                 });
-            });
+            }, reject);
         });
 
         await recalculateBatchMetrics(targetGstin, returnPeriod);
@@ -2717,7 +2747,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
 
                 if (invoices && invoices.length > 0) {
                     await new Promise((resolve, reject) => {
-                        db.serialize(() => {
+                        txSerialize(db, () => {
                             db.run('BEGIN TRANSACTION');
                             // If fresh download, safely purge previous invoices right before inserting new ones
                             if (isForceFresh) {
@@ -2765,13 +2795,13 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                                 if (err) return reject(err);
                                 resolve(true);
                             });
-                        });
+                        }, reject);
                     });
 
                     await recalculateBatchMetrics(gstin, returnPeriod);
                 } else {
                     console.log(`[IMS Automation] Downloaded file has 0 invoices for ${gstin}. Marking batch SYNCED with 0 records.`);
-                    await new Promise((resolve) => {
+                    await new Promise((resolve, reject) => {
                         db.run(`
                             INSERT INTO ims_batches (id, client_gstin, return_period, status, generation_status, generation_requested_at, total_invoices, no_action_count, accepted_count, rejected_count, pending_count, created_at, updated_at)
                             VALUES (?, ?, ?, 'SYNCED', 'DOWNLOADED', NULL, 0, 0, 0, 0, 0, ?, ?)
@@ -2785,7 +2815,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                                 rejected_count = 0,
                                 pending_count = 0,
                                 updated_at = ?
-                        `, [batchId, gstin, returnPeriod, now, now, now], () => resolve(true));
+                        `, [batchId, gstin, returnPeriod, now, now, now], (err) => (err ? reject(err) : resolve(true)));
                     });
                 }
 
@@ -2831,7 +2861,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
 
                 if (existingBatch && existingBatch.total_invoices > 0) {
                     console.log(`[IMS Automation] Preserving ${existingBatch.total_invoices} existing invoices for ${gstin}. Resetting false waiting timer.`);
-                    await new Promise((resolve) => {
+                    await new Promise((resolve, reject) => {
                         db.run(`
                             UPDATE ims_batches SET 
                                 status = 'SYNCED',
@@ -2839,7 +2869,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                                 generation_requested_at = NULL,
                                 updated_at = ?
                             WHERE client_gstin = ? AND return_period = ?
-                        `, [now, gstin, returnPeriod], () => resolve(true));
+                        `, [now, gstin, returnPeriod], (err) => (err ? reject(err) : resolve(true)));
                     });
 
                     return res.json({
@@ -2853,7 +2883,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                         message: 'The JSON file cannot be generated as no records are available in IMS to download. Preserved existing data.'
                     });
                 } else {
-                    await new Promise((resolve) => {
+                    await new Promise((resolve, reject) => {
                         db.run(`
                             INSERT INTO ims_batches (id, client_gstin, return_period, status, generation_status, generation_requested_at, total_invoices, no_action_count, accepted_count, rejected_count, pending_count, created_at, updated_at)
                             VALUES (?, ?, ?, 'SYNCED', 'NO_RECORDS', NULL, 0, 0, 0, 0, 0, ?, ?)
@@ -2867,7 +2897,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                                 rejected_count = 0,
                                 pending_count = 0,
                                 updated_at = ?
-                        `, [batchId, gstin, returnPeriod, now, now, now], () => resolve(true));
+                        `, [batchId, gstin, returnPeriod, now, now, now], (err) => (err ? reject(err) : resolve(true)));
                     });
 
                     return res.json({
@@ -2888,7 +2918,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                 const reqTime = generationRequestedTimestamp || Date.now();
                 const reqBatchId = randomUUID();
 
-                await new Promise((resolve) => {
+                await new Promise((resolve, reject) => {
                     db.run(`
                         INSERT INTO ims_batches (id, client_gstin, return_period, status, generation_status, generation_requested_at, created_at, updated_at)
                         VALUES (?, ?, ?, 'REQUESTED_WAITING', 'REQUESTED', ?, ?, ?)
@@ -2897,7 +2927,7 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                             generation_status = 'REQUESTED',
                             generation_requested_at = ?,
                             updated_at = ?
-                    `, [reqBatchId, gstin, returnPeriod, reqTime, reqTime, reqTime, reqTime, reqTime], () => resolve(true));
+                    `, [reqBatchId, gstin, returnPeriod, reqTime, reqTime, reqTime, reqTime, reqTime], (err) => (err ? reject(err) : resolve(true)));
                 });
 
                 return res.json({
@@ -2956,6 +2986,8 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
         const results = [];
         const processedGstins = new Set();
         const scannedFiles = new Set();
+        const failedFiles = [];
+        const skippedFiles = [];
 
         for (const folder of foldersToScan) {
             let fileList = [];
@@ -3004,17 +3036,15 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                         if (targetGstin) {
                             const batchId = randomUUID();
                             const now = Date.now();
-
-                            await new Promise((resolve, reject) => {
-                                db.serialize(() => {
-                                    db.run('BEGIN TRANSACTION');
-                                    db.run(`
+                            // Batch header and all its invoices commit together, or nothing is written for this file.
+                            await writeRowsAllOrNothing(db, {
+                                sql: `
                                         INSERT INTO ims_batches (id, client_gstin, return_period, status, created_at, updated_at)
                                         VALUES (?, ?, ?, 'SYNCED', ?, ?)
                                         ON CONFLICT(client_gstin, return_period) DO UPDATE SET status = 'SYNCED', generation_status = 'DOWNLOADED', updated_at = ?
-                                    `, [batchId, targetGstin, returnPeriod, now, now, now]);
-
-                                    const insertStmt = db.prepare(`
+                                    `,
+                                params: [batchId, targetGstin, returnPeriod, now, now, now]
+                            }, `
                                         INSERT INTO ims_invoices (
                                             id, batch_id, client_gstin, return_period, ctin, supplier_name,
                                             inum, idt, inv_typ, pos, rchrg, txval, igst, cgst, sgst, cess, total_val,
@@ -3031,36 +3061,23 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                                             total_val = excluded.total_val,
                                             source = excluded.source,
                                             source_period = excluded.source_period
-                                    `);
-
-                                    for (const inv of invoices) {
-                                        insertStmt.run([
-                                            randomUUID(), batchId, targetGstin, returnPeriod,
-                                            inv.ctin, inv.supplier_name, inv.inum, inv.idt,
-                                            inv.inv_typ || 'R', inv.pos || '', inv.rchrg || 'N',
-                                            inv.txval, inv.igst, inv.cgst, inv.sgst, inv.cess, inv.total_val,
-                                            inv.source || 'GSTR-1', inv.source_period || returnPeriod,
-                                            inv.action || 'NO_ACTION', null, null, null
-                                        ], (rErr) => {
-                                            if (rErr) console.warn('[IMS Ingestion] Scan-downloads row warning:', rErr.message);
-                                        });
-                                    }
-                                    insertStmt.finalize();
-                                    db.run('COMMIT', (err) => {
-                                        if (err) return reject(err);
-                                        resolve(true);
-                                    });
-                                });
-                            });
+                                    `, invoices.map((inv) => [
+                                randomUUID(), batchId, targetGstin, returnPeriod,
+                                inv.ctin, inv.supplier_name, inv.inum, inv.idt,
+                                inv.inv_typ || 'R', inv.pos || '', inv.rchrg || 'N',
+                                inv.txval, inv.igst, inv.cgst, inv.sgst, inv.cess, inv.total_val,
+                                inv.source || 'GSTR-1', inv.source_period || returnPeriod,
+                                inv.action || 'NO_ACTION', null, null, null
+                            ]));
 
                             await recalculateBatchMetrics(targetGstin, returnPeriod);
 
                             // Also ensure client exists in clients table if not already
-                            await new Promise((resolve) => {
+                            await new Promise((resolve, reject) => {
                                 db.run(`
                                     INSERT OR IGNORE INTO clients (id, gstin, trade_name)
                                     VALUES (?, ?, ?)
-                                `, [randomUUID(), targetGstin, clientGstinsMap.get(targetGstin) || targetGstin], () => resolve(true));
+                                `, [randomUUID(), targetGstin, clientGstinsMap.get(targetGstin) || targetGstin], (err) => (err ? reject(err) : resolve(true)));
                             });
 
                             results.push({
@@ -3073,19 +3090,33 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
                         }
                     }
                 } catch (err) {
-                    console.warn(`[IMS Scan] Notice parsing file ${fname}:`, err.message);
+                    // Database failures must reach the caller; an unreadable file is only skipped and listed.
+                    if (String(err && err.code || '').startsWith('SQLITE_')) {
+                        failedFiles.push({ fileName: fname, error: err.message });
+                        console.error(`[IMS Scan] Could not save file ${fname}:`, err.message);
+                    } else {
+                        skippedFiles.push({ fileName: fname, error: err.message });
+                        console.warn(`[IMS Scan] Skipped unreadable file ${fname}:`, err.message);
+                    }
                 }
             }
         }
 
         const totalInvoices = results.reduce((acc, r) => acc + r.invoiceCount, 0);
-        res.json({
-            success: true,
+        const payload = {
+            success: failedFiles.length === 0,
             message: `Scanned and ingested ${results.length} files across ${processedGstins.size} clients (${totalInvoices} total invoices)!`,
             results,
             totalInvoices,
-            clientsCount: processedGstins.size
-        });
+            clientsCount: processedGstins.size,
+            skippedFiles,
+            failedFiles
+        };
+        if (failedFiles.length > 0) {
+            payload.error = `${failedFiles.length} file(s) could not be saved to the database. Other files were processed.`;
+            return res.status(500).json(payload);
+        }
+        res.json(payload);
     });
 
     // ─── EMAIL SETTINGS: GET CONFIGURATION ──────────────────────────────────────
@@ -3113,13 +3144,14 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
     app.post('/api/ims/email-settings/save', (req, res) => {
         const { sender_name, sender_email, app_password, subject_template, firm_name, ca_phone, public_base_url } = req.body;
         const now = Date.now();
+        const newPass = (app_password || '').trim();
         db.run(`
             INSERT INTO ims_email_settings (id, sender_name, sender_email, app_password, subject_template, firm_name, ca_phone, public_base_url, updated_at)
             VALUES ('primary', ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 sender_name = excluded.sender_name,
                 sender_email = excluded.sender_email,
-                app_password = excluded.app_password,
+                app_password = CASE WHEN ? != '' THEN excluded.app_password ELSE ims_email_settings.app_password END,
                 subject_template = excluded.subject_template,
                 firm_name = excluded.firm_name,
                 ca_phone = excluded.ca_phone,
@@ -3128,12 +3160,14 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
         `, [
             sender_name || '',
             (sender_email || '').trim(),
-            (app_password || '').trim(),
+            newPass ? encryptSecret(newPass) : '',
             subject_template || 'Action Required: GST IMS Inward Invoices Review for {period} - {client_name}',
             firm_name || '',
             ca_phone || '',
             (public_base_url || '').trim(),
-            now
+            now,
+            // A blank password field keeps the saved one; the password is never stored in plain text
+            newPass ? 'changed' : ''
         ], (err) => {
             if (err) return res.status(500).json({ success: false, error: err.message });
             res.json({ success: true, message: 'Gmail SMTP settings saved successfully!' });
@@ -3383,15 +3417,19 @@ export default function setupImsRoutes(app, db, defaultUserDataPath = '.', authe
             let token = client.active_token;
             if (!token || (client.token_expires_at && client.token_expires_at < now)) {
                 token = randomUUID().replace(/-/g, '') + randomUUID().substring(0, 8);
-                await new Promise((resolve) => {
-                    db.serialize(() => {
-                        db.run(`UPDATE ims_review_tokens SET is_active = 0 WHERE client_gstin = ? AND return_period = ?`, [clientGstin, period]);
-                        db.run(`
-                            INSERT INTO ims_review_tokens (token, client_gstin, return_period, created_at, expires_at, is_active)
-                            VALUES (?, ?, ?, ?, ?, 1)
-                        `, [token, clientGstin, period, now, expiresAt], () => resolve(true));
+                try {
+                    await new Promise((resolve, reject) => {
+                        db.serialize(() => {
+                            db.run(`UPDATE ims_review_tokens SET is_active = 0 WHERE client_gstin = ? AND return_period = ?`, [clientGstin, period], (err) => (err ? reject(err) : null));
+                            db.run(`
+                                INSERT INTO ims_review_tokens (token, client_gstin, return_period, created_at, expires_at, is_active)
+                                VALUES (?, ?, ?, ?, ?, 1)
+                            `, [token, clientGstin, period, now, expiresAt], (err) => (err ? reject(err) : resolve(true)));
+                        });
                     });
-                });
+                } catch (tokErr) {
+                    return res.status(500).json({ success: false, error: `Could not create the review link: ${tokErr.message}` });
+                }
             }
 
             const reviewUrl = `${baseUrl}/#/ims-review/${token}`;

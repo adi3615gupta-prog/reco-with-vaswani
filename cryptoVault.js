@@ -2,6 +2,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { DATA_ROOT } from './dataRoot.js';
 
 /**
  * Enterprise Credential Vault Encryption Engine
@@ -13,11 +14,11 @@ import path from 'path';
 let cachedMasterKey = null;
 
 /**
- * Resolves the path to the local machine vault key file.
- * Stored strictly on local machine (e.g. process.env.USER_DATA_PATH or app root),
- * NEVER on shared network SMB paths.
+ * Per-PC key file (USER_DATA_PATH, or the working folder). It is never kept in the shared data
+ * folder: anyone who can read that folder could decrypt the stored secrets. A PC that shares
+ * the data folder gets the same key through the VAULT_MASTER_KEY env var instead.
  */
-export function getLocalKeyFilePath() {
+export function getLegacyKeyFilePath() {
   const baseDir = process.env.USER_DATA_PATH
     ? path.resolve(process.env.USER_DATA_PATH)
     : process.cwd();
@@ -63,8 +64,8 @@ export function getMasterKey() {
     return cachedMasterKey;
   }
 
-  // 3. Persistent local key file on local disk
-  const keyPath = getLocalKeyFilePath();
+  // 3. Persistent per-PC key file
+  const keyPath = getLegacyKeyFilePath();
   try {
     if (fs.existsSync(keyPath)) {
       const data = fs.readFileSync(keyPath);
@@ -90,6 +91,9 @@ export function getMasterKey() {
     fs.writeFileSync(keyPath, freshKey, { mode: 0o600 });
   } catch (err) {
     console.warn('[CryptoVault] Could not persist .vault_key to disk, using in-memory key:', err.message);
+  }
+  if (DATA_ROOT) {
+    console.warn('[CryptoVault] No vault key on this PC; created a new one. Secrets stored with another key will not decrypt. Set VAULT_MASTER_KEY to the shared key.');
   }
 
   cachedMasterKey = freshKey;

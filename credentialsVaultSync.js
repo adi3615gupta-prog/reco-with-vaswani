@@ -25,26 +25,12 @@ export function getCentralVaultPath(dataPath) {
  * Helper to safely query active data path from app_config or fallback.
  */
 export function getActiveDataPathFromDb(db, defaultUserDataPath = '.') {
+  // Single data root: the GST returns folder is always <root>/gst_returns_data (no per-module override).
   const defaultPath = path.resolve(defaultUserDataPath, 'gst_returns_data');
-  return new Promise((resolve) => {
-    if (!db || typeof db.get !== 'function') return resolve(defaultPath);
-
-    db.get("SELECT value FROM app_config WHERE key = 'returns_data_path'", [], (err, row) => {
-      if (!err && row && row.value) {
-        const raw = String(row.value).trim().replace(/^["']|["']$/g, '');
-        const candidate = path.resolve(raw);
-        try {
-          if (fs.existsSync(candidate)) {
-            return resolve(candidate);
-          }
-        } catch {}
-      }
-      if (!fs.existsSync(defaultPath)) {
-        try { fs.mkdirSync(defaultPath, { recursive: true }); } catch {}
-      }
-      resolve(defaultPath);
-    });
-  });
+  if (!fs.existsSync(defaultPath)) {
+    try { fs.mkdirSync(defaultPath, { recursive: true }); } catch {}
+  }
+  return Promise.resolve(defaultPath);
 }
 
 /**
@@ -145,7 +131,10 @@ export async function syncCredentialsWithCentral(db, dataPath) {
       // Migrate local plaintext passwords transparently
       if (r.portal_password && !isEncryptedSecret(r.portal_password)) {
         const encrypted = encryptSecret(r.portal_password);
-        db.run('UPDATE clients SET portal_password = ? WHERE id = ?', [encrypted, r.id], () => {});
+        await new Promise((resolve) => db.run('UPDATE clients SET portal_password = ? WHERE id = ?', [encrypted, r.id], (err) => {
+          if (err) console.error(`[CredentialsSync] Could not save encrypted password for client ${r.id}: ${err.message}`);
+          resolve();
+        }));
         r.portal_password = encrypted;
       }
       localMap.set(cleanGstin, r);

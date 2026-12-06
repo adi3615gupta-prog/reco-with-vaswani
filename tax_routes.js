@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
 import multer from 'multer';
+import { withTxLock, addColumnDone } from './dbTxQueue.js';
 
 // Bundle TypeScript tax engine to ESM if missing or source modified
 const srcTaxEngine = path.resolve('src/lib/incomeTaxEngine.ts');
@@ -57,9 +58,9 @@ export default function setupTaxRoutes(app, db, authenticateToken = null) {
         )`);
 
         // Migrate existing tables if columns are missing
-        db.run(`ALTER TABLE Taxpayer_Profiles ADD COLUMN entity_type TEXT DEFAULT 'INDIVIDUAL'`, () => {});
-        db.run(`ALTER TABLE Taxpayer_Profiles ADD COLUMN company_turnover_under_400cr INTEGER DEFAULT 0`, () => {});
-        db.run(`ALTER TABLE Taxpayer_Profiles ADD COLUMN corporate_tax_section TEXT DEFAULT 'NORMAL'`, () => {});
+        db.run(`ALTER TABLE Taxpayer_Profiles ADD COLUMN entity_type TEXT DEFAULT 'INDIVIDUAL'`, addColumnDone);
+        db.run(`ALTER TABLE Taxpayer_Profiles ADD COLUMN company_turnover_under_400cr INTEGER DEFAULT 0`, addColumnDone);
+        db.run(`ALTER TABLE Taxpayer_Profiles ADD COLUMN corporate_tax_section TEXT DEFAULT 'NORMAL'`, addColumnDone);
 
         // Income Records
         db.run(`CREATE TABLE IF NOT EXISTS Income_Records (
@@ -119,17 +120,7 @@ export default function setupTaxRoutes(app, db, authenticateToken = null) {
             status TEXT DEFAULT 'Pending',
             FOREIGN KEY (profile_id) REFERENCES Taxpayer_Profiles(profile_id) ON DELETE CASCADE
         )`);
-
-        // Staging Form 26AS
-        db.run(`CREATE TABLE IF NOT EXISTS Staging_Form26AS (
-            id TEXT PRIMARY KEY,
-            profile_id TEXT,
-            tan_of_deductor TEXT,
-            section_code TEXT,
-            total_amount_credited REAL,
-            total_tax_deducted REAL,
-            FOREIGN KEY (profile_id) REFERENCES Taxpayer_Profiles(profile_id) ON DELETE CASCADE
-        )`);
+        // Staging_Form26AS was removed: no code ever wrote or read it (0 rows in the live DB)
     });
 
     // ── Helper functions for SQLite queries ────────────────────────────────
@@ -222,6 +213,7 @@ export default function setupTaxRoutes(app, db, authenticateToken = null) {
             );
 
             // Using transaction to replace all incomes
+            await withTxLock(db, async () => {
             await runAsync('BEGIN TRANSACTION');
             try {
                 await runAsync(`DELETE FROM Income_Records WHERE profile_id = ?`, [profile_id]);
@@ -244,6 +236,7 @@ export default function setupTaxRoutes(app, db, authenticateToken = null) {
                 await runAsync('ROLLBACK');
                 throw err;
             }
+            });
         } catch (err) {
             console.error(err);
             res.status(500).json({ success: false, error: err.message });
@@ -266,6 +259,7 @@ export default function setupTaxRoutes(app, db, authenticateToken = null) {
                 [profile_id]
             );
 
+            await withTxLock(db, async () => {
             await runAsync('BEGIN TRANSACTION');
             try {
                 await runAsync(`DELETE FROM Deduction_Records WHERE profile_id = ?`, [profile_id]);
@@ -286,6 +280,7 @@ export default function setupTaxRoutes(app, db, authenticateToken = null) {
                 await runAsync('ROLLBACK');
                 throw err;
             }
+            });
         } catch (err) {
             console.error(err);
             res.status(500).json({ success: false, error: err.message });

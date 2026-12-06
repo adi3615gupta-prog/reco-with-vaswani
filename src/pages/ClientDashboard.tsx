@@ -106,10 +106,13 @@ export default function ClientDashboard({ onBack }: ClientDashboardProps) {
         method: 'POST'
       });
       if (res.ok) {
-        toast.success("Google Drive Backup Successful", { 
-          id: loadingId, 
-          description: "Encrypted SQLite backup file saved securely in your Drive folder." 
+        toast.success("Google Drive Backup Successful", {
+          id: loadingId,
+          description: "Encrypted SQLite backup file saved securely in your Drive folder."
         });
+      } else {
+        const body = await res.json().catch(() => ({}));
+        toast.error(body?.error || "Backup failed. Nothing was uploaded.", { id: loadingId });
       }
     } catch (e) { 
       toast.error("Backup failed. Verify network endpoints.", { id: loadingId }); 

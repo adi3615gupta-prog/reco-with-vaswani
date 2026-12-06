@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { runInTx, addColumnDone } from './dbTxQueue.js';
 
 export default function setupTdsRoutes(app, db, authenticateToken = null) {
     const authMiddleware = typeof authenticateToken === 'function' ? authenticateToken : ((req, res, next) => next());
@@ -33,9 +34,7 @@ export default function setupTdsRoutes(app, db, authenticateToken = null) {
         )`);
 
         // Safely add parent_group_path column if it doesn't exist on an existing DB
-        db.run(`ALTER TABLE Tally_Ledgers ADD COLUMN parent_group_path TEXT`, (err) => {
-            // Ignore error if column already exists
-        });
+        db.run(`ALTER TABLE Tally_Ledgers ADD COLUMN parent_group_path TEXT`, addColumnDone);
 
         // 3. Party Masters table
         db.run(`CREATE TABLE IF NOT EXISTS Party_Masters (
@@ -46,16 +45,7 @@ export default function setupTdsRoutes(app, db, authenticateToken = null) {
             user_edited INTEGER DEFAULT 0
         )`);
 
-        // 4. Tally Transactions table
-        db.run(`CREATE TABLE IF NOT EXISTS Tally_Transactions (
-            id TEXT PRIMARY KEY,
-            party_id TEXT REFERENCES Party_Masters(id),
-            ledger_name TEXT,
-            voucher_date TEXT,
-            voucher_number TEXT,
-            amount REAL,
-            actual_tds_deducted REAL
-        )`);
+        // 4. Tally_Transactions was removed: nothing ever wrote to it (0 rows in the live DB)
 
         // 5. Reconciliation Results table
         db.run(`CREATE TABLE IF NOT EXISTS Recon_Results (
@@ -83,9 +73,9 @@ export default function setupTdsRoutes(app, db, authenticateToken = null) {
             created_at TEXT NOT NULL
         )`);
         // Additive migrations (ignored when the column already exists)
-        db.run(`ALTER TABLE Tally_Group_Mappings ADD COLUMN full_path TEXT`, () => {});
-        db.run(`ALTER TABLE Tally_Group_Mappings ADD COLUMN source TEXT DEFAULT 'manual'`, () => {});
-        db.run(`ALTER TABLE Tally_Ledgers ADD COLUMN side TEXT DEFAULT 'EXPENSE'`, () => {});
+        db.run(`ALTER TABLE Tally_Group_Mappings ADD COLUMN full_path TEXT`, addColumnDone);
+        db.run(`ALTER TABLE Tally_Group_Mappings ADD COLUMN source TEXT DEFAULT 'manual'`, addColumnDone);
+        db.run(`ALTER TABLE Tally_Ledgers ADD COLUMN side TEXT DEFAULT 'EXPENSE'`, addColumnDone);
 
         // 7. Local PC Snapshots table
         db.run(`CREATE TABLE IF NOT EXISTS Local_Snapshots (
@@ -1920,16 +1910,25 @@ export default function setupTdsRoutes(app, db, authenticateToken = null) {
         if (req.body?.confirm !== 'RESET_ALL_TDS_DATA') {
             return res.status(400).json({ success: false, error: 'Confirmation payload missing. Please provide confirm: "RESET_ALL_TDS_DATA"' });
         }
-        db.serialize(() => {
-            db.run('DELETE FROM Recon_Results', (err) => { if (err) console.error("Reset Recon_Results error:", err); });
-            db.run('DELETE FROM Tally_Transactions', (err) => { if (err) console.error("Reset Tally_Transactions error:", err); });
-            db.run('DELETE FROM Tally_Ledgers', (err) => { if (err) console.error("Reset Tally_Ledgers error:", err); });
-            db.run('DELETE FROM Tally_Group_Mappings', (err) => { if (err) console.error("Reset Tally_Group_Mappings error:", err); });
-            db.run('DELETE FROM Party_Masters', [], (err) => {
-                if (err) return res.status(500).json({ error: err.message });
-                res.json({ success: true, message: 'All TDS module transaction tables reset successfully' });
-            });
-        });
+        // One transaction: every table is cleared, or none is. Any failure is reported as a failure.
+        const tables = ['Recon_Results', 'Tally_Ledgers', 'Tally_Group_Mappings', 'Party_Masters'];
+        runInTx(db, async () => {
+            const run = (sql) => new Promise((resolve, reject) => db.run(sql, (err) => (err ? reject(err) : resolve())));
+            await run('BEGIN IMMEDIATE');
+            try {
+                for (const t of tables) await run(`DELETE FROM ${t}`);
+                await run('COMMIT');
+            } catch (err) {
+                await run('ROLLBACK').catch(() => {});
+                throw err;
+            }
+        }).then(
+            () => res.json({ success: true, message: 'All TDS module transaction tables reset successfully' }),
+            (err) => {
+                console.error('[TDS Reset] failed, nothing was cleared:', err && err.message);
+                res.status(500).json({ success: false, error: `Reset failed, nothing was cleared: ${err && err.message}` });
+            }
+        );
     });
 
     // =========================================================================

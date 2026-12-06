@@ -40,7 +40,26 @@
   - **GST Portal:** 1-login 12-month automated download loop (April to March) with CAPTCHA assistance and non-blocking resilience.
   - **TRACES / Income Tax:** Form 26AS, AIS/TIS parsing, IT computation engines.
 - **Desktop Packaging:** Electron (`main.cjs`), electron-builder.
-- **Data Persistence:** Local SQLite database tables (`clients`, `gstr2b_batches`, `gstr2b_invoices`, `gstr1_batches`, `ims_batches`, `monthly_audits`, `gst_notices`, `tally_ledgers`, `tally_vouchers`). Zero cloud telemetry.
+- **Data Persistence:** One local SQLite file, `network_data.db`, with 61 tables. The full list by suite is in section 2A. Zero cloud telemetry.
+
+### 2A. Database Tables (`network_data.db`)
+
+Keep this list in step with the code. Whenever a `CREATE TABLE` is added, renamed or removed, update this section in the same change. Last verified 2026-12-06 against the live file.
+
+| Suite | Created in | Tables |
+|---|---|---|
+| Core | `server.js` | `gstin_memory`, `sessions`, `consolidations`, `clients`, `tasks`, `app_config`, `network_users` |
+| Income tax | `tax_routes.js` | `Taxpayer_Profiles`, `Income_Records`, `Deduction_Records`, `Tax_Bracket_Rules`, `Tax_Assessments`, `Staging_AIS_Data` |
+| TDS | `tds_routes.js` | `TDS_Rules`, `Tally_Ledgers`, `Party_Masters`, `Recon_Results`, `Tally_Group_Mappings`, `Local_Snapshots` |
+| GSTR-1 | `gstr1/db.js` (via `gstr1_routes.js`) | `gstr1_batches`, `gstr1_invoices`, `gstr1_summaries` |
+| GSTR-2B / 3B | `gstr2b/db.js` (via `gstr2b_routes.js`), `gstr2b/storage.js`, `returns_storage_routes.js` | `gstr2b_batches`, `gstr2b_invoices`, `gstr2b_raw_payloads`, `portal_download_log`, `gstr3b_portal_summary`, `gstr3b_itc_allocations`, `tally_2b_posted_entries`, `tally_2b_rejections`, `gstr3b_month_locks`, `gstr3b_monthly_returns`, `gstr3b_working_revisions`, `returns_tracking_records` |
+| IMS | `ims_routes.js` | `ims_batches`, `ims_invoices`, `ims_review_tokens`, `ims_email_settings` |
+| Notices and cases | `notices/db.js` (via `notices_routes.js`) | `gst_notices`, `gst_notice_attachments`, `gst_notice_invoices`, `gst_notice_replies`, `gst_cases`, `gst_case_payments`, `gst_case_events` |
+| Monthly audit | `monthly_audit_routes.js` | `monthly_audits`, `audit_checklists`, `audit_observations`, `audit_pending_points`, `audit_verification_data`, `audit_voucher_samples`, `monthly_audit_clients`, `monthly_audit_cash_scans` |
+| Audit, CMA and reco | `audit_storage_routes.js` | `audit_clause44_records`, `audit_depreciation_assets`, `audit_sa530_samples`, `audit_debtors_snapshots`, `cma_appraisals`, `financial_statements_workspaces`, `gst_reconciliation_runs` |
+| Reco audit trail | `audit_trail_routes.js` | `reconciliation_audit_log` |
+
+Each table is created in one place only: `gstr1_summaries` in `gstr1/db.js`, `gstr3b_itc_allocations` in `gstr2b/db.js`, `ims_email_settings` in `ims_routes.js`. `gstr2b_invoices_new` is a temporary migration table, not a 62nd table. Removed on 2026-12-06 (0 rows and no code use in the live DB): `Staging_Form26AS`, `Tally_Transactions`.
 
 ---
 

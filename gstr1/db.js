@@ -1,3 +1,4 @@
+import { txSerialize, addColumnDone } from '../dbTxQueue.js';
 import { randomUUID } from 'crypto';
 
 // ─── 1. DATABASE SCHEMA INITIALIZATION ──────────────────────────────────────
@@ -30,7 +31,7 @@ export function initGstr1Database(db) {
             UNIQUE(client_gstin, return_period)
         )`);
 
-        db.run(`ALTER TABLE gstr1_batches ADD COLUMN requested_at INTEGER`, () => {});
+        db.run(`ALTER TABLE gstr1_batches ADD COLUMN requested_at INTEGER`, addColumnDone);
 
         // Clean up stale requested batches older than 2 hours (GST Portal TTL is 20-min wait)
         db.run(
@@ -82,6 +83,13 @@ export function initGstr1Database(db) {
         db.run(`CREATE INDEX IF NOT EXISTS idx_gstr1_invoices_batch ON gstr1_invoices(batch_id)`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_gstr1_invoices_client ON gstr1_invoices(client_gstin, return_period)`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_gstr1_summaries_client ON gstr1_summaries(client_gstin, return_period)`);
+        // Queries filter on UPPER(client_gstin) or UPPER(TRIM(client_gstin)); each needs its own index
+        db.run(`CREATE INDEX IF NOT EXISTS idx_gstr1_invoices_gstin_expr ON gstr1_invoices(UPPER(client_gstin), return_period)`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_gstr1_invoices_gstin_trim_expr ON gstr1_invoices(UPPER(TRIM(client_gstin)), return_period)`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_gstr1_batches_gstin_expr ON gstr1_batches(UPPER(client_gstin), return_period)`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_gstr1_batches_gstin_trim_expr ON gstr1_batches(UPPER(TRIM(client_gstin)), return_period)`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_gstr1_summaries_gstin_expr ON gstr1_summaries(UPPER(client_gstin))`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_gstr1_summaries_gstin_trim_expr ON gstr1_summaries(UPPER(TRIM(client_gstin)))`);
     });
 }
 
@@ -90,7 +98,7 @@ export function bulkSaveGstr1Invoices(db, clientGstin, returnPeriod, invoices, e
     return new Promise((resolve, reject) => {
         if (!invoices || invoices.length === 0) return resolve({ count: 0 });
 
-        db.serialize(() => {
+        txSerialize(db, () => {
             db.run('BEGIN TRANSACTION');
 
             const stmt = db.prepare(`
@@ -172,7 +180,7 @@ export function bulkSaveGstr1Invoices(db, clientGstin, returnPeriod, invoices, e
                     });
                 });
             });
-        });
+        }, reject);
     });
 }
 

@@ -2,6 +2,7 @@ import path from 'path';
 import fs from 'fs';
 import XLSX from 'xlsx';
 import { openHighQueryCount } from './src/lib/monthlyAuditCrux.ts';
+import { withTxLock, addColumnDone } from './dbTxQueue.js';
 
 /**
  * Initialize SQLite database tables and indexes for the Monthly Audit Suite
@@ -185,11 +186,11 @@ export function initMonthlyAuditDatabase(db) {
         `);
 
         // Migration safety for newly added columns if table already exists
-        db.run(`ALTER TABLE monthly_audits ADD COLUMN vouching_registers TEXT;`, () => {});
-        db.run(`ALTER TABLE monthly_audits ADD COLUMN client_id TEXT;`, () => {});
-        db.run(`ALTER TABLE monthly_audits ADD COLUMN cloud_sync_pending INTEGER DEFAULT 0;`, () => {});
-        db.run(`ALTER TABLE audit_verification_data ADD COLUMN journal_reco_data TEXT;`, () => {});
-        db.run(`ALTER TABLE audit_verification_data ADD COLUMN roc_loan_data TEXT;`, () => {});
+        db.run(`ALTER TABLE monthly_audits ADD COLUMN vouching_registers TEXT;`, addColumnDone);
+        db.run(`ALTER TABLE monthly_audits ADD COLUMN client_id TEXT;`, addColumnDone);
+        db.run(`ALTER TABLE monthly_audits ADD COLUMN cloud_sync_pending INTEGER DEFAULT 0;`, addColumnDone);
+        db.run(`ALTER TABLE audit_verification_data ADD COLUMN journal_reco_data TEXT;`, addColumnDone);
+        db.run(`ALTER TABLE audit_verification_data ADD COLUMN roc_loan_data TEXT;`, addColumnDone);
 
         // Performance Indexes
         db.run(`CREATE INDEX IF NOT EXISTS idx_monthly_audit_clients_name ON monthly_audit_clients (client_name);`);
@@ -528,7 +529,12 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
         db.get(`SELECT snapshot, updated_at FROM monthly_audit_cash_scans WHERE client_gstin = ? AND fy = ?`, [clientGstin, fy], (err, row) => {
             if (err) return res.status(500).json({ success: false, error: err.message });
             let snapshot = null;
-            try { snapshot = row ? JSON.parse(row.snapshot) : null; } catch { snapshot = null; }
+            try {
+                snapshot = row ? JSON.parse(row.snapshot) : null;
+            } catch (parseErr) {
+                // A damaged snapshot must not look like "no snapshot", or the next save would replace it
+                return res.status(500).json({ success: false, error: 'Stored cash scan snapshot is damaged' });
+            }
             res.json({ success: true, snapshot, updatedAt: row?.updated_at ?? null });
         });
     });
@@ -671,7 +677,8 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
         });
     };
     // Runs work inside one transaction: everything commits together, or nothing does
-    const txn = async (work) => {
+    // Takes the connection's transaction turn first, so no other request's writes land inside this one
+    const txn = (work) => withTxLock(db, async () => {
         await dbRun('BEGIN IMMEDIATE');
         try {
             const out = await work();
@@ -681,7 +688,7 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
             await dbRun('ROLLBACK').catch(() => {});
             throw err;
         }
-    };
+    });
 
     // Sign-off states can be entered or left only by a senior
     const SENIOR_ONLY_STATUSES = ['APPROVED', 'RELEASED', 'REVISION_REQUESTED'];
@@ -956,9 +963,9 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
         const b = req.body || {};
         if (b.format !== 'finpulse-monthly-audit') return res.status(400).json({ success: false, error: 'Not a FinPulse Monthly Audit data file (wrong format).' });
         if (typeof b.version !== 'number' || b.version > 1) return res.status(400).json({ success: false, error: `Unsupported data file version ${String(b.version)}. Update the app to open it.` });
-        const counts = {};
         try {
-            await dbRun('BEGIN IMMEDIATE');
+            const counts = await txn(async () => {
+            const counts = {};
             for (const table of BUNDLE_TABLES) {
                 const rows = Array.isArray(b.tables?.[table]) ? b.tables[table] : null;
                 if (!rows) continue;
@@ -981,10 +988,10 @@ export default function setupMonthlyAuditRoutes(app, db, defaultUserDataPath = '
                 }
                 counts[table] = n;
             }
-            await dbRun('COMMIT');
+            return counts;
+            });
             res.json({ success: true, counts });
         } catch (err) {
-            await dbRun('ROLLBACK').catch(() => {});
             res.status(500).json({ success: false, error: err.message });
         }
     });

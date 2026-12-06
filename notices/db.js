@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { runInTx, addColumnDone } from '../dbTxQueue.js';
 export { checkNoticeLimitation } from './limitation.js';
 
 // ─── 1. DATABASE SCHEMA INITIALIZATION ──────────────────────────────────────
@@ -158,7 +159,7 @@ export function initGstNoticesDatabase(db) {
 
         // Guarded schema extensions on existing gst_notices (reusing existing din TEXT column)
         for (const colDef of ['case_id TEXT', 'demand_id TEXT', 'param_codes_json TEXT', 'issue_breakdown_json TEXT', 'portal_inputs_json TEXT']) {
-            db.run(`ALTER TABLE gst_notices ADD COLUMN ${colDef}`, () => {});
+            db.run(`ALTER TABLE gst_notices ADD COLUMN ${colDef}`, addColumnDone);
         }
 
         // Helpful Indexes
@@ -169,6 +170,7 @@ export function initGstNoticesDatabase(db) {
         db.run(`CREATE INDEX IF NOT EXISTS idx_cases_gstin ON gst_cases(client_gstin)`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_payments_case ON gst_case_payments(case_id)`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_events_case ON gst_case_events(case_id)`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_gst_notice_replies_nid ON gst_notice_replies(notice_id)`);
     });
 }
 
@@ -512,15 +514,23 @@ export function getNoticesSummary(db, gstin) {
 
 // ─── 9. DELETE NOTICE RECORD ────────────────────────────────────────────────
 export function deleteNotice(db, id) {
-    return new Promise((resolve, reject) => {
-        db.serialize(() => {
-            db.run(`DELETE FROM gst_notice_attachments WHERE notice_id = ?`, [id]);
-            db.run(`DELETE FROM gst_notice_replies WHERE notice_id = ?`, [id]);
-            db.run(`DELETE FROM gst_notices WHERE id = ?`, [id], function (err) {
-                if (err) return reject(err);
-                resolve({ deleted: this.changes > 0 });
-            });
-        });
+    // One transaction: the notice, its attachments and its replies go together or not at all
+    return runInTx(db, async () => {
+        const run = (sql, params) => new Promise((resolve, reject) => db.run(sql, params, function (err) {
+            if (err) return reject(err);
+            resolve(this);
+        }));
+        await run('BEGIN IMMEDIATE');
+        try {
+            await run(`DELETE FROM gst_notice_attachments WHERE notice_id = ?`, [id]);
+            await run(`DELETE FROM gst_notice_replies WHERE notice_id = ?`, [id]);
+            const del = await run(`DELETE FROM gst_notices WHERE id = ?`, [id]);
+            await run('COMMIT');
+            return { deleted: del.changes > 0 };
+        } catch (err) {
+            await run('ROLLBACK').catch(() => {});
+            throw err;
+        }
     });
 }
 
