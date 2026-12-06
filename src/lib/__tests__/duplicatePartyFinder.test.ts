@@ -171,6 +171,7 @@ describe('duplicatePartyFinder', () => {
     const rawPr: ReconciliationResult = {
       status: 'Not in 2B',
       prRecord: {
+        source: 'PR',
         gstin: '',
         supplierName: 'ZOMATO',
         invoiceNo: 'Z-101',
@@ -187,6 +188,7 @@ describe('duplicatePartyFinder', () => {
     const raw2B: ReconciliationResult = {
       status: 'Not in Books',
       twoBRecord: {
+        source: '2B',
         gstin: '07AAACZ1234C1Z9',
         supplierName: 'ETERNAL LIMITED',
         invoiceNo: 'Z-101',

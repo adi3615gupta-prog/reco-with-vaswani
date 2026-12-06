@@ -118,7 +118,7 @@ describe('Client Addition Template & System Settings Integration', () => {
     const content = fs.readFileSync(suitePath, 'utf8');
 
     expect(content).toContain("window.addEventListener('client-selected', handleClientSelected)");
-    expect(content).toContain("window.addEventListener('app-navigate', handleAppNav)");
+    // app-navigate is handled by AppShell (it switches the route), not by the suite.
     expect(content).toContain("monthly_audit_selected_client");
     expect(content).toContain("Switch Client");
   });

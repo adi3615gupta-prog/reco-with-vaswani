@@ -30,7 +30,7 @@ describe('Workbench portal panel (APL-01 default form)', () => {
                 sessionId="s1"
             />
         );
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         expect(screen.getByText('Portal form (what gets filed)')).toBeTruthy();
         expect(screen.getAllByText(/cannot be checked/).length).toBeGreaterThan(0);
@@ -49,7 +49,7 @@ describe('Workbench portal panel (APL-01 default form)', () => {
                 sessionId="s1"
             />
         );
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         fireEvent.change(screen.getByPlaceholderText('Communicated (dd/mm/yyyy)'), { target: { value: '17/02/2023' } });
         fireEvent.change(screen.getByPlaceholderText('Filing date (dd/mm/yyyy)'), { target: { value: '27/01/2024' } });
@@ -66,7 +66,7 @@ const formSelect = () => screen.getAllByRole('combobox').find(s =>
 describe('Workbench portal panel: new APL-01 and DRC inputs reach the form', () => {
     it('APL-01 amount table, representative, brief issue and pre-deposit appear in the portal form', () => {
         render(<NoticeReplyWorkbenchModal isOpen onClose={vi.fn()} notice={notice} analysis={null} recoResult={reco} initialDraftText="Draft" sessionId="s1" />);
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         const row = screen.getByText('Central tax').closest('tr') as HTMLElement;
         const inputs = row.querySelectorAll('input');
@@ -85,7 +85,7 @@ describe('Workbench portal panel: new APL-01 and DRC inputs reach the form', () 
 
     it('DRC-01B selection shows the DRC-01B Part B form with intimation and case reference', () => {
         render(<NoticeReplyWorkbenchModal isOpen onClose={vi.fn()} notice={notice} analysis={null} recoResult={reco} initialDraftText="Draft" sessionId="s1" />);
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         fireEvent.change(formSelect(), { target: { value: 'DRC-01B Part B' } });
         fireEvent.change(screen.getByPlaceholderText('Intimation ID (e.g. ZD2702...)'), { target: { value: 'ZD2702250428701' } });
@@ -104,7 +104,7 @@ describe('Workbench portal inputs: load saved values and save them', () => {
             portal_inputs_json: JSON.stringify({ apl01Rep: 'CA. Vipul Patel', apl01WishToBeHeard: false }),
         };
         render(<NoticeReplyWorkbenchModal isOpen onClose={vi.fn()} notice={saved} analysis={null} recoResult={reco} initialDraftText="Draft" sessionId="s1" />);
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         const repInput = screen.getByPlaceholderText('Authorised representative') as HTMLInputElement;
         expect(repInput.value).toBe('CA. Vipul Patel');
@@ -124,7 +124,7 @@ describe('Workbench portal inputs: load saved values and save them', () => {
 describe('Workbench portal panel without a reconciliation result', () => {
     it('renders without crashing and says the reconciliation has not been run', () => {
         render(<NoticeReplyWorkbenchModal isOpen onClose={vi.fn()} notice={notice} analysis={null} recoResult={null} initialDraftText="Draft" sessionId="s1" />);
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         fireEvent.change(formSelect(), { target: { value: 'DRC-06' } });
         expect(screen.getAllByText(/reconciliation not run yet/).length).toBeGreaterThan(0);
@@ -137,7 +137,7 @@ describe('Workbench fixes: default form, S.73 wording, legal name, remembered si
 
     it('opens on APL-01 when the analysis says DRC-07, even if the stored label says DRC-01', () => {
         render(<NoticeReplyWorkbenchModal isOpen onClose={vi.fn()} notice={s73} analysis={analysisDrc07} recoResult={reco} initialDraftText="Draft" sessionId="s1" />);
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         const sel = formSelect();
         expect(sel.value).toBe('APL-01');
@@ -152,7 +152,7 @@ describe('Workbench fixes: default form, S.73 wording, legal name, remembered si
 
     it('APL-01 form carries the legal name from the notice, not the GSTIN', () => {
         render(<NoticeReplyWorkbenchModal isOpen onClose={vi.fn()} notice={s73} analysis={analysisDrc07} recoResult={reco} initialDraftText="Draft" sessionId="s1" />);
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         expect(screen.getAllByText(/Legal name of the appellant: DEEP GAS SYSTEM/).length).toBeGreaterThan(0);
     });
@@ -162,7 +162,7 @@ describe('Workbench fixes: default form, S.73 wording, legal name, remembered si
         vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } });
         store.set('np_portal_signatory', JSON.stringify({ name: 'CA. Vipul Patel', designation: 'Authorised Representative' }));
         render(<NoticeReplyWorkbenchModal isOpen onClose={vi.fn()} notice={s73} analysis={analysisDrc07} recoResult={reco} initialDraftText="Draft" sessionId="s1" />);
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         expect((screen.getByPlaceholderText('Signatory name') as HTMLInputElement).value).toBe('CA. Vipul Patel');
         expect((screen.getByPlaceholderText('Designation (Director / Partner / CA)') as HTMLInputElement).value).toBe('Authorised Representative');
@@ -185,7 +185,7 @@ describe('Workbench: APL-01 pre-fill, inferred note, chip filter', () => {
 
     it('pre-fills the APL-01 amount table with an equal CGST and SGST split', () => {
         render(<NoticeReplyWorkbenchModal isOpen onClose={vi.fn()} notice={drc07} analysis={analysis} recoResult={reco} initialDraftText="Draft" sessionId="s1" />);
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         expect(screen.getAllByText(/Central tax: tax 60,815 \| interest 53,539 \| penalty 10,000/).length).toBeGreaterThan(0);
     });
@@ -197,7 +197,7 @@ describe('Workbench: APL-01 pre-fill, inferred note, chip filter', () => {
 
     it('hides the Section 74 chip for a Section 73 notice, and keeps the hearing chip', () => {
         render(<NoticeReplyWorkbenchModal isOpen onClose={vi.fn()} notice={drc07} analysis={analysis} recoResult={reco} initialDraftText="Draft" sessionId="s1" />);
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         expect(screen.queryByText(/Challenge Sec 74 Fraud Invocation/)).toBeNull();
         expect(screen.getAllByText(/Mandatory Sec 75\(4\) Personal Hearing/).length).toBeGreaterThan(0);
@@ -209,7 +209,7 @@ describe('Workbench: stored notice type decides the default form', () => {
         const stored: any = { ...notice, id: 'N10', notice_type: 'DRC-07', section_cited: 'Section 73', tax_demanded: 121630, interest_demanded: 107078, penalty_demanded: 20000, total_demanded: 248708, client_legal_name: 'DEEP GAS SYSTEM', raw_notice_text: '' };
         const analysisDrc01: any = { noticeClassification: { formCode: 'DRC-01' }, summaryTable: null };
         render(<NoticeReplyWorkbenchModal isOpen onClose={vi.fn()} notice={stored} analysis={analysisDrc01} recoResult={reco} initialDraftText="Draft" sessionId="s1" />);
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         expect(formSelect().value).toBe('APL-01');
     });
@@ -220,7 +220,7 @@ describe('Workbench: ready to file panel replaces the compare step', () => {
         const n: any = { id: 'R1', client_gstin: '27AZNPB4348J1Z4', client_legal_name: 'DEEP GAS SYSTEM', reference_no: 'ZD271022025452Y', notice_type: 'DRC-07', section_cited: 'Section 73', tax_demanded: 121630, interest_demanded: 107078, penalty_demanded: 20000, total_demanded: 248708, raw_notice_text: '' };
         render(<NoticeReplyWorkbenchModal isOpen onClose={vi.fn()} notice={n} analysis={null} recoResult={reco} initialDraftText="Draft" sessionId="s1" />);
         expect(screen.queryByText(/Compare with Manual/)).toBeNull();
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         fireEvent.click(screen.getAllByText(/Ready to File/)[0]);
         expect(screen.getAllByText(/Still to enter/).length).toBeGreaterThan(0);
@@ -233,7 +233,7 @@ describe('Workbench: default form for the real notice types', () => {
     const base: any = { id: 'T', client_gstin: '27AAKPA2540D1ZA', client_legal_name: 'GOYAL TRADING CO', reference_no: 'NOTICE-1795780910120', financial_year: '2020-21', issue_date: '29/08/2023', total_demanded: 0, tax_demanded: 0, interest_demanded: 0, penalty_demanded: 0, raw_notice_text: '' };
     const open = (n: any) => {
         const r = render(<NoticeReplyWorkbenchModal isOpen onClose={vi.fn()} notice={n} analysis={null} recoResult={reco} initialDraftText="Draft" sessionId="s1" />);
-        fireEvent.click(screen.getByText(/Make Courtroom Reply/));
+        fireEvent.click(screen.getByText(/Proceed to Make Reply/));
         fireEvent.click(screen.getByText('Show portal form'));
         return r;
     };

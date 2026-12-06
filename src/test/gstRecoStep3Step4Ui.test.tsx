@@ -336,7 +336,7 @@ describe('Step 4: SummaryCards, Reconciliation Dashboard & OutputDashboard UI', 
         companyName="Vaswani Exports"
         onDownload={vi.fn()}
         results={{
-          buffer: new ArrayBuffer(8),
+          buffer: new Uint8Array(8),
           monthlySummaries: [
             {
               month: 'April',
@@ -363,7 +363,7 @@ describe('Step 4: SummaryCards, Reconciliation Dashboard & OutputDashboard UI', 
               portalNet: taxSample,
               variance: taxZero,
             },
-          ],
+          ] as any,
           crossCheckTotals: {
             isBalanced: true,
             masterBooksNet: 200000,
@@ -374,7 +374,7 @@ describe('Step 4: SummaryCards, Reconciliation Dashboard & OutputDashboard UI', 
             detailNetVar: 0,
             difference: 0,
           },
-        }}
+        } as any}
       />
     );
 

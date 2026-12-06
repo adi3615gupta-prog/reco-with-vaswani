@@ -76,7 +76,7 @@ describe('bank statement parser', () => {
     const r = await parseStatementBuffer(enc, 'stmt.xlsx', 'stmt', 'test-pass-123');
     expect(r.transactions).toHaveLength(2);
     expect(r.counts.ok).toBe(2);
-  });
+  }, 30000); // three password-protected decrypts; slow under a full parallel run
 
   it('maps file names to Tally bank ledgers', () => {
     expect(detectAccount('Canara bank 0221.xlsx')).toBe('Canara Bank 0221');

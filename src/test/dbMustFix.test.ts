@@ -2,9 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-// @ts-expect-error plain JS module at repo root
 import { acquireDbLock, STALE_MS } from '../../dbLock.js';
-// @ts-expect-error plain JS module at repo root
 import { withTxLock } from '../../dbTxQueue.js';
 
 const tmpDirs: string[] = [];

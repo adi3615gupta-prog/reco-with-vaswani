@@ -635,7 +635,7 @@ describe('Suite 08: Monthly Audit Executive Client PDF Generator', () => {
         expect(totals.totalTdsPayable).toBeGreaterThan(0);
         expect(totals.sec40aDisallowance).toBeGreaterThan(0);
 
-        const bundle: MonthlyAuditExportBundle = {
+        const bundle = {
             header: {
                 id: 'audit_tds_test',
                 clientName: 'DYP INFRAPROJECTS PVT.LTD.',
@@ -666,7 +666,7 @@ describe('Suite 08: Monthly Audit Executive Client PDF Generator', () => {
             },
             observations: [],
             pendingPoints: []
-        };
+        } as unknown as MonthlyAuditExportBundle;
 
         const result = generateMonthlyAuditPdf(bundle, { autoDownload: false, checkExtras: {} });
         expect(result).toBeDefined();

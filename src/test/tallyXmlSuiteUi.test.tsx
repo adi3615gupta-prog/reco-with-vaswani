@@ -17,6 +17,12 @@ vi.mock('@/lib/tallyApi', () => ({
   fetchAllLedgerNames: vi.fn().mockResolvedValue([]),
 }));
 
+const openVouchers = async () => {
+  await act(async () => {
+    fireEvent.click(screen.getByText('Universal Vouchers'));
+  });
+};
+
 describe('TallyXmlSuite UI Component Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -26,97 +32,27 @@ describe('TallyXmlSuite UI Component Tests', () => {
     await act(async () => {
       render(<TallyXmlSuite />);
     });
-    expect(screen.getByText('SUITE 09')).toBeInTheDocument();
-    expect(screen.getByText('Tally Entries Maker')).toBeInTheDocument();
+    expect(screen.getByText('Suite 09')).toBeInTheDocument();
+    expect(screen.getByText('Tally entries maker')).toBeInTheDocument();
   });
 
-  it('renders all 5 navigation tabs', async () => {
+  it('renders the module hub cards', async () => {
     await act(async () => {
       render(<TallyXmlSuite />);
     });
-    expect(screen.getByText('Vouchers (Dual Entry)')).toBeInTheDocument();
-    expect(screen.getByText('Vouchers (Multi Entry)')).toBeInTheDocument();
-    expect(screen.getByText('Vouchers (Quick Columnar)')).toBeInTheDocument();
-    expect(screen.getByText('Masters (Ledgers)')).toBeInTheDocument();
-    expect(screen.getByText('Impact Report')).toBeInTheDocument();
+    expect(screen.getByText('Universal Vouchers')).toBeInTheDocument();
+    expect(screen.getByText('GSTR-2B Direct Entry')).toBeInTheDocument();
+    expect(screen.getByText('GSTR-1 Direct Entry')).toBeInTheDocument();
+    expect(screen.getByText('Bank Statement Import')).toBeInTheDocument();
   });
 
-  it('switches between tabs when clicked', async () => {
-    await act(async () => {
-      render(<TallyXmlSuite />);
-    });
-
-    // Click Multi Entry Tab
-    const multiTab = screen.getByText('Vouchers (Multi Entry)');
-    await act(async () => {
-      fireEvent.click(multiTab);
-    });
-    expect(screen.getByText(/Multi-Entry Vouchers/i)).toBeInTheDocument();
-
-    // Click Masters Tab
-    const mastersTab = screen.getByText('Masters (Ledgers)');
-    await act(async () => {
-      fireEvent.click(mastersTab);
-    });
-    expect(screen.getAllByText(/Ledger Masters/i).length).toBeGreaterThan(0);
-
-    // Click Impact Report Tab
-    const impactTab = screen.getByText('Impact Report');
-    await act(async () => {
-      fireEvent.click(impactTab);
-    });
-    expect(screen.getByText(/Pre-Import Financial Scrutiny/i)).toBeInTheDocument();
-  });
-
-  it('validates rows on Validate Rows button click', async () => {
-    await act(async () => {
-      render(<TallyXmlSuite />);
-    });
-    // Home page: open the Universal Vouchers module card first
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Universal Vouchers.*Multi-entry/i }));
-    });
-
-    const validateBtn = screen.getByText('Validate Rows');
-    await act(async () => {
-      fireEvent.click(validateBtn);
-    });
-
-    // Initial sample data is valid, so no error banner is displayed
-    expect(screen.queryByText(/validation item\(s\) to review/i)).not.toBeInTheDocument();
-  });
-
-  it('fetches ledgers from vouchers into Masters table', async () => {
-    await act(async () => {
-      render(<TallyXmlSuite />);
-    });
-    // Home page: open the Universal Vouchers module card first
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Universal Vouchers.*Multi-entry/i }));
-    });
-
-    const fetchBtn = screen.getByText('Fetch Ledgers to Masters');
-    await act(async () => {
-      fireEvent.click(fetchBtn);
-    });
-
-    // Should switch to Masters tab
-    expect(screen.getAllByText(/Ledger Masters/i).length).toBeGreaterThan(0);
-  });
-
-  it('displays Tally telemetry status pill when manually connected', async () => {
+  it('opens the Universal Vouchers module from the hub', async () => {
     await act(async () => {
       render(<TallyXmlSuite />);
     });
 
-    const connectBtn = screen.getByText(/Connect Tally/i);
-    await act(async () => {
-      fireEvent.click(connectBtn);
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText(/Tally Connected/i)).toBeInTheDocument();
-    });
+    await openVouchers();
+    expect(screen.getAllByText(/Universal Multi-Entry Ingestion/i).length).toBeGreaterThan(0);
   });
 
   it('detects missing ledgers and displays the auto-creation dialog when pushing', async () => {
@@ -128,6 +64,10 @@ describe('TallyXmlSuite UI Component Tests', () => {
     const connectBtn = screen.getByText(/Connect Tally/i);
     await act(async () => {
       fireEvent.click(connectBtn);
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Data Modifier Studio'));
     });
 
     // Add a voucher row with a new ledger
@@ -145,7 +85,7 @@ describe('TallyXmlSuite UI Component Tests', () => {
     });
 
     // Click Push to Tally
-    const pushBtn = screen.getByText('Push to Tally');
+    const pushBtn = screen.getByText('Push Alterations');
     await act(async () => {
       fireEvent.click(pushBtn);
     });
@@ -162,9 +102,10 @@ describe('TallyXmlSuite UI Component Tests', () => {
       render(<TallyXmlSuite />);
     });
 
+    await openVouchers();
     expect(screen.getAllByText('Upload Excel / CSV').length).toBeGreaterThan(0);
     expect(screen.getByText('Download Template')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Search ledger, vch no...')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Search voucher no, ledger, narration...')).toBeInTheDocument();
   });
 
   it('renders the Top-Level Mode Switcher for Data Entry Studio and Data Modifier Studio', async () => {

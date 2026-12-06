@@ -39,8 +39,8 @@ describe('Suite 08: Monthly Audit UI & Navigation Registration', () => {
         expect(content.includes("import MonthlyAuditSuite from './MonthlyAuditSuite'") || content.includes("import('./MonthlyAuditSuite')")).toBe(true);
         expect(content).toContain("appRoute === 'monthly-audit'");
         expect(content).toContain("<MonthlyAuditSuite onBack={() => setAppRoute('hub')} />");
-        expect(content).toContain('SUITE 08');
-        expect(content).toContain('Monthly Audit Working Paper');
+        expect(content).toContain('Suite 08');
+        expect(content).toContain('Suite 08 · 9 modules');
     });
 
     it('Navigation: AuditModule.tsx provides cross-navigation to Suite 08 MonthlyAuditSuite', () => {
