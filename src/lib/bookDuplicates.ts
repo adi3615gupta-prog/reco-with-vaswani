@@ -59,3 +59,12 @@ export function removeDuplicateBookRows(rows: InvoiceRecord[]): { kept: InvoiceR
 
   return { kept, removed };
 }
+
+/** Pipeline helper: register rows first, then journal rows, so the register copy wins. */
+export function buildBooksRows(
+  prRecs: InvoiceRecord[],
+  journalRecs: InvoiceRecord[]
+): { rows: InvoiceRecord[]; removed: DuplicateRemoval[] } {
+  const { kept, removed } = removeDuplicateBookRows([...prRecs, ...journalRecs]);
+  return { rows: kept, removed };
+}

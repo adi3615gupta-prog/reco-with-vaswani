@@ -77,6 +77,7 @@ export default function Reconciliation(props: any) {
     portalQueue, setPortalQueue,
     booksQueue, setBooksQueue,
     journals, setJournals,
+    duplicatesRemoved, setDuplicatesRemoved,
     gstIssues, setGstIssues,
     appliedGstins, setAppliedGstins,
     outputResults, setOutputResults,
@@ -171,6 +172,7 @@ export default function Reconciliation(props: any) {
             fuzzyStrictness,
             debitNotes: parsedDebitNotes,
             outputResults: outputResults || null,
+            duplicatesRemoved: duplicatesRemoved || [],
             totalInvoices: results.length,
             savedAt: new Date().toISOString()
           }
@@ -216,6 +218,7 @@ export default function Reconciliation(props: any) {
           debitNotes: parsedDebitNotes,
           summary,
           outputResults: outputResults || null,
+          duplicatesRemoved: duplicatesRemoved || [],
         }, null, 2);
         const recoFiles = [
           { name: 'Reco_Run.json', base64: textToBase64(runJson) },
@@ -301,6 +304,9 @@ export default function Reconciliation(props: any) {
     }
     if (payload.vendorDisputes) {
       setPartyDisputes(payload.vendorDisputes);
+    }
+    if (payload.duplicatesRemoved && setDuplicatesRemoved) {
+      setDuplicatesRemoved(payload.duplicatesRemoved);
     }
     setStep('results');
     safeSetItem('np_reco_step', 'results');

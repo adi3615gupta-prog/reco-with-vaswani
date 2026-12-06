@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { removeDuplicateBookRows } from '../lib/bookDuplicates';
+import { removeDuplicateBookRows, buildBooksRows } from '../lib/bookDuplicates';
 import type { InvoiceRecord } from '../lib/reconciliation';
 
 const rec = (over: Partial<InvoiceRecord> = {}): InvoiceRecord => ({
@@ -45,6 +45,15 @@ describe('removeDuplicateBookRows', () => {
     const { kept, removed } = removeDuplicateBookRows([rec(), rec({ cgst: 460 })]);
     expect(kept).toHaveLength(2);
     expect(removed).toHaveLength(0);
+  });
+
+  it('buildBooksRows keeps the register copy when a journal repeats it', () => {
+    const pr = rec({ sourceLabel: 'Purchase Register' });
+    const jv = rec({ sourceLabel: 'Journal' });
+    const { rows, removed } = buildBooksRows([pr], [jv]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].sourceLabel).toBe('Purchase Register');
+    expect(removed).toHaveLength(1);
   });
 
   it('keeps input order of the kept rows', () => {

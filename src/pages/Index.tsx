@@ -42,6 +42,7 @@ import { GSTVerification } from '@/components/GSTVerification';
 import { executeOutputReconciliation } from '@/lib/outputReconciliationService';
 import { reconcileDebitNotes, exportDebitNoteReconciliation } from '@/lib/debitNoteEngine';
 import { removeDebitNoteDuplicatesFromPr } from '@/lib/debitNoteDedupe';
+import { buildBooksRows, type DuplicateRemoval } from '@/lib/bookDuplicates';
 import { idbSet, idbGet, idbRemove } from '@/lib/idbStorage';
 
 // Import compliance suites
@@ -448,6 +449,9 @@ export default function Index() {
     }
   };
   const [journals, setJournals] = useState<{ file: File; mapping: Partial<ColumnMapping>; headers: string[] }[]>([]);
+  const [duplicatesRemoved, setDuplicatesRemoved] = useState<DuplicateRemoval[]>(() => {
+    try { return JSON.parse(safeGetItem('np_reco_duplicates') || '[]'); } catch { return []; }
+  });
 
   const [prDnFile, setPrDnFile] = useState<File | null>(null);
   const [prCnFile, setPrCnFile] = useState<File | null>(null);
@@ -796,6 +800,7 @@ export default function Index() {
     setGstr3bFile(null);
     setGstr3bData(null);
     setJournals([]);
+    setDuplicatesRemoved([]);
     setResults(null);
     setSummary(null);
     setOutputResults(null);
@@ -924,12 +929,20 @@ export default function Index() {
       setProgressValue(45);
       await new Promise((r) => setTimeout(r, 50));
 
+      const journalRecs: typeof prRecs = [];
       for (const j of journals) {
         const jParsed = await parseFileAsync(j.file);
         const jRecs = mapToRecords(jParsed.rows, j.mapping as ColumnMapping, 'PR', mode === 'input' ? 'Journal' : 'Sales Book');
         // Journal rows with no GST (e.g. expense-only entries) are not ITC and are ignored by the Input engine.
-        prRecs.push(...jRecs.filter(r => Math.abs(r.igst ?? 0) + Math.abs(r.cgst ?? 0) + Math.abs(r.sgst ?? 0) > 0));
+        journalRecs.push(...jRecs.filter(r => Math.abs(r.igst ?? 0) + Math.abs(r.cgst ?? 0) + Math.abs(r.sgst ?? 0) > 0));
       }
+      // Same bill in the register and a journal (or repeated in the register) is counted once.
+      // Input (purchase) mode only; the sales side is left as it was.
+      const booksRows = mode === 'input'
+        ? buildBooksRows(prRecs, journalRecs)
+        : { rows: [...prRecs, ...journalRecs], removed: [] as DuplicateRemoval[] };
+      prRecs = booksRows.rows;
+      setDuplicatesRemoved(booksRows.removed);
       setProgressValue(60);
       await new Promise((r) => setTimeout(r, 50));
 
@@ -1148,6 +1161,7 @@ export default function Index() {
 
       try {
         safeSetItem('np_reco_issues', JSON.stringify(issues));
+        safeSetItem('np_reco_duplicates', JSON.stringify(booksRows.removed));
         safeSetItem('np_reco_applied_gstins', '[]');
         safeSetItem('np_reco_results', JSON.stringify(res));
       } catch (e) {
@@ -2626,6 +2640,7 @@ export default function Index() {
             portalQueue={portalQueue} setPortalQueue={setPortalQueue}
             booksQueue={booksQueue} setBooksQueue={setBooksQueue}
             journals={journals} setJournals={setJournals}
+            duplicatesRemoved={duplicatesRemoved} setDuplicatesRemoved={setDuplicatesRemoved}
             gstIssues={gstIssues} setGstIssues={setGstIssues}
             appliedGstins={appliedGstins} setAppliedGstins={setAppliedGstins}
             outputResults={outputResults} setOutputResults={setOutputResults}
