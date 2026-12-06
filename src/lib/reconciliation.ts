@@ -24,7 +24,7 @@ export interface ReconciliationOptions {
   dateWindowDays?: number;
   /** Allow the value + date match tier (default: true). Off = exact, core and partial tiers only. */
   valueDateFallback?: boolean;
-  /** TaxPower Setting: Exclude invoices where ITC is marked Not Available (default: true) */
+  /** TaxPower Setting: when false, rows marked Ineligible / ITC not available are excluded. Default true keeps them. */
   considerITCNotAvailable?: boolean;
   /** TaxPower Setting: Matching mode strictly exact vs multi-pass waterfall */
   documentNoMatchType?: 'exact' | 'fuzzy' | 'coreSerial';
@@ -845,7 +845,7 @@ export function reconcile(
     });
   }
 
-  // ---- Post-process: Auto-clear records if Party Net Balance is Nil ----
+  // ---- Post-process: party net balance check (adds a remark only; statuses are not changed) ----
   const gstinToName = new Map<string, string>();
   const panToName = new Map<string, string>();
   
@@ -906,7 +906,8 @@ export function reconcile(
         if (r.status === 'Not in 2B' || r.status === 'Not in Books' || r.status === 'Missing in PR' || r.status === 'Unmatched Vendor' || r.status === 'Value Mismatch') {
           // Note: Instead of artificially marking mismatched invoices as "Perfect Match",
           // we only append a remark, preserving the actual invoice discrepancy for the UI.
-          r.remark = r.remark ? `${r.remark} | Note: Party Net Balance is Nil` : 'Note: Party Net Balance is Nil';
+          const nilNote = 'Party net nil but invoice-level gaps are still open';
+          r.remark = r.remark ? `${r.remark} | ${nilNote}` : nilNote;
         }
       }
     }
@@ -937,6 +938,7 @@ export function getSummary(results: ReconciliationResult[]): ReconciliationSumma
     priorFyExcluded,
     // Back-compat aliases for existing UI tabs / cards
     matched: perfectMatch,
+    // Always 0: the engine has no rounding tier. Kept for older UI tabs.
     matchedRounded: 0,
     mismatch: valueMismatch,
     missingIn2B: invoiceMissing + unmatchedVendor,

@@ -161,13 +161,13 @@ describe('GST Purchase Reconciliation Engine - Advanced Matching', () => {
 
     const windairPR = results.find(r => r.prRecord?.invoiceNo === '1553/2025-26');
     const windair2B = results.find(r => r.twoBRecord?.invoiceNo === '45/2025-26');
-    expect(windairPR?.remark).toContain('Note: Party Net Balance is Nil');
-    expect(windair2B?.remark).toContain('Note: Party Net Balance is Nil');
+    expect(windairPR?.remark).toContain('Party net nil but invoice-level gaps are still open');
+    expect(windair2B?.remark).toContain('Party net nil but invoice-level gaps are still open');
 
     const nanekarPR = results.find(r => r.prRecord?.invoiceNo === '17/2025/26');
     const nanekar2B = results.find(r => r.twoBRecord?.invoiceNo === '30/2025/26');
-    expect(nanekarPR?.remark).toContain('Note: Party Net Balance is Nil');
-    expect(nanekar2B?.remark).toContain('Note: Party Net Balance is Nil');
+    expect(nanekarPR?.remark).toContain('Party net nil but invoice-level gaps are still open');
+    expect(nanekar2B?.remark).toContain('Party net nil but invoice-level gaps are still open');
   });
 
   it('should handle Tax Type Error without ReferenceError on extraRemark', () => {

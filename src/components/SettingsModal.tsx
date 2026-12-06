@@ -2401,7 +2401,7 @@ export function SettingsModal({ isOpen, onClose, initialTab = 'storage', onLogou
                     Section 16(2)(aa) Multi-Tier Reconciliation Matching Rules
                   </p>
                   <p className="text-[11px] leading-relaxed text-slate-600">
-                    Configure maximum tax variance tolerance, alphanumeric cleaning strictness, and Section 16(4) outward cut-off tagging for automated 2B vs Books reconciliation.
+                    Configure maximum tax variance tolerance and invoice matching strictness for automated 2B vs Books reconciliation. Prior-FY ITC is shown as a total on the dashboard for the Section 16(4) check.
                   </p>
                 </div>
 
@@ -2410,7 +2410,7 @@ export function SettingsModal({ isOpen, onClose, initialTab = 'storage', onLogou
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="text-xs font-bold text-slate-900 block">Maximum Tax Difference Tolerance (₹)</span>
-                      <span className="text-[11px] text-slate-500">Matched as "Value Mismatch" if variance is within this threshold</span>
+                      <span className="text-[11px] text-slate-500">Matched as "Perfect Match" when each tax head varies by no more than this amount; above it the row is "Value Mismatch"</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                       {[1, 2, 5, 10].map(val => (

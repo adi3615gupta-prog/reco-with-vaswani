@@ -65,7 +65,7 @@ Each table is created in one place only: `gstr1_summaries` in `gstr1/db.js`, `gs
 
 ## 3. Master Module Directory (14 Core Suites)
 
-1. **GST Reco Engine (2B vs Books):** Multi-pass waterfall matching (Exact $\to$ Tolerance $\le$ ₹2 $\to$ Date Diff $\to$ Cleaned/Fuzzy $\to$ Core Serial $\to$ Rounding $\le$ ₹1 $\to$ PAN Cross-State $\to$ Unmatched). [`src/lib/reconciliation.ts`](src/lib/reconciliation.ts).
+1. **GST Reco Engine (2B vs Books):** Vendor first: GSTIN $\to$ PAN (cross-state) $\to$ exact name $\to$ name substring $\to$ fuzzy name (name-only matches with a blank books GSTIN are `Review Needed`). Then invoice, tier by tier over all rows: exact cleaned number $\to$ core serial $\to$ partial prefix/suffix (exact tax, leftover only a FY token) $\to$ value + date (within 15 days, `dateWindowDays`). Closest date wins within a tier. Then tolerance ₹2 decides Perfect / Value Mismatch, and unmatched rows are Not in 2B / Not in Books. Journal rows duplicating a register bill are removed first (`Duplicate Removed`). [`src/lib/reconciliation.ts`](src/lib/reconciliation.ts), [`src/lib/bookDuplicates.ts`](src/lib/bookDuplicates.ts).
 2. **Vendor Party-Wise Report & Dispute Hub:** Party-level netting, 4-pass debit note pairing, communication notices. [`src/lib/partyWise.ts`](src/lib/partyWise.ts), [`src/components/PartyWiseReport.tsx`](src/components/PartyWiseReport.tsx).
 3. **Excel Export Suite:** Multi-tab audit-grade workbooks (`XLSX.writeFile`). [`src/lib/fileParser.ts`](src/lib/fileParser.ts).
 4. **GST IMS & 2B Autopilot (12M Consolidator):** 1-login 12-month loop, 8-sheet consolidated SectionWiseSummary. [`gstr2b/autopilot.js`](gstr2b/autopilot.js), [`gstr2b/fullYearExcel.js`](gstr2b/fullYearExcel.js).

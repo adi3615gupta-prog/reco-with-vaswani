@@ -372,7 +372,7 @@ export default function Reconciliation(props: any) {
 
 
       {/* Hub Navigation Bridge */}
-      {/* ─── TOP ELEVATED HEADER BAR (Suite 02 · Live) ─── */}
+      {/* ─── TOP ELEVATED HEADER BAR (Suite 01 · Live) ─── */}
       <header className="mb-3 relative overflow-hidden bg-gradient-to-r from-indigo-700 via-indigo-600 to-violet-600 shadow-md rounded-2xl px-5 py-3 flex flex-wrap items-center justify-between gap-4 border border-indigo-500/40">
         <div className="flex items-center gap-3">
           <button
@@ -391,7 +391,7 @@ export default function Reconciliation(props: any) {
                 GST Reconciliation Engine
               </h1>
               <span className="text-[10px] font-mono font-bold bg-white/20 text-white px-2 py-0.5 rounded-md border border-white/30 uppercase tracking-wider">
-                Suite 02 · Live
+                Suite 01 · Live
               </span>
             </div>
             <p className="text-xs text-indigo-100 font-mono">
