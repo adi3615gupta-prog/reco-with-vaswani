@@ -388,3 +388,27 @@ describe('Date window for blank-invoice fuzzy matches (Task 7)', () => {
     expect(res.find(r => r.prRecord)?.twoBRecord).toBeDefined();
   });
 });
+
+describe('Strictness wiring for matching tiers (Task 8)', () => {
+  const rec = (src: 'PR' | '2B', date: string, inv = ''): InvoiceRecord => ({
+    source: src, supplierName: 'Acme Traders', gstin: '27AAAPL1234C1Z5', invoiceNo: inv, invoiceDate: date,
+    igst: 0, cgst: 450, sgst: 450, taxableValue: 10000,
+  });
+
+  it('high (exact only): a core-serial-only match is not made', () => {
+    const res = reconcile([rec('PR', '2026-04-05', 'INV/0012')], [rec('2B', '2026-04-05', '12')],
+      { mode: 'input', documentNoMatchType: 'exact' });
+    expect(res.find(r => r.prRecord)?.status).toBe('Not in 2B');
+  });
+
+  it('medium (valueDateFallback off): blank invoices with equal value and close date are not paired', () => {
+    const res = reconcile([rec('PR', '2026-04-05')], [rec('2B', '2026-04-07')],
+      { mode: 'input', valueDateFallback: false });
+    expect(res.find(r => r.prRecord)?.status).toBe('Not in 2B');
+  });
+
+  it('low (default, valueDateFallback on): the same blank-invoice pair is matched', () => {
+    const res = reconcile([rec('PR', '2026-04-05')], [rec('2B', '2026-04-07')], { mode: 'input' });
+    expect(res.find(r => r.prRecord)?.twoBRecord).toBeDefined();
+  });
+});

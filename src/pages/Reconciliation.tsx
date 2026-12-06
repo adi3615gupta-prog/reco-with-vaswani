@@ -87,7 +87,6 @@ export default function Reconciliation(props: any) {
     booksDrag, setBooksDrag,
     portalDrag, setPortalDrag,
     showAdvancedOptions, setShowAdvancedOptions,
-    ignoreSpecialChars, setIgnoreSpecialChars,
     handleReconcile,
     handleExportMonthly,
     handleExportMonthlyDiff,
@@ -514,19 +513,12 @@ export default function Reconciliation(props: any) {
                           ))}
                         </div>
                         <p className="text-[11px] text-slate-500 mt-2 font-medium">
-                          {fuzzyStrictness === 'high' ? 'Exact matching only. No suffix ignorance.' : fuzzyStrictness === 'medium' ? 'Ignores "Pvt Ltd", "LLP", "Inc" suffixes.' : 'Aggressive matching. Extracts root words and ignores spacing/vowels.'}
+                          {fuzzyStrictness === 'high' ? 'Exact invoice number only. No core-serial or partial matching.' : fuzzyStrictness === 'medium' ? 'Exact, core-serial and partial invoice matching. No value + date matching.' : 'All tiers, including value + date matching within the date window.'}
                         </p>
                       </div>
                       <div className="space-y-3">
                         <label className="text-[10px] font-bold text-slate-600 uppercase tracking-widest block mb-2">Invoice Number Rules</label>
-                        <label className="flex items-center gap-3 cursor-pointer">
-                          <input type="checkbox" checked={ignoreSpecialChars} onChange={(e) => setIgnoreSpecialChars(e.target.checked)} className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
-                          <span className="text-xs text-slate-700 font-semibold">Strip special characters (- / \\ _)</span>
-                        </label>
-                        <label className="flex items-center gap-3 cursor-pointer">
-                          <input type="checkbox" defaultChecked className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
-                          <span className="text-xs text-slate-700 font-semibold">Ignore leading zeros (00123 → 123)</span>
-                        </label>
+                        <p className="text-xs text-slate-700 font-semibold">Leading zeros and financial-year tokens are always ignored.</p>
                       </div>
                     </div>
                   </div>

@@ -22,6 +22,8 @@ export interface ReconciliationOptions {
   considerInvoicesNextPeriod?: boolean;
   /** Max days between books and 2B dates for a value + date match (default: 15). */
   dateWindowDays?: number;
+  /** Allow the value + date match tier (default: true). Off = exact, core and partial tiers only. */
+  valueDateFallback?: boolean;
   /** TaxPower Setting: Exclude invoices where ITC is marked Not Available (default: true) */
   considerITCNotAvailable?: boolean;
   /** TaxPower Setting: Matching mode strictly exact vs multi-pass waterfall */
@@ -381,6 +383,7 @@ export function reconcile(
   let documentNoMatchType: 'exact' | 'fuzzy' | 'coreSerial' = 'coreSerial';
   let considerInvoicesNextPeriod = false;
   let dateWindowDays = 15;
+  let valueDateFallback = true;
 
   if (typeof modeOrOptions === 'string') {
     mode = modeOrOptions;
@@ -394,6 +397,7 @@ export function reconcile(
     documentNoMatchType = modeOrOptions.documentNoMatchType ?? 'coreSerial';
     considerInvoicesNextPeriod = modeOrOptions.considerInvoicesNextPeriod ?? false;
     dateWindowDays = modeOrOptions.dateWindowDays ?? 15;
+    valueDateFallback = modeOrOptions.valueDateFallback ?? true;
   }
 
   const totalPR = prRecords.length;
@@ -658,7 +662,7 @@ export function reconcile(
     // 4. Value + approximate date match
     {
       remark: 'Matched by value and approx date',
-      test: (p, t) => documentNoMatchType !== 'exact' && valueDateMatch(p, t),
+      test: (p, t) => documentNoMatchType !== 'exact' && valueDateFallback && valueDateMatch(p, t),
     },
   ];
 

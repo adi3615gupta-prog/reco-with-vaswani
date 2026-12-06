@@ -422,9 +422,6 @@ export default function Index() {
   const [fuzzyStrictness, setFuzzyStrictness] = useState<'high' | 'medium' | 'low'>(() => {
     return (safeGetItem('np_reco_fuzzy') as 'high' | 'medium' | 'low') || 'medium';
   });
-  const [ignoreSpecialChars, setIgnoreSpecialChars] = useState<boolean>(() => {
-    return safeGetItem('np_reco_chars') !== 'false';
-  });
   const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
 
   const [booksQueue, setBooksQueue] = useState<{ id: string; file: File; docType: string; }[]>([]);
@@ -1144,7 +1141,13 @@ export default function Index() {
       const filteredPrRecs = mode === 'output' ? prRecs.filter(r => r.gstin && r.gstin.trim().length >= 10) : prRecs;
       const filteredTwoBRecs = mode === 'output' ? twoBRecs.filter(r => r.gstin && r.gstin.trim().length >= 10) : twoBRecs;
 
-      const res = await reconcileAsync(filteredPrRecs, filteredTwoBRecs, { mode: mode as 'input' | 'output', dateTolerance: tolerance, toleranceDays: 5 }, (stage, pct) => {
+      // Strictness picks which matching tiers run (see reconciliation.ts tiers).
+      const strictnessOptions = fuzzyStrictness === 'high'
+        ? { documentNoMatchType: 'exact' as const, valueDateFallback: false }
+        : fuzzyStrictness === 'medium'
+          ? { documentNoMatchType: 'coreSerial' as const, valueDateFallback: false }
+          : { documentNoMatchType: 'coreSerial' as const, valueDateFallback: true };
+      const res = await reconcileAsync(filteredPrRecs, filteredTwoBRecs, { mode: mode as 'input' | 'output', dateTolerance: tolerance, toleranceDays: 5, ...strictnessOptions }, (stage, pct) => {
         setProgressStage(stage);
         setProgressValue(pct);
       });
@@ -2650,7 +2653,6 @@ export default function Index() {
             booksDrag={booksDrag} setBooksDrag={setBooksDrag}
             portalDrag={portalDrag} setPortalDrag={setPortalDrag}
             showAdvancedOptions={showAdvancedOptions} setShowAdvancedOptions={setShowAdvancedOptions}
-            ignoreSpecialChars={ignoreSpecialChars} setIgnoreSpecialChars={setIgnoreSpecialChars}
             handleReconcile={handleReconcile}
             handleExportMonthly={handleExportMonthly}
             handleExportMonthlyDiff={handleExportMonthlyDiff}
