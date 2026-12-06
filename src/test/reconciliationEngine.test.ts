@@ -312,3 +312,25 @@ describe('Vendor-scoped name matching and Review Needed (Task 4)', () => {
     expect(matched?.twoBRecord?.invoiceNo).toBe('INV/1');
   });
 });
+
+describe('Prefix invoice matching is exact in tax and leftover (Task 5)', () => {
+  const rec = (src: 'PR' | '2B', inv: string, taxable = 10000): InvoiceRecord => ({
+    source: src, supplierName: 'Acme Traders', gstin: '27AAAPL1234C1Z5', invoiceNo: inv, invoiceDate: '2026-04-05',
+    igst: 0, cgst: 450, sgst: 450, taxableValue: taxable,
+  });
+
+  it('does not match INV/1001 to INV/100 even when taxable differs by Rs 5', () => {
+    const res = reconcile([rec('PR', 'INV/1001', 10000)], [rec('2B', 'INV/100', 10005)], 'input');
+    expect(res.find(r => r.prRecord)?.status).toBe('Not in 2B');
+  });
+
+  it('still matches when the leftover is only a financial-year token (INV/100 vs INV/100/25-26)', () => {
+    const res = reconcile([rec('PR', 'INV/100/25-26')], [rec('2B', 'INV/100')], 'input');
+    expect(res[0].status).toBe('Perfect Match');
+  });
+
+  it('keeps leading-zero and FY-token matches (INV/0012/2526 vs INV/12/25-26)', () => {
+    const res = reconcile([rec('PR', 'INV/0012/2526')], [rec('2B', 'INV/12/25-26')], 'input');
+    expect(res[0].status).toBe('Perfect Match');
+  });
+});

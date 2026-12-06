@@ -628,15 +628,20 @@ export function reconcile(
         }
 
         // Bounded string prefix/suffix match for strings with length >= 3 (e.g., "INV-2024-0012" vs "0012")
-        // Guard with tax or taxable tolerance check so sequential invoice numbers (e.g. "100" vs "1001") do not cross-match
+        // Accept only when the numbers differ by a financial-year token or separators alone (so "INV/100" and
+        // "INV/1001" never pair) AND every tax head agrees within tolerance.
         if (pRaw.length >= 3 && tRaw.length >= 3) {
-          const isPrefixOrSuffix = pRaw.startsWith(tRaw) || pRaw.endsWith(tRaw) || tRaw.startsWith(pRaw) || tRaw.endsWith(pRaw);
-          if (isPrefixOrSuffix) {
-            const totalTaxP = (p.cgst || 0) + (p.sgst || 0) + (p.igst || 0);
-            const totalTaxT = (t.cgst || 0) + (t.sgst || 0) + (t.igst || 0);
-            const taxMatch = Math.abs(totalTaxP - totalTaxT) <= Math.max(tolerance, 2);
-            const taxableMatch = Math.abs((p.taxableValue || 0) - (t.taxableValue || 0)) <= Math.max(tolerance * 5, 10);
-            if (taxMatch || taxableMatch) {
+          const [longer, shorter] = pRaw.length >= tRaw.length ? [pRaw, tRaw] : [tRaw, pRaw];
+          let leftover: string | null = null;
+          if (longer.startsWith(shorter)) leftover = longer.slice(shorter.length);
+          else if (longer.endsWith(shorter)) leftover = longer.slice(0, longer.length - shorter.length);
+          if (leftover !== null) {
+            const leftoverClean = leftover.replace(/(?:FY\s*)?(?:20)?\d{2}\s*[\/\-\\]\s*(?:20)?\d{2}/gi, '').replace(/[\s\/\-\\_.]/g, '');
+            const headsMatch =
+              Math.abs(p.igst - t.igst) <= tolerance &&
+              Math.abs(p.cgst - t.cgst) <= tolerance &&
+              Math.abs(p.sgst - t.sgst) <= tolerance;
+            if (leftoverClean === '' && headsMatch) {
               return true;
             }
           }
