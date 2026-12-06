@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { reconcile, extractCoreInvoiceNumber, getSummary, type InvoiceRecord } from '../lib/reconciliation';
+import { reconcile, extractCoreInvoiceNumber, getSummary, type InvoiceRecord, type ReconciliationResult } from '../lib/reconciliation';
 
 describe('GST Purchase Reconciliation Engine - Advanced Matching', () => {
   it('should extract core invoice numbers correctly stripping prefixes, FY tokens, and leading zeros', () => {
@@ -264,9 +264,9 @@ describe('GST Purchase Reconciliation Engine - Advanced Matching', () => {
 describe('Review Needed and Duplicate Removed statuses', () => {
   it('counts Review Needed and Duplicate Removed in the summary', () => {
     const s = getSummary([
-      { status: 'Review Needed' } as any,
-      { status: 'Review Needed' } as any,
-      { status: 'Duplicate Removed' } as any,
+      { status: 'Review Needed' } as ReconciliationResult,
+      { status: 'Review Needed' } as ReconciliationResult,
+      { status: 'Duplicate Removed' } as ReconciliationResult,
     ]);
     expect(s.reviewNeeded).toBe(2);
     expect(s.duplicateRemoved).toBe(1);

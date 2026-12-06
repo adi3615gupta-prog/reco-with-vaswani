@@ -618,7 +618,7 @@ export function reconcile(
       if (longer.startsWith(shorter)) leftover = longer.slice(shorter.length);
       else if (longer.endsWith(shorter)) leftover = longer.slice(0, longer.length - shorter.length);
       if (leftover !== null) {
-        const leftoverClean = leftover.replace(/(?:FY\s*)?(?:20)?\d{2}\s*[\/\-\\]\s*(?:20)?\d{2}/gi, '').replace(/[\s\/\-\\_.]/g, '');
+        const leftoverClean = leftover.replace(/(?:FY\s*)?(?:20)?\d{2}\s*[/\-\\]\s*(?:20)?\d{2}/gi, '').replace(/[\s/\-\\_.]/g, '');
         const headsMatch =
           Math.abs(p.igst - t.igst) <= tolerance &&
           Math.abs(p.cgst - t.cgst) <= tolerance &&

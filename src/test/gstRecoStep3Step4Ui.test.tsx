@@ -7,7 +7,7 @@ import { ResultsCategoryTabs } from '@/components/ResultsCategoryTabs';
 import { OutputDashboard } from '@/components/OutputDashboard';
 import { PartyWiseReport } from '@/components/PartyWiseReport';
 import Reconciliation from '@/pages/Reconciliation';
-import { getSummary, type GstinIssue, type ReconciliationResult } from '@/lib/reconciliation';
+import { getSummary, type GstinIssue, type InvoiceRecord, type ReconciliationResult } from '@/lib/reconciliation';
 
 // Polyfill ResizeObserver for Recharts ResponsiveContainer & @tanstack/react-virtual in JSDOM
 class ResizeObserverMock {
@@ -391,7 +391,7 @@ describe('Step 4: SummaryCards, Reconciliation Dashboard & OutputDashboard UI', 
 });
 
 describe('Task 10: review, wrong-GSTIN and prior-FY ITC cards', () => {
-  const inv = (src: 'PR' | '2B', tax: number): any => ({
+  const inv = (src: 'PR' | '2B', tax: number): InvoiceRecord => ({
     source: src, supplierName: 'Sharma Enterprises', gstin: '27AAAPL1234C1Z5', invoiceNo: 'INV/1',
     invoiceDate: '2026-04-05', igst: 0, cgst: tax / 2, sgst: tax / 2,
   });
@@ -411,7 +411,7 @@ describe('Task 10: review, wrong-GSTIN and prior-FY ITC cards', () => {
 });
 
 describe('Task 11: Review and Duplicate Removed tabs', () => {
-  const row = (inv: string, tax: number): any => ({
+  const row = (inv: string, tax: number): InvoiceRecord => ({
     source: 'PR', supplierName: 'Sharma Enterprises', gstin: '', invoiceNo: inv,
     invoiceDate: '2026-04-05', igst: 0, cgst: tax / 2, sgst: tax / 2,
   });
