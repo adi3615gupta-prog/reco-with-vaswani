@@ -88,8 +88,8 @@ export const BankStatementImport: React.FC<Props> = ({ onLoad }) => {
     for (const file of list) {
       try {
         const out = await parseFile(file);
-        if (out.ok) addStaged(out.data, file);
-        else if (LOCKED_CODES.includes(out.code)) stillLocked.push(file);
+        if (out.ok === true) addStaged(out.data, file);
+        else if (out.ok === false && LOCKED_CODES.includes(out.code)) stillLocked.push(file);
         else toast.error(out.error);
       } catch (err: any) {
         toast.error(err.message || `Could not read ${file.name}`);
@@ -109,7 +109,7 @@ export const BankStatementImport: React.FC<Props> = ({ onLoad }) => {
     if (!locked.length || !password) return;
     setPwChecking(true);
     const first = await parseFile(locked[0], password);
-    if (!first.ok) {
+    if (first.ok === false) {
       setPwChecking(false);
       if (first.code === 'PASSWORD_INCORRECT' || first.code === 'PASSWORD_REQUIRED') {
         setPwError('Password galat hai. Dobara try karein.');

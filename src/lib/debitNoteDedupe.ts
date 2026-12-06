@@ -11,16 +11,16 @@ import { normalizeInvoiceNo } from './debitNoteEngine';
  */
 export function removeDebitNoteDuplicatesFromPr<
   M extends { invoiceNo: string; taxableValue?: number },
-  D extends { invoiceNo: string; taxableValue?: number },
+  D extends { invoiceNo?: string; taxableValue?: number },
 >(mainPr: M[], dnPr: D[]): { kept: M[]; removed: M[] } {
   const key = (inv: string, taxable: number) =>
     `${normalizeInvoiceNo(inv)}|${Math.round(taxable * 100)}`;
 
   const pending = new Map<string, number>();
   for (const d of dnPr) {
-    const inv = normalizeInvoiceNo(d.invoiceNo);
+    const inv = normalizeInvoiceNo(d.invoiceNo ?? '');
     if (!inv || typeof d.taxableValue !== 'number') continue;
-    const k = key(d.invoiceNo, d.taxableValue);
+    const k = key(d.invoiceNo ?? '', d.taxableValue);
     pending.set(k, (pending.get(k) ?? 0) + 1);
   }
 

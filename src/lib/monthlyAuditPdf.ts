@@ -258,7 +258,7 @@ function buildMonthlyAuditPdf(
         : `AUD/${header.fy}/${(header.month || 'M')}`;
 
     // ─── TDS Matrix Extraction & Normalization ─────────────────────────────────
-    const rawTdsRows = bundle.verification?.tdsWorking?.sections
+    const rawTdsRows = (bundle.verification as any)?.tdsWorking?.sections
         || (bundle.verification?.journal as any)?.tdsSectionMatrix
         || createDefaultTdsSectionMatrix();
 

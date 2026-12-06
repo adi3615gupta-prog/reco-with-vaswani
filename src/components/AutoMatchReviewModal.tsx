@@ -286,7 +286,7 @@ export const AutoMatchReviewModal: React.FC<AutoMatchReviewModalProps> = ({
                       <div className="font-mono font-bold text-slate-900 text-sm">
                         #{cand.prRow.invoiceNoPR || '—'}
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">Date: {cand.prRow.datePR || '—'}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">Date: {cand.prRow.invoiceDatePR || '—'}</div>
                       <div className="mt-2 flex justify-between text-[11px] font-semibold">
                         <span className="text-slate-600">Taxable:</span>
                         <span className="text-slate-900">{fmtCurrency(cand.prRow.taxablePR)}</span>
@@ -314,7 +314,7 @@ export const AutoMatchReviewModal: React.FC<AutoMatchReviewModalProps> = ({
                       <div className="font-mono font-bold text-slate-900 text-sm">
                         #{cand.twoBRow.invoiceNo2B || '—'}
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">Date: {cand.twoBRow.date2B || '—'}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">Date: {cand.twoBRow.invoiceDate2B || '—'}</div>
                       <div className="mt-2 flex justify-between text-[11px] font-semibold">
                         <span className="text-slate-600">Taxable:</span>
                         <span className="text-slate-900">{fmtCurrency(cand.twoBRow.taxable2B)}</span>

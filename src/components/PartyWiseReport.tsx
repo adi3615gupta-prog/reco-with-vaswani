@@ -350,8 +350,8 @@ export function PartyWiseReport({
           }
 
           candidates.push({
-            id: `${party.partyKey}_${prRow.invoiceNoPR || 'PR'}_${match2B.invoiceNo2B || '2B'}_${candidates.length}`,
-            partyKey: party.partyKey,
+            id: `${party.key}_${prRow.invoiceNoPR || 'PR'}_${match2B.invoiceNo2B || '2B'}_${candidates.length}`,
+            partyKey: party.key,
             partyName: party.partyName,
             gstin: party.gstin || '',
             prRow,

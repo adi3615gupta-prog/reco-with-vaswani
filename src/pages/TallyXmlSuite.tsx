@@ -570,7 +570,7 @@ export const TallyXmlSuite: React.FC<TallyXmlSuiteProps> = ({ onBack }) => {
         } else if (key === 'I') {
           e.preventDefault();
           setSubPanel('impact');
-        } else if (key === 'B' && activeTab === 'multi') {
+        } else if (key === 'B' && activeTab === 'vouchers') {
           e.preventDefault();
           handleAutoBalance();
         }

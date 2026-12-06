@@ -1155,9 +1155,9 @@ export default function MonthlyAuditSuite({ onBack }: MonthlyAuditSuiteProps) {
         const idToDelete = clientId || gstinOrId;
         const ok = await confirm({
             title: 'Delete Monthly Audit Client?',
-            message: `Are you sure you want to delete "${legalName}" from the Monthly Audit Client Master?`,
+            description: `Are you sure you want to delete "${legalName}" from the Monthly Audit Client Master?`,
             confirmText: 'Delete Client',
-            type: 'danger'
+            variant: 'destructive'
         });
         if (!ok) return;
 

@@ -164,12 +164,15 @@ export interface AutopilotJobEvent {
 export interface AutopilotJobSnapshot {
     jobId: string;
     gstin: string;
-    mode: 'MONTH' | 'FULL_YEAR';
+    mode: 'MONTH' | 'SINGLE_MONTH' | 'FULL_YEAR';
     financialYear: string;
     returnPeriod: string;
     onlyPeriods?: string[] | null;
     skipSynced?: boolean;
     phase: string;
+    step?: string;
+    message?: string;
+    progressPct?: number;
     status: 'RUNNING' | 'COMPLETED' | 'PARTIAL' | 'SESSION_EXPIRED' | 'CANCELLED' | 'FAILED';
     currentPeriod?: string | null;
     currentMonthIndex?: number;
@@ -287,6 +290,9 @@ export async function startAndSubscribeGstr2bJob(options: StartAutopilotOptions)
             mode: isFullYear ? 'FULL_YEAR' : 'SINGLE_MONTH',
             status: legacyData.cancelled ? 'CANCELLED' : (legacyData.success ? 'COMPLETED' : 'FAILED'),
             step: 'DONE',
+            phase: 'DONE',
+            events: [],
+            months: [],
             message: legacyData.message || (legacyData.success ? 'Sync completed' : (legacyData.error || 'Sync failed')),
             progressPct: 100,
             error: legacyData.error || null,
